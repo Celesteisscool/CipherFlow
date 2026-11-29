@@ -131,7 +131,7 @@ export const ops = [
     {
         name: "OutGuess Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OutGuess 0.2 in a JPEG. OutGuess stores the message in the parity of quantised DCT coefficients selected by a key-seeded RC4 iterator; a 16-bit seed and the message length travel in an encrypted header. Leave Key empty for OutGuess's built-in default key (\"Default key\"), which is what the tool uses when no -k option was given. Turn on Error-corrected for carriers written with -e, which wraps the header and body in a (23,12,7) Golay code. The image must be the OutGuess output itself, not a re-saved copy, and the result is the original file's raw bytes.",
+        description: "Extracts a file hidden by OutGuess 0.2 through 0.4 in a JPEG; 0.4 kept the 0.2 format. The message sits in the parity of quantised DCT coefficients chosen by a key-seeded RC4 iterator, with a 16-bit seed and length in an encrypted header. Leave Key empty for the default key, and enable Error-corrected for carriers written with -e. Use the OutGuess output itself, not a re-saved copy; the result is raw bytes.",
         args: [
             {name: "Key", type: "string", value: ""},
             {name: "Error-corrected (-e)", type: "boolean", value: false}

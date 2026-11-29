@@ -5,7 +5,7 @@
  * Random's published seed-0 sequence), then runs the real operation classes over
  * OpenStego fixtures built here, over the committed vendor JPHide 0.3 and 0.51
  * fixtures, over the committed vendor StegoShare 1.01 carriers, over the
- * committed vendor StegFS volumes and OutGuess 0.2 carriers, and over a fresh
+ * committed vendor StegFS volumes and OutGuess 0.2 and 0.4 carriers, and over a fresh
  * JPEG hidden by the reference jphide from the original JPHS package when
  * /tmp/jphs-ref is present, over the JSteg fixture written by Upham's own
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
@@ -437,7 +437,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("StegFS Extract", old, ["/notes.txt", ""]));
 }
 
-/* ------------------------------------------------------------- OutGuess 0.2 */
+/* ------------------------------------------------------- OutGuess 0.2 / 0.4 */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);
     const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));

@@ -2543,10 +2543,234 @@ var CF_STEGO = (function () {
         return key;
     }
 
+    // Twofish (libmcrypt 2.5.8, itself derived from Dr Brian Gladman's
+    // implementation) uses 16-byte blocks and a 32-byte key in steghide. This
+    // is a direct port of that key schedule and round structure: the q and MDS
+    // tables are generated once, the per-key S-box table is built from the
+    // S-key, and bytes are read as little-endian 32-bit words the way
+    // libmcrypt's mode code passes them.
+    var STEGHIDE_TF_QT = [
+        [[8, 1, 7, 13, 6, 15, 3, 2, 0, 11, 5, 9, 14, 12, 10, 4],
+            [2, 8, 11, 13, 15, 7, 6, 14, 3, 1, 9, 4, 0, 10, 12, 5]],
+        [[14, 12, 11, 8, 1, 2, 3, 5, 15, 4, 10, 6, 7, 0, 9, 13],
+            [1, 14, 2, 11, 4, 12, 3, 7, 6, 13, 10, 5, 15, 9, 0, 8]],
+        [[11, 10, 5, 14, 6, 13, 9, 0, 12, 8, 15, 3, 2, 4, 7, 1],
+            [4, 12, 7, 5, 1, 6, 9, 10, 0, 14, 13, 8, 2, 11, 3, 15]],
+        [[13, 7, 15, 4, 1, 2, 6, 14, 9, 11, 3, 0, 8, 5, 12, 10],
+            [11, 9, 5, 1, 12, 3, 13, 14, 6, 4, 7, 15, 2, 0, 8, 10]]
+    ];
+    var STEGHIDE_TF_ROR4 = [0, 8, 1, 9, 2, 10, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
+    var STEGHIDE_TF_ASHX = [0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12, 5, 14, 7];
+    var STEGHIDE_TF_TAB5B = [0, 0x5a, 0xb4, 0xee];
+    var STEGHIDE_TF_TABEF = [0, 0xee, 0xb4, 0x5a];
+    var STEGHIDE_TF_QTABLES = null;
+    var STEGHIDE_TF_MDS = null;
+
+    function steghideTwofishTables() {
+        if (STEGHIDE_TF_QTABLES) return;
+        var q0 = new Uint8Array(256);
+        var q1 = new Uint8Array(256);
+        function qp(n, x) {
+            var a0 = x >> 4, b0 = x & 15;
+            var a1 = a0 ^ b0, b1 = STEGHIDE_TF_ROR4[b0] ^ STEGHIDE_TF_ASHX[a0];
+            var a2 = STEGHIDE_TF_QT[0][n][a1], b2 = STEGHIDE_TF_QT[1][n][b1];
+            var a3 = a2 ^ b2, b3 = STEGHIDE_TF_ROR4[b2] ^ STEGHIDE_TF_ASHX[a2];
+            var a4 = STEGHIDE_TF_QT[2][n][a3], b4 = STEGHIDE_TF_QT[3][n][b3];
+            return (b4 << 4) | a4;
+        }
+        for (var i = 0; i < 256; i++) {
+            q0[i] = qp(0, i);
+            q1[i] = qp(1, i);
+        }
+        STEGHIDE_TF_QTABLES = [q0, q1];
+
+        var mds = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+        function fm5b(x) { return x ^ (x >> 2) ^ STEGHIDE_TF_TAB5B[x & 3]; }
+        function fmef(x) { return x ^ (x >> 1) ^ (x >> 2) ^ STEGHIDE_TF_TABEF[x & 3]; }
+        for (i = 0; i < 256; i++) {
+            var f01 = q1[i], f5b = fm5b(f01), fef = fmef(f01);
+            mds[0][i] = (f01 + (f5b << 8) + (fef << 16) + (fef << 24)) >>> 0;
+            mds[2][i] = (f5b + (fef << 8) + (f01 << 16) + (fef << 24)) >>> 0;
+            f01 = q0[i]; f5b = fm5b(f01); fef = fmef(f01);
+            mds[1][i] = (fef + (fef << 8) + (f5b << 16) + (f01 << 24)) >>> 0;
+            mds[3][i] = (f5b + (f01 << 8) + (fef << 16) + (f5b << 24)) >>> 0;
+        }
+        STEGHIDE_TF_MDS = mds;
+    }
+
+    function steghideTwofishByte(x, n) { return (x >>> (8 * n)) & 0xff; }
+    function steghideTwofishRotl(x, n) { return ((x << n) | (x >>> (32 - n))) >>> 0; }
+    function steghideTwofishRotr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+
+    function steghideTwofishH(x, key, kLen, q, mds) {
+        var b0 = x & 0xff, b1 = (x >>> 8) & 0xff, b2 = (x >>> 16) & 0xff, b3 = x >>> 24;
+        if (kLen === 4) {
+            b0 = q[1][b0] ^ steghideTwofishByte(key[3], 0);
+            b1 = q[0][b1] ^ steghideTwofishByte(key[3], 1);
+            b2 = q[0][b2] ^ steghideTwofishByte(key[3], 2);
+            b3 = q[1][b3] ^ steghideTwofishByte(key[3], 3);
+        }
+        if (kLen >= 3) {
+            b0 = q[1][b0] ^ steghideTwofishByte(key[2], 0);
+            b1 = q[1][b1] ^ steghideTwofishByte(key[2], 1);
+            b2 = q[0][b2] ^ steghideTwofishByte(key[2], 2);
+            b3 = q[0][b3] ^ steghideTwofishByte(key[2], 3);
+        }
+        if (kLen >= 2) {
+            b0 = q[0][q[0][b0] ^ steghideTwofishByte(key[1], 0)] ^ steghideTwofishByte(key[0], 0);
+            b1 = q[0][q[1][b1] ^ steghideTwofishByte(key[1], 1)] ^ steghideTwofishByte(key[0], 1);
+            b2 = q[1][q[0][b2] ^ steghideTwofishByte(key[1], 2)] ^ steghideTwofishByte(key[0], 2);
+            b3 = q[1][q[1][b3] ^ steghideTwofishByte(key[1], 3)] ^ steghideTwofishByte(key[0], 3);
+        }
+        return (mds[0][b0] ^ mds[1][b1] ^ mds[2][b2] ^ mds[3][b3]) >>> 0;
+    }
+
+    function steghideTwofishMdsRem(p0, p1) {
+        for (var i = 0; i < 8; i++) {
+            var t = p1 >>> 24;
+            p1 = ((p1 << 8) | (p0 >>> 24)) >>> 0;
+            p0 = (p0 << 8) >>> 0;
+            var u = (t << 1) >>> 0;
+            if (t & 0x80) u = (u ^ 0x14d) >>> 0;
+            p1 = (p1 ^ t ^ (u << 16)) >>> 0;
+            u = (u ^ (t >>> 1)) >>> 0;
+            if (t & 1) u = (u ^ 0xa6) >>> 0;
+            p1 = (p1 ^ (u << 24) ^ (u << 8)) >>> 0;
+        }
+        return p1 >>> 0;
+    }
+
+    function steghideTwofishSchedule(key) {
+        steghideTwofishTables();
+        var q = STEGHIDE_TF_QTABLES;
+        var mds = STEGHIDE_TF_MDS;
+        var kLen = key.length / 8;
+        var inKey = new Uint32Array(8);
+        for (var i = 0; i < key.length; i++) inKey[i >> 2] |= key[i] << (8 * (i & 3));
+        var me = new Uint32Array(4), mo = new Uint32Array(4), sKey = new Uint32Array(4);
+        for (i = 0; i < kLen; i++) {
+            var a = inKey[i * 2] >>> 0;
+            var b = inKey[i * 2 + 1] >>> 0;
+            me[i] = a;
+            mo[i] = b;
+            sKey[kLen - i - 1] = steghideTwofishMdsRem(a, b);
+        }
+
+        var lKey = new Uint32Array(40);
+        for (i = 0; i < 40; i += 2) {
+            var ai = (0x01010101 * i) >>> 0;
+            var bi = (ai + 0x01010101) >>> 0;
+            ai = steghideTwofishH(ai, me, kLen, q, mds);
+            bi = steghideTwofishRotl(steghideTwofishH(bi, mo, kLen, q, mds), 8);
+            lKey[i] = (ai + bi) >>> 0;
+            lKey[i + 1] = steghideTwofishRotl((ai + 2 * bi) >>> 0, 9);
+        }
+
+        var mk = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+        for (i = 0; i < 256; i++) {
+            var v0, v1, v2, v3;
+            if (kLen === 4) {
+                v0 = q[0][q[0][q[1][q[1][i] ^ steghideTwofishByte(sKey[3], 0)] ^ steghideTwofishByte(sKey[2], 0)] ^ steghideTwofishByte(sKey[1], 0)] ^ steghideTwofishByte(sKey[0], 0);
+                v1 = q[0][q[1][q[1][q[0][i] ^ steghideTwofishByte(sKey[3], 1)] ^ steghideTwofishByte(sKey[2], 1)] ^ steghideTwofishByte(sKey[1], 1)] ^ steghideTwofishByte(sKey[0], 1);
+                v2 = q[1][q[0][q[0][q[0][i] ^ steghideTwofishByte(sKey[3], 2)] ^ steghideTwofishByte(sKey[2], 2)] ^ steghideTwofishByte(sKey[1], 2)] ^ steghideTwofishByte(sKey[0], 2);
+                v3 = q[1][q[1][q[0][q[1][i] ^ steghideTwofishByte(sKey[3], 3)] ^ steghideTwofishByte(sKey[2], 3)] ^ steghideTwofishByte(sKey[1], 3)] ^ steghideTwofishByte(sKey[0], 3);
+            } else if (kLen === 3) {
+                v0 = q[0][q[0][q[1][i] ^ steghideTwofishByte(sKey[2], 0)] ^ steghideTwofishByte(sKey[1], 0)] ^ steghideTwofishByte(sKey[0], 0);
+                v1 = q[0][q[1][q[1][i] ^ steghideTwofishByte(sKey[2], 1)] ^ steghideTwofishByte(sKey[1], 1)] ^ steghideTwofishByte(sKey[0], 1);
+                v2 = q[1][q[0][q[0][i] ^ steghideTwofishByte(sKey[2], 2)] ^ steghideTwofishByte(sKey[1], 2)] ^ steghideTwofishByte(sKey[0], 2);
+                v3 = q[1][q[1][q[0][i] ^ steghideTwofishByte(sKey[2], 3)] ^ steghideTwofishByte(sKey[1], 3)] ^ steghideTwofishByte(sKey[0], 3);
+            } else {
+                v0 = q[0][q[0][i] ^ steghideTwofishByte(sKey[1], 0)] ^ steghideTwofishByte(sKey[0], 0);
+                v1 = q[0][q[1][i] ^ steghideTwofishByte(sKey[1], 1)] ^ steghideTwofishByte(sKey[0], 1);
+                v2 = q[1][q[0][i] ^ steghideTwofishByte(sKey[1], 2)] ^ steghideTwofishByte(sKey[0], 2);
+                v3 = q[1][q[1][i] ^ steghideTwofishByte(sKey[1], 3)] ^ steghideTwofishByte(sKey[0], 3);
+            }
+            mk[0][i] = mds[0][v0];
+            mk[1][i] = mds[1][v1];
+            mk[2][i] = mds[2][v2];
+            mk[3][i] = mds[3][v3];
+        }
+        return {lKey: lKey, mk: mk};
+    }
+
+    function steghideTwofishG0(state, x) {
+        return (state.mk[0][x & 255] ^ state.mk[1][(x >>> 8) & 255] ^
+            state.mk[2][(x >>> 16) & 255] ^ state.mk[3][x >>> 24]) >>> 0;
+    }
+
+    function steghideTwofishG1(state, x) {
+        return (state.mk[0][x >>> 24] ^ state.mk[1][x & 255] ^
+            state.mk[2][(x >>> 8) & 255] ^ state.mk[3][(x >>> 16) & 255]) >>> 0;
+    }
+
+    function steghideTwofishWords(input) {
+        var blk = new Uint32Array(4);
+        for (var i = 0; i < 4; i++) {
+            blk[i] = (input[i * 4] | (input[i * 4 + 1] << 8) |
+                (input[i * 4 + 2] << 16) | (input[i * 4 + 3] << 24)) >>> 0;
+        }
+        return blk;
+    }
+
+    function steghideTwofishBytes(words) {
+        var out = new Uint8Array(16);
+        for (var i = 0; i < 4; i++) {
+            for (var j = 0; j < 4; j++) out[i * 4 + j] = (words[i] >>> (8 * j)) & 0xff;
+        }
+        return out;
+    }
+
+    function steghideTwofishEncryptBlock(state, input) {
+        var blk = steghideTwofishWords(input);
+        var i, t0, t1, r;
+        for (i = 0; i < 4; i++) blk[i] = (blk[i] ^ state.lKey[i]) >>> 0;
+        for (r = 0; r < 8; r++) {
+            t1 = steghideTwofishG1(state, blk[1]);
+            t0 = steghideTwofishG0(state, blk[0]);
+            blk[2] = steghideTwofishRotr((blk[2] ^ ((t0 + t1 + state.lKey[4 * r + 8]) >>> 0)) >>> 0, 1);
+            blk[3] = (steghideTwofishRotl(blk[3], 1) ^ ((t0 + 2 * t1 + state.lKey[4 * r + 9]) >>> 0)) >>> 0;
+            t1 = steghideTwofishG1(state, blk[3]);
+            t0 = steghideTwofishG0(state, blk[2]);
+            blk[0] = steghideTwofishRotr((blk[0] ^ ((t0 + t1 + state.lKey[4 * r + 10]) >>> 0)) >>> 0, 1);
+            blk[1] = (steghideTwofishRotl(blk[1], 1) ^ ((t0 + 2 * t1 + state.lKey[4 * r + 11]) >>> 0)) >>> 0;
+        }
+        return steghideTwofishBytes([
+            (blk[2] ^ state.lKey[4]) >>> 0, (blk[3] ^ state.lKey[5]) >>> 0,
+            (blk[0] ^ state.lKey[6]) >>> 0, (blk[1] ^ state.lKey[7]) >>> 0
+        ]);
+    }
+
+    function steghideTwofishDecryptBlock(state, input) {
+        var blk = steghideTwofishWords(input);
+        var i, t0, t1, r;
+        for (i = 0; i < 4; i++) blk[i] = (blk[i] ^ state.lKey[4 + i]) >>> 0;
+        for (r = 7; r >= 0; r--) {
+            t1 = steghideTwofishG1(state, blk[1]);
+            t0 = steghideTwofishG0(state, blk[0]);
+            blk[2] = (steghideTwofishRotl(blk[2], 1) ^ ((t0 + t1 + state.lKey[4 * r + 10]) >>> 0)) >>> 0;
+            blk[3] = steghideTwofishRotr((blk[3] ^ ((t0 + 2 * t1 + state.lKey[4 * r + 11]) >>> 0)) >>> 0, 1);
+            t1 = steghideTwofishG1(state, blk[3]);
+            t0 = steghideTwofishG0(state, blk[2]);
+            blk[0] = (steghideTwofishRotl(blk[0], 1) ^ ((t0 + t1 + state.lKey[4 * r + 8]) >>> 0)) >>> 0;
+            blk[1] = steghideTwofishRotr((blk[1] ^ ((t0 + 2 * t1 + state.lKey[4 * r + 9]) >>> 0)) >>> 0, 1);
+        }
+        return steghideTwofishBytes([
+            (blk[2] ^ state.lKey[0]) >>> 0, (blk[3] ^ state.lKey[1]) >>> 0,
+            (blk[0] ^ state.lKey[2]) >>> 0, (blk[1] ^ state.lKey[3]) >>> 0
+        ]);
+    }
+
+    function steghideTwofishDecrypt(ciphertext, key, iv, mode) {
+        var state = steghideTwofishSchedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 16,
+            function (block) { return steghideTwofishEncryptBlock(state, block); },
+            function (block) { return steghideTwofishDecryptBlock(state, block); });
+    }
+
     // libmcrypt names the Rijndael modules by block size: rijndael-128 has a
     // 16-byte block, rijndael-192 a 24-byte block and rijndael-256 a 32-byte
     // block. All three report a 32-byte key, so none of them is AES-192/256.
-    var STEGHIDE_RIJNDAEL_BLOCKS = {2: 16, 3: 24, 4: 32};
+    var STEGHIDE_BLOCK_SIZES = {1: 16, 2: 16, 3: 24, 4: 32};
 
     // Port of libmcrypt 2.5.8's mode modules. `mode` is steghide's 3-bit mode
     // index: 0 ecb, 1 cbc, 2 ofb, 3 cfb, 4 nofb, 5 ncfb, 6 ctr. CFB and OFB are
@@ -2554,21 +2778,24 @@ var CF_STEGO = (function () {
     // time; that difference changes the keystream, so they cannot share code.
     function steghideRijndaelDecrypt(ciphertext, key, iv, mode, blockSize) {
         var columns = blockSize >> 2;
+        var roundKeys = aesExpandKeySize(key, columns);
+        var rounds = Math.max(key.length >> 2, columns) + 6;
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, blockSize,
+            function (block) { return aesEncryptBlockRounds(block, roundKeys, rounds, columns); },
+            function (block) { return aesDecryptBlockRounds(block, roundKeys, rounds, columns); });
+    }
+
+    // Shared libmcrypt mode layer for every block cipher steghide can use.
+    // `mode` is steghide's 3-bit mode index: 0 ecb, 1 cbc, 2 ofb, 3 cfb,
+    // 4 nofb, 5 ncfb, 6 ctr. CFB and OFB are byte-at-a-time in libmcrypt, while
+    // NCFB and NOFB work a whole block at a time; that difference changes the
+    // keystream, so they cannot share code.
+    function steghideBlockModeDecrypt(ciphertext, iv, mode, blockSize, encryptBlock, decryptBlock) {
         if (!ciphertext.length || ciphertext.length % blockSize) {
             fail("The steghide ciphertext is not a whole number of " + blockSize + "-byte blocks.");
         }
         if (mode !== 0 && (!iv || iv.length !== blockSize)) {
             fail("The steghide IV is not " + blockSize + " bytes.");
-        }
-        var roundKeys = aesExpandKeySize(key, columns);
-        var rounds = Math.max(key.length >> 2, columns) + 6;
-
-        function encryptBlock(block) {
-            return aesEncryptBlockRounds(block, roundKeys, rounds, columns);
-        }
-
-        function decryptBlock(block) {
-            return aesDecryptBlockRounds(block, roundKeys, rounds, columns);
         }
 
         var out = new Uint8Array(ciphertext.length);
@@ -2730,10 +2957,10 @@ var CF_STEGO = (function () {
         }
         var algorithmName = STEGHIDE_ALGORITHMS[algorithm];
         var modeName = STEGHIDE_MODES[mode];
-        var blockSize = STEGHIDE_RIJNDAEL_BLOCKS[algorithm] || 0;
+        var blockSize = STEGHIDE_BLOCK_SIZES[algorithm] || 0;
         if (algorithm !== 0 && !blockSize) {
             fail("This steghide carrier uses " + algorithmName + "." + modeName +
-                "; this decoder supports none and the three Rijndael ciphers (rijndael-128, rijndael-192 and rijndael-256).");
+                "; this decoder supports none, twofish and the three Rijndael ciphers (rijndael-128, rijndael-192 and rijndael-256).");
         }
         if (blockSize && mode === 7) {
             fail("This steghide carrier uses " + algorithmName + ".stream; libmcrypt does not allow the stream mode with a block cipher.");
@@ -2769,7 +2996,9 @@ var CF_STEGO = (function () {
                 iv = encrypted.subarray(0, blockSize);
                 cipherText = encrypted.subarray(blockSize);
             }
-            plain = steghideRijndaelDecrypt(cipherText, key, iv, mode, blockSize);
+            plain = algorithm === 1 ?
+                steghideTwofishDecrypt(cipherText, key, iv, mode) :
+                steghideRijndaelDecrypt(cipherText, key, iv, mode, blockSize);
         }
 
         var pos = 0;
@@ -4732,6 +4961,8 @@ var CF_STEGO = (function () {
         steghideKey: steghideKey,
         steghideCrc32: steghideCrc32,
         steghideRijndaelDecrypt: steghideRijndaelDecrypt,
+        steghideTwofishDecrypt: steghideTwofishDecrypt,
+        steghideTwofishSchedule: steghideTwofishSchedule,
         aesExpandKeySize: aesExpandKeySize,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,

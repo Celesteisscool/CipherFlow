@@ -1142,6 +1142,21 @@
       "command": "steghide embed -cf /tmp/steghide-phase3/cover8.au -ef steghide.payload.txt -sf steghide-au8.au -p steghide-pass",
       "verified": "steghide 0.6.0 extract -sf steghide-au8.au -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
       "also": "AU encoding 2: signed 8-bit PCM."
+    },
+    {
+      "id": "steghide-twofish-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-twofish-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase3/cover.jpg -ef steghide.payload.txt -sf steghide-twofish-cbc.jpg -e twofish cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-twofish-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Twofish uses libmcrypt's 16-byte block and 32-byte key; CBC is its default IV mode."
     }
   ]
 }

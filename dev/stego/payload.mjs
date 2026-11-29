@@ -71,6 +71,8 @@ self.CipherFlowStegoTest = {
     steghideKey: CF_STEGO.steghideKey,
     steghideCrc32: CF_STEGO.steghideCrc32,
     steghideRijndaelDecrypt: CF_STEGO.steghideRijndaelDecrypt,
+    steghideTwofishDecrypt: CF_STEGO.steghideTwofishDecrypt,
+    steghideTwofishSchedule: CF_STEGO.steghideTwofishSchedule,
     silentEyeReadBmp: CF_STEGO.silentEyeReadBmp,
     silentEyeBmpFromBytes: CF_STEGO.silentEyeBmpFromBytes,
     silentEyeWavFromBytes: CF_STEGO.silentEyeWavFromBytes,

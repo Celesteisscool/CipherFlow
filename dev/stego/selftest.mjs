@@ -17,8 +17,8 @@
  * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path, and
  * over JPEG, BMP, WAV and AU carriers written by steghide 0.5.1 and 0.6.0,
  * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
- * Rijndael block sizes and every block-cipher mode, plus 24/8/4-bit BMP,
- * 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU carriers.
+ * Rijndael block sizes, Twofish CBC and every block-cipher mode, plus
+ * 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU carriers.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -695,6 +695,11 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         phase3.every(id => steghideFixtures.some(f => f.id === id)),
         JSON.stringify(steghideFixtures.map(f => f.id)));
 
+    const phase4 = ["steghide-twofish-cbc"];
+    check("Steghide fixtures cover Twofish",
+        phase4.every(id => steghideFixtures.some(f => f.id === id)),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
     const pass = "steghide-pass";
     const first = crypto.createHash("md5").update(pass, "utf8").digest();
     const second = crypto.createHash("md5").update(Buffer.concat([Buffer.from(pass, "utf8"), first])).digest();
@@ -704,6 +709,13 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     check("Steghide CRC32 matches the vendor header",
         T.steghideCrc32(Buffer.from("steghide Phase 0 harness payload.\n", "utf8")) === 0xba1dc577,
         "got 0x" + T.steghideCrc32(Buffer.from("steghide Phase 0 harness payload.\n", "utf8")).toString(16));
+
+    // libmcrypt's own Twofish self-test block (128-bit key, ECB).
+    bytes("Steghide Twofish matches libmcrypt's published block vector",
+        Buffer.from(T.steghideTwofishDecrypt(
+            Buffer.from("019f9809de1711858faac3a3ba20fbc3", "hex"),
+            Buffer.from("9f589f5cf6122c32b6bfec2f2ae8c35a", "hex"), null, 0)),
+        Buffer.from("d491db16e7b1c39e86cb086b789f5419", "hex"));
 
     for (const fixture of steghideFixtures) {
         try {

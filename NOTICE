@@ -56,7 +56,14 @@ the implementations possible.
   stegpy 0.2.0                 MIT                  the stegpy authors
   stego-lsb 1.7.4              MIT                  Ryan Gibson
   steghide 0.5.1 / 0.6.0       GPL-2.0-or-later     Stefan Hetzl
+  Twofish                      LGPL-2.1             Brian Gladman; Bruce Schneier et al.
 
 The steghide decoder is included in this release. The original project and
 copyright are acknowledged above; CipherFlow's JavaScript implementation is
 distributed under GPL-3.0-or-later and keeps this notice with it.
+
+The Twofish implementation follows libmcrypt 2.5.8's Twofish module, itself
+derived from Dr Brian Gladman's implementation; the algorithm was designed by
+Bruce Schneier, John Kelsey, Doug Whiting, David Wagner, Chris Hall and Niels
+Ferguson. CipherFlow's JavaScript version is a reimplementation, not vendored
+source.

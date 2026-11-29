@@ -144,7 +144,15 @@ async function testFixture(page, fixture) {
     try {
         await page.waitForFunction(expected => [...document.querySelectorAll("[data-node-title]")]
             .some(node => node.textContent === expected), title, {timeout: 30_000});
-        if (fixture.binary) {
+        if (fixture.preview === "hex") {
+            await page.locator('.node[data-id="3"] [data-action="preview-full"]').click();
+            await page.locator('.node[data-id="3"] [data-action="preview-mode"][data-mode="hex"]').click();
+            const expectedHex = [...payload].map(b => b.toString(16).padStart(2, "0")).join(" ");
+            await page.waitForFunction(expected => {
+                const preview = document.querySelector('.node[data-id="3"] .preview pre');
+                return Boolean(preview) && preview.textContent === expected;
+            }, expectedHex, {timeout: RUN_TIMEOUT});
+        } else if (fixture.binary) {
             await page.waitForFunction(() => {
                 const image = document.querySelector('.node[data-id="3"] .preview-img');
                 return Boolean(image) && image.complete && image.naturalWidth > 0;
@@ -159,7 +167,13 @@ async function testFixture(page, fixture) {
         throw new Error(`${fixture.id} did not decode.\n${await diagnostics(page)}`);
     }
 
-    if (fixture.binary) {
+    if (fixture.preview === "hex") {
+        const expectedHex = [...payload].map(b => b.toString(16).padStart(2, "0")).join(" ");
+        const actual = await page.locator('.node[data-id="3"] .preview pre').textContent();
+        if (actual !== expectedHex) {
+            throw new Error(`${fixture.id}: revealed bytes differ from ${fixture.payload}`);
+        }
+    } else if (fixture.binary) {
         const src = await page.locator('.node[data-id="3"] .preview-img').getAttribute("src");
         const actual = Buffer.from(String(src || "").split(",")[1] || "", "base64");
         if (!actual.equals(payload)) {
@@ -186,6 +200,7 @@ async function testFixture(page, fixture) {
     if (!status.startsWith("Ran 3 nodes")) {
         throw new Error(`${fixture.id}: run status ${JSON.stringify(status)}`);
     }
+    if (fixture.preview === "hex") return `${payload.length} bytes hex`;
     return fixture.binary
         ? `${payload.length} bytes image`
         : `${payloadText.length} characters / ${payload.length} bytes`;

@@ -1511,6 +1511,9 @@ function cfDecodeJpegCoefficients(jpegData) {
  *   WavSteg    stego-lsb 1.7.4's headerless PCM layout: the low bits of the
  *              interleaved little-endian samples, MSB first, with the -n and
  *              -b settings supplied by the caller.
+ *   SilentEye  BMP/WAV low-bit and JPEG luminance-interval plug-ins: 32-bit
+ *              header, Data blob, optional qCompress, and the passphrase-seeded
+ *              stego table the JPEG plug-in uses.
  *
  * Each format is reconstructed from its published source: OpenStego
  * (LSBInputStream / RandomLSBInputStream / OpenStegoCrypto), Allan Latham's
@@ -4475,6 +4478,623 @@ var CF_STEGO = (function () {
         return toByteArray(out);
     }
 
+    /* ------------------------------------------------------------- SILENTEYE
+     * SilentEye 0.4.x hides a Data blob in the low bits of BMP or WAV samples, or
+     * in the mean luminance of JPEG blocks. The BMP/WAV carrier opens with a
+     * 32-bit little-endian length (the payload buffer's
+     * size), read as chunks of n bits from each used colour/channel. The data is
+     * that many bytes, distributed either inline (every pixel/sample) or
+     * equidistantly over the carrier with the vendor's block walk. The buffer is
+     * normally qCompress'ed (4-byte big-endian length plus a zlib stream) and is
+     * prefixed with a format digit: 0 raw, 1 uint32, 2/3/4 text, 5 a name+'<'+
+     * file. With a passphrase the buffer is instead qCompress(AES-CBC(...))
+     * using a fixed key selected by AES-128/256 and an IV made from the first
+     * 16 hex characters of MD5(passphrase). The BMP plug-in works in 24/32-bit
+     * RGB; the WAV plug-in reads 8- or 16-bit PCM and -- because it reads each
+     * 16-bit sample in the wrong byte order -- effectively uses the low bits of
+     * the last byte of every sample group.
+     */
+    function silentEyeReadBmp(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 54 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("SilentEye's BMP plug-in needs a Windows BMP file (no BM signature).");
+        }
+        var dataOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        if (headerSize < 40) fail("This BMP uses an OS/2 header SilentEye's BMP plug-in does not write.");
+        var width = readLE32(bytes, 18) | 0;
+        var height = readLE32(bytes, 22) | 0;
+        var bpp = readLE16(bytes, 28);
+        var compression = readLE32(bytes, 30);
+        if (width <= 0 || height === 0) fail("This BMP has no pixels.");
+        if (compression !== 0) {
+            fail("This BMP uses compression method " + compression + "; SilentEye reads uncompressed BI_RGB bitmaps.");
+        }
+        if (bpp !== 8 && bpp !== 24 && bpp !== 32) {
+            fail("This BMP has " + bpp + " bits per pixel; SilentEye's BMP plug-in is read here for 8-, 24- and 32-bit images.");
+        }
+        var topDown = height < 0;
+        if (topDown) height = -height;
+        var rowSize = Math.floor((bpp * width + 31) / 32) * 4;
+        if (dataOffset + rowSize * height > bytes.length) fail("This BMP is truncated before the end of its pixel rows.");
+
+        var palette = null;
+        if (bpp === 8) {
+            var paletteAt = 14 + headerSize;
+            var paletteSize = readLE32(bytes, 46);
+            if (!paletteSize) paletteSize = 256;
+            if (paletteAt + paletteSize * 4 > bytes.length) fail("This BMP's palette is truncated.");
+            palette = new Uint8Array(paletteSize * 3);
+            for (var p = 0; p < paletteSize; p++) {
+                palette[p * 3] = bytes[paletteAt + p * 4 + 2];
+                palette[p * 3 + 1] = bytes[paletteAt + p * 4 + 1];
+                palette[p * 3 + 2] = bytes[paletteAt + p * 4];
+            }
+        }
+
+        var pixels = new Uint8Array(width * height * 3);
+        var pixelBytes = bpp / 8;
+        for (var y = 0; y < height; y++) {
+            var sourceRow = topDown ? y : height - 1 - y;
+            var rowAt = dataOffset + sourceRow * rowSize;
+            for (var x = 0; x < width; x++) {
+                var at = rowAt + x * pixelBytes;
+                var out = (y * width + x) * 3;
+                if (bpp === 8) {
+                    var index = bytes[at];
+                    if (index * 3 + 2 >= palette.length) fail("This BMP pixel refers to a missing palette entry.");
+                    pixels[out] = palette[index * 3];
+                    pixels[out + 1] = palette[index * 3 + 1];
+                    pixels[out + 2] = palette[index * 3 + 2];
+                } else {
+                    // BMP stores BGR(A); SilentEye's QImage pixel() exposes RGB.
+                    pixels[out] = bytes[at + 2];
+                    pixels[out + 1] = bytes[at + 1];
+                    pixels[out + 2] = bytes[at];
+                }
+            }
+        }
+        return {width: width, height: height, pixels: pixels};
+    }
+
+    function silentEyeBitSink(limit) {
+        var out = new Uint8Array(limit);
+        var at = 0;
+        var current = 0;
+        var count = 0;
+        return {
+            push: function (value, width) {
+                current |= (value & ((1 << width) - 1)) << count;
+                count += width;
+                while (count >= 8) {
+                    if (at < limit) out[at++] = current & 0xff;
+                    current >>>= 8;
+                    count -= 8;
+                }
+            },
+            bytes: function () { return out; },
+            at: function () { return at; }
+        };
+    }
+
+    function silentEyeBmpFromBytes(input, bits, colors, position, distribution) {
+        var image = silentEyeReadBmp(input);
+        var width = image.width;
+        var height = image.height;
+        var pixels = image.pixels;
+        var used = [];
+        for (var c = 0; c < 3; c++) {
+            if (colors.toUpperCase().indexOf("RGB"[c]) >= 0) used.push(c);
+        }
+        if (!used.length) used = [0, 1, 2];
+        var colorsUsed = used.length;
+        var mask = (1 << bits) - 1;
+
+        var headerPixels = Math.ceil(32 / (colorsUsed * bits));
+        var startX = 0, startY = 0;
+        if (position === "BOTTOM") {
+            startX = Math.abs(headerPixels - width) % width;
+            startY = height - Math.ceil((startX + headerPixels - 1) / width);
+        } else if (position === "SIGNATURE") {
+            startX = Math.floor(width * 0.95);
+            startY = Math.floor(height * 0.95);
+            if (((width - startX) + (height - startY) * width) < headerPixels) {
+                fail("This BMP is too small for SilentEye's signature header position.");
+            }
+        } else if (position !== "TOP") {
+            fail("SilentEye's BMP plug-in has no header position called " + position + ".");
+        }
+        var endX = (startX + headerPixels - 1) % width;
+        var endY = startY + Math.floor((startX + headerPixels - 1) / width);
+        var header = silentEyeBitSink(4);
+        var x = startX, y = startY, headerBits = 0;
+        while (x < width && y < height && headerBits < 32) {
+            for (var hi = 0; hi < used.length && headerBits < 32; hi++) {
+                header.push(pixels[(y * width + x) * 3 + used[hi]] & mask, bits);
+                headerBits += bits;
+            }
+            if (x === width - 1) y++;
+            x = (x + 1) % width;
+        }
+        if (headerBits < 32) fail("This BMP ended before SilentEye's 32-bit header was complete.");
+
+        var size = readLE32(header.bytes(), 0);
+        if (!size) fail("This BMP has no SilentEye payload: the header's length is zero.");
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
+        var capacity = Math.floor(bits * colorsUsed * (width * height - headerPixels) / 8);
+        if (size > capacity) {
+            fail("The BMP header claims " + size + " bytes, more than this image can hold with these settings; it may not be a SilentEye carrier, or the options may be wrong.");
+        }
+
+        var sizeNbPixel = headerPixels;
+        var nbPixelAvailable = width * height - sizeNbPixel;
+        var nbPixelData = Math.ceil((size * 8) / (colorsUsed * bits));
+        var step = 1;
+        if (distribution === "EQUI") {
+            step = Math.floor(nbPixelAvailable / nbPixelData);
+            if (step <= 0) step = 1;
+        }
+        var blockWidth = 0, blockHeight = 0, blockInnerPos = 0;
+        if (step >= 9) {
+            var squareLength = Math.floor(Math.sqrt(step));
+            if (width < height) {
+                var ratio = width / height;
+                ratio *= 1 / (ratio * 2);
+                blockWidth = Math.ceil(squareLength * ratio);
+                blockHeight = Math.ceil(blockWidth / ratio);
+            } else {
+                ratio = height / width;
+                ratio *= 1 / (ratio * 2);
+                blockHeight = Math.ceil(squareLength * ratio);
+                blockWidth = Math.ceil(blockHeight / ratio);
+            }
+            var posX = Math.floor(blockWidth / 2);
+            var posY = Math.floor(blockHeight / 2);
+            blockInnerPos = posX <= posY ? posX : posY;
+        }
+
+        function insideHeader(px, py) {
+            if (startY === endY) return py === startY && px >= startX && px <= endX;
+            return (py === startY && px >= startX) ||
+                (py === endY && px <= endX) ||
+                (py > startY && py < endY);
+        }
+        function nextPosition(px, py, move) {
+            var nextX = px + (move >= 9 ? blockWidth : move);
+            var nextY = py;
+            if (nextX >= width) {
+                nextY += move >= 9 ? blockHeight : Math.floor(nextX / width);
+            }
+            return {x: nextX % width, y: nextY};
+        }
+
+        var pos = position === "TOP" ? {x: x, y: y} : {x: 0, y: 0};
+        if (step >= 9) pos = {x: blockInnerPos, y: blockInnerPos};
+        var sink = silentEyeBitSink(size);
+        var totalBits = size * 8;
+        var dataBits = 0;
+        while (pos.x < width && pos.y < height && dataBits < totalBits) {
+            if (insideHeader(pos.x, pos.y)) {
+                pos = nextPosition(endX, endY, 1);
+                continue;
+            }
+            for (var di = 0; di < used.length && dataBits < totalBits; di++) {
+                sink.push(pixels[(pos.y * width + pos.x) * 3 + used[di]] & mask, bits);
+                dataBits += bits;
+            }
+            if (dataBits < totalBits) pos = nextPosition(pos.x, pos.y, step);
+        }
+        if (sink.at() !== size) {
+            fail("This BMP ended before the whole SilentEye payload was recovered (the header claims " + size + " bytes).");
+        }
+        return sink.bytes();
+    }
+
+    /* SilentEye's JPEG plug-in hides one bit in each 8x8 block's mean luminance.
+     * The passphrase does not encrypt anything here: MD5(passphrase) seeds k
+     * stego tables, and each bit picks the table's interval for the block's MIV.
+     * The vendor's own table generator is reproduced, including its use of
+     * QChar::digitValue() for the first character and ASCII for the rest.
+     * Empty passphrase means the vendor's "SilentEye" seed. Pixels come from the
+     * decoded JPEG, so the carrier must not be re-saved.
+     */
+    function silentEyeJpegStegoTable(passphrase, k) {
+        var key = String(passphrase == null ? "" : passphrase).trim() || "SilentEye";
+        var hex = silentEyeHex(md5(utf8Encode(key)));
+        var stSize = Math.ceil(255 / k);
+        if (stSize % 2) stSize++;
+        var tables = [];
+        var pos = 0;
+        // QChar::digitValue() - 48. For hex letters that is -38..-37, not the
+        // ASCII-based value the vendor uses after the first character.
+        var value = parseInt(hex.charAt(0), 16) - 48;
+        for (var st = 0; st < k; st++) {
+            var table = new Uint8Array(stSize);
+            var n = 0, bit = 0;
+            do {
+                if (n < stSize) {
+                    bit = value & 1;
+                    table[n++] = bit;
+                }
+                if (n !== 0 && n < stSize) table[n++] = bit ? 0 : 1;
+                if ((st * stSize + n) % 5 !== 0) value >>= 1;
+                else if (pos + 1 < hex.length) value = hex.charCodeAt(++pos) - 48;
+                else {
+                    value = hex.charCodeAt(0) - 48;
+                    pos = 0;
+                }
+            } while (n < stSize);
+            tables.push(table);
+        }
+
+        var indexSize = Math.floor(stSize * k / 8);
+        var index = new Uint8Array(indexSize);
+        var packed = 0, at = 0;
+        for (st = 0; st < k; st++) {
+            for (var i = 0; i < stSize; i++) {
+                packed = (packed << 1) + tables[st][i];
+                if (st + i !== 0 && (st * stSize + i) % 8 === 0 && at !== indexSize) {
+                    index[at++] = packed % k;
+                    packed = 0;
+                }
+            }
+        }
+
+        var current = 0;
+        return {
+            bit: function (miv) {
+                current = (current + 1) % index.length;
+                return tables[index[current]][Math.floor(miv / k)];
+            }
+        };
+    }
+
+    function silentEyeJpegFromRgba(rgba, width, height, k, position, passphrase) {
+        if (!width || !height) fail("This JPEG has no pixels.");
+        var gridWidth = Math.ceil(width / 8);
+        var gridHeight = Math.ceil(height / 8);
+        var miv = new Float32Array(gridWidth * gridHeight);
+        for (var by = 0; by < gridHeight; by++) {
+            for (var bx = 0; bx < gridWidth; bx++) {
+                var sum = 0, count = 0;
+                for (var py = 0; py < 8; py++) {
+                    var y = by * 8 + py;
+                    for (var px = 0; px < 8; px++) {
+                        var x = bx * 8 + px;
+                        if (x >= width || y >= height) continue;
+                        var offset = (y * width + x) * 4;
+                        // The vendor converts QImage's RGB to YCbCr with these
+                        // coefficients and averages the Y component.
+                        sum += 0.299 * rgba[offset] + 0.587 * rgba[offset + 1] + 0.114 * rgba[offset + 2];
+                        count++;
+                    }
+                }
+                miv[by * gridWidth + bx] = count ? sum / count : -1;
+            }
+        }
+
+        var startX = 0, startY = 0;
+        if (position === "BOTTOM") {
+            startX = Math.abs(32 - gridWidth) % gridWidth;
+            startY = gridHeight - Math.ceil((startX + 31) / gridWidth);
+            if (startY < 0) fail("This JPEG is too small for SilentEye's bottom header position.");
+        } else if (position === "SIGNATURE") {
+            startX = Math.floor(gridWidth * 0.95);
+            startY = Math.floor(gridHeight * 0.95);
+            if (((gridWidth - startX) + (gridHeight - startY) * gridWidth) < 32) {
+                fail("This JPEG is too small for SilentEye's signature header position.");
+            }
+        } else if (position !== "TOP") {
+            fail("SilentEye's JPEG plug-in has no header position called " + position + ".");
+        }
+
+        var endX = (startX + 31) % gridWidth;
+        var endY = startY + Math.floor((startX + 31) / gridWidth);
+        var table = silentEyeJpegStegoTable(passphrase, k);
+
+        var x = startX, y = startY, header = 0, headerBits = 0;
+        while (headerBits < 32 && x < gridWidth && y < gridHeight) {
+            header |= table.bit(miv[y * gridWidth + x]) << headerBits;
+            headerBits++;
+            x++;
+            if (x >= gridWidth) {
+                x = 0;
+                y++;
+            }
+        }
+        if (headerBits < 32) fail("This JPEG ended before SilentEye's 32-bit header was complete.");
+        var size = header >>> 0;
+        if (!size) fail("This JPEG has no SilentEye payload: the header's length is zero.");
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
+
+        var capacity = Math.floor((Math.floor(width * height / 64) - 32) / 8);
+        if (size > capacity) {
+            fail("The JPEG header claims " + size + " bytes, more than this image can hold with these settings; it may not be a SilentEye carrier, or the luminance interval, header position or passphrase may be wrong.");
+        }
+
+        var step = Math.floor((gridWidth * gridHeight - 32) / (size * 8));
+        if (step <= 0) step = 1;
+        var blockWidth = 0, blockHeight = 0, blockInnerPos = 0;
+        if (step >= 9) {
+            var squareLength = Math.floor(Math.sqrt(step));
+            if (gridWidth < gridHeight) {
+                var ratio = gridWidth / gridHeight;
+                blockWidth = Math.ceil(squareLength * ratio);
+                blockHeight = Math.floor(blockWidth / ratio);
+            } else {
+                ratio = gridHeight / gridWidth;
+                blockHeight = Math.ceil(squareLength * ratio);
+                blockWidth = Math.floor(blockHeight / ratio);
+            }
+            blockInnerPos = Math.min(Math.floor(blockWidth / 2), Math.floor(blockHeight / 2));
+        }
+
+        if (position !== "TOP") {
+            x = 0;
+            y = 0;
+        }
+        if (step >= 9) {
+            x = blockInnerPos;
+            y = blockInnerPos;
+        }
+
+        function insideHeader(px, py) {
+            if (startY === endY) return py === startY && px >= startX && px <= endX;
+            return (py === startY && px >= startX) ||
+                (py === endY && px <= endX) ||
+                (py > startY && py < endY);
+        }
+        function nextPosition(px, py, move) {
+            var nextX = px + (move >= 9 ? blockWidth : move);
+            var nextY = py;
+            if (nextX >= gridWidth) {
+                nextY += move >= 9 ? blockHeight : Math.floor(nextX / gridWidth);
+            }
+            return {x: nextX % gridWidth, y: nextY};
+        }
+
+        var out = new Uint8Array(size);
+        var at = 0, current = 0, count = 0, dataBits = 0, totalBits = size * 8;
+        while (x < gridWidth && y < gridHeight && dataBits < totalBits) {
+            if (insideHeader(x, y)) {
+                var skip = nextPosition(endX, endY, 1);
+                x = skip.x;
+                y = skip.y;
+                continue;
+            }
+            current |= table.bit(miv[y * gridWidth + x]) << count;
+            count++;
+            dataBits++;
+            if (count === 8) {
+                out[at++] = current;
+                current = 0;
+                count = 0;
+            }
+            if (dataBits < totalBits) {
+                var next = nextPosition(x, y, step);
+                x = next.x;
+                y = next.y;
+            }
+        }
+        if (at !== size) {
+            fail("This JPEG ended before the whole SilentEye payload was recovered (the header claims " + size + " bytes).");
+        }
+        return out;
+    }
+
+    function silentEyeWavFromBytes(input, bits, channelArg, position, distribution) {
+        var wav = wavStegParse(input);
+        if (wav.bitsPerSample !== 8 && wav.bitsPerSample !== 16) {
+            fail("SilentEye's WAV plug-in reads 8- or 16-bit PCM; this WAV uses " + wav.bitsPerSample + "-bit samples.");
+        }
+        var channelsUsed = Number(channelArg);
+        if (!isFinite(channelsUsed) || channelsUsed < 1) channelsUsed = 2;
+        channelsUsed = Math.floor(channelsUsed);
+        if (channelsUsed > wav.channels) channelsUsed = wav.channels;
+        var frames = Math.floor(wav.sampleCount / wav.channels);
+        if (!frames) fail("This WAV has no complete sample frames.");
+        var mask = (1 << bits) - 1;
+        var headerFrames = Math.ceil(32 / (channelsUsed * bits));
+
+        function sampleLow(frame, channel) {
+            // SilentEye reads 16-bit samples with the opposite byte order and
+            // only takes the low bits, so the byte it actually uses is the last
+            // byte of the little-endian group in the file. For 8-bit audio that
+            // is the sample byte itself.
+            var at = wav.dataOffset + (frame * wav.channels + channel) * wav.sampleBytes;
+            return wav.bytes[at + wav.sampleBytes - 1];
+        }
+
+        var startFrame;
+        if (position === "BEGINNING") startFrame = 0;
+        else if (position === "ENDING") startFrame = frames - headerFrames;
+        else fail("SilentEye's WAV plug-in has no header position called " + position + ".");
+        if (startFrame < 0) fail("This WAV is too short for SilentEye's header.");
+
+        var header = silentEyeBitSink(4);
+        var headerBits = 0;
+        for (var frame = startFrame; frame < frames && headerBits < 32; frame++) {
+            for (var hc = 0; hc < channelsUsed && headerBits < 32; hc++) {
+                header.push(sampleLow(frame, hc) & mask, bits);
+                headerBits += bits;
+            }
+        }
+        if (headerBits < 32) fail("This WAV ended before SilentEye's 32-bit header was complete.");
+        var size = readLE32(header.bytes(), 0);
+        if (!size) fail("This WAV has no SilentEye payload: the header's length is zero.");
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
+        var capacity = Math.floor(frames * channelsUsed * bits / 8);
+        if (size > capacity) {
+            fail("The WAV header claims " + size + " bytes, more than this file can hold with these settings; it may not be a SilentEye carrier, or the options may be wrong.");
+        }
+
+        var sampleDataNeed = Math.ceil((size * 8) / (channelsUsed * bits));
+        var step = 1;
+        if (distribution === "EQUI") {
+            step = Math.floor(frames / sampleDataNeed);
+            if (step <= 0) step = 1;
+        }
+        var dataFrame = position === "BEGINNING" ? headerFrames : 0;
+        var sink = silentEyeBitSink(size);
+        var totalBits = size * 8;
+        var dataBits = 0;
+        while (dataFrame < frames && dataBits < totalBits) {
+            for (var dc = 0; dc < channelsUsed && dataBits < totalBits; dc++) {
+                sink.push(sampleLow(dataFrame, dc) & mask, bits);
+                dataBits += bits;
+            }
+            dataFrame += step;
+        }
+        if (sink.at() !== size) {
+            fail("This WAV ended before the whole SilentEye payload was recovered (the header claims " + size + " bytes).");
+        }
+        return sink.bytes();
+    }
+
+    async function silentEyeUncompress(bytes) {
+        if (bytes.length < 5) return null;
+        var expected = readBE32(bytes, 0);
+        if (!expected || expected > MAX_OUTPUT) return null;
+        if (typeof DecompressionStream !== "function") return null;
+        try {
+            var stream = new Blob([bytes.subarray(4)]).stream().pipeThrough(new DecompressionStream("deflate"));
+            var out = new Uint8Array(await new Response(stream).arrayBuffer());
+            return out.length === expected ? out : null;
+        } catch (err) {
+            return null;
+        }
+    }
+
+    function silentEyeParseData(bytes) {
+        if (!bytes || !bytes.length) return null;
+        var format = bytes[0];
+        if (format < 0x30 || format > 0x35) return null;
+        var body = bytes.subarray(1);
+        if (!body.length) return null;
+        if (format === 0x35) {
+            var nameEnd = -1;
+            for (var i = 0; i < body.length && i <= 1024; i++) {
+                if (body[i] === 0x3c) { nameEnd = i; break; }
+            }
+            if (nameEnd <= 0) return null;
+            for (i = 0; i < nameEnd; i++) {
+                if (body[i] < 0x20 || body[i] === 0x7f) return null;
+            }
+            return {data: body.subarray(nameEnd + 1), name: body.subarray(0, nameEnd)};
+        }
+        if (format === 0x31) {
+            return body.length >= 4 ? {data: body.subarray(0, 4)} : null;
+        }
+        if (format === 0x32) {
+            try {
+                new TextDecoder("utf-8", {fatal: true}).decode(body);
+            } catch (err) {
+                return null;
+            }
+        } else if (format === 0x34) {
+            for (i = 0; i < body.length; i++) if (body[i] > 0x7f) return null;
+        }
+        return {data: body};
+    }
+
+    function silentEyeHex(bytes) {
+        var digits = "0123456789abcdef";
+        var out = "";
+        for (var i = 0; i < bytes.length; i++) {
+            out += digits[(bytes[i] >>> 4) & 0xf] + digits[bytes[i] & 0xf];
+        }
+        return out;
+    }
+
+    async function silentEyeAesDecrypt(ciphertext, passphrase, keyText) {
+        if (!ciphertext.length || ciphertext.length % 16) return null;
+        var iv = utf8Encode(silentEyeHex(md5(utf8Encode(passphrase))).slice(0, 16));
+        var subtle = webCryptoSubtle();
+        try {
+            var key = await subtle.importKey("raw", utf8Encode(keyText), "AES-CBC", false, ["decrypt"]);
+            var plain = await subtle.decrypt({name: "AES-CBC", iv: iv}, key, ciphertext);
+            return new Uint8Array(plain);
+        } catch (err) {
+            return null;
+        }
+    }
+
+    async function silentEyeExtract(input, carrierArg, bitsArg, positionArg, distributionArg, colorsArg, channelsArg, passphrase, kArg) {
+        var bytes = toBytes(input);
+        var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
+        if (carrier === "AUTO") {
+            if (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) carrier = "BMP";
+            else if (bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") carrier = "WAV";
+            else if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) carrier = "JPEG";
+            else fail("SilentEye Extract needs a BMP, WAV or JPEG carrier written by SilentEye's BMP, WAV or JPEG plug-in (this file is none of them).");
+        }
+        if (carrier !== "BMP" && carrier !== "WAV" && carrier !== "JPEG") {
+            fail("Choose Auto, BMP, WAV or JPEG as the SilentEye carrier type.");
+        }
+        var position = String(positionArg == null ? "Auto" : positionArg).toUpperCase();
+        if (position === "AUTO") position = carrier === "WAV" ? "ENDING" : "SIGNATURE";
+        if (carrier === "WAV") {
+            if (position === "TOP") position = "BEGINNING";
+            else if (position === "BOTTOM") position = "ENDING";
+            else if (position === "SIGNATURE") fail("SilentEye's WAV plug-in has no signature header position; choose Top/beginning, Bottom/ending or Auto.");
+        }
+        var pass = passphrase == null ? "" : String(passphrase);
+        var buffer;
+
+        if (carrier === "JPEG") {
+            var k = kArg == null ? 5 : Number(kArg);
+            if (!isFinite(k) || Math.floor(k) !== k || k < 2 || k > 40) {
+                fail("SilentEye's JPEG plug-in uses a luminance interval from 2 to 40; choose a whole number in that range.");
+            }
+            if (position !== "TOP" && position !== "BOTTOM" && position !== "SIGNATURE") {
+                fail("SilentEye's JPEG plug-in has no header position called " + position + ".");
+            }
+            var image = await decodeImage(bytes);
+            buffer = silentEyeJpegFromRgba(image.data, image.width, image.height, k, position, pass);
+        } else {
+            var bits = Number(bitsArg);
+            if (!isFinite(bits) || Math.floor(bits) !== bits || bits < 1 || bits > 6) {
+                fail("SilentEye uses 1 to 6 bits per colour or sample channel; choose a whole number in that range.");
+            }
+            var distribution = String(distributionArg == null ? "EQUI" : distributionArg).toUpperCase() === "INLINE" ? "INLINE" : "EQUI";
+            if (carrier === "BMP") {
+                buffer = silentEyeBmpFromBytes(bytes, bits, String(colorsArg || "RGB"), position, distribution);
+            } else {
+                buffer = silentEyeWavFromBytes(bytes, bits, channelsArg, position, distribution);
+            }
+        }
+
+        var candidates = [buffer];
+        var inflated = await silentEyeUncompress(buffer);
+        if (inflated) candidates.unshift(inflated);
+
+        // The JPEG plug-in's passphrase seeds the stego table; it is not an AES
+        // key, so encrypted-carrier handling only applies to BMP and WAV.
+        if (pass && carrier !== "JPEG") {
+            var keys = ["Silent Eye Encryption AES256%/.?", "Silent Eye Encry"];
+            for (var ci = 0; ci < candidates.length; ci++) {
+                var encrypted = candidates[ci];
+                if (encrypted.length && encrypted[0] >= 0x30 && encrypted[0] <= 0x35) encrypted = encrypted.subarray(1);
+                for (var ki = 0; ki < keys.length; ki++) {
+                    var plain = await silentEyeAesDecrypt(encrypted, pass, keys[ki]);
+                    if (!plain) continue;
+                    var parsed = silentEyeParseData(plain);
+                    if (parsed) return toByteArray(parsed.data);
+                }
+            }
+            fail("This carrier does not decrypt to a SilentEye message with that passphrase and these options. Check the passphrase, the 1-6 bit count, header position, distribution, colours/channels and AES variant.");
+        }
+
+        for (var i = 0; i < candidates.length; i++) {
+            var direct = silentEyeParseData(candidates[i]);
+            if (direct) return toByteArray(direct.data);
+        }
+        if (carrier === "JPEG") {
+            fail("This JPEG does not contain a SilentEye message with these options. Check the luminance interval, header position and passphrase; re-saving or re-compressing the image also destroys the payload.");
+        }
+        fail("This carrier does not contain a SilentEye message with these options. Check the 1-6 bit count, header position, distribution and colours/channels; enable the passphrase field for an encrypted carrier.");
+    }
+
     async function openStegoExtract(input, plugin, password) {
         var image = await decodeImage(toBytes(input));
         var result = await openStegoFromRgba(image.data, image.width, image.height, password, plugin);
@@ -4532,6 +5152,15 @@ var CF_STEGO = (function () {
         extractJphide: jphideExtract,
         extractJsteg: jstegExtract,
         extractF5: f5Extract,
+        extractSilentEye: silentEyeExtract,
+        silentEyeReadBmp: silentEyeReadBmp,
+        silentEyeBmpFromBytes: silentEyeBmpFromBytes,
+        silentEyeWavFromBytes: silentEyeWavFromBytes,
+        silentEyeParseData: silentEyeParseData,
+        silentEyeUncompress: silentEyeUncompress,
+        silentEyeAesDecrypt: silentEyeAesDecrypt,
+        silentEyeJpegStegoTable: silentEyeJpegStegoTable,
+        silentEyeJpegFromRgba: silentEyeJpegFromRgba,
         extractWavSteg: wavstegExtract,
         extractSnow: snowExtract,
         extractStegoShare: stegoshareExtract,
@@ -4590,6 +5219,28 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: function (input, args) {
             return CF_STEGO.extractF5(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
+        name: "SilentEye Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by SilentEye 0.4.x's BMP, WAV or JPEG plug-in. The BMP and WAV plug-ins read a 32-bit little-endian length from the low bits of the used colours or PCM channels, then read that many bytes of a Data blob either inline or spread over the carrier with the EQUI block walk. The blob normally starts with a 4-byte big-endian size and a zlib stream (Qt's qCompress), followed by a format byte: text (UTF-8, Latin-1 or ASCII) or a file name and its bytes. Give it the same bits per colour/channel (1-6), header position, distribution and colours/channels chosen in SilentEye; Auto uses the BMP plug-in's signature position and the WAV plug-in's ending position, with all three colours or both channels. A passphrase enables those plug-ins' encryption: AES-256 or AES-128 in CBC mode with PKCS#7 padding, the tool's fixed key, and an IV made from the first 16 hex digits of MD5(passphrase); compression is detected automatically. The BMP side reads 8-, 24- and 32-bit uncompressed bitmaps, and the WAV side reads 8- and 16-bit integer PCM (the vendor treats each 16-bit sample in the opposite byte order, so its low bits come from the last byte of the sample group). The JPEG plug-in works differently: it hides one bit in the mean luminance of each 8x8 pixel block, with MD5(passphrase) seeding the luminance-interval tables and the interval k (2-40) selecting their size. Its passphrase is a table seed, not encryption, and bits, distribution, colours and channels do not apply. Auto uses its signature header position, and the image must be the JPEG SilentEye wrote: re-saving or re-compressing it destroys the payload. None of these formats has authentication, so wrong settings or passphrase can produce garbage rather than a clean error.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","BMP","WAV","JPEG"],"defaultIndex":0},{"name":"Bits per colour/channel (1-6, BMP/WAV)","type":"option","value":["1","2","3","4","5","6"],"defaultIndex":2},{"name":"Header position","type":"option","value":["Auto","Top / beginning","Bottom / ending","Signature (BMP/JPEG)"],"defaultIndex":0},{"name":"Distribution (BMP/WAV)","type":"option","value":["Equidistribution (EQUI)","Inline (INLINE)"],"defaultIndex":0},{"name":"Colours (BMP)","type":"option","value":["RGB","RG","RB","GB","R","G","B"],"defaultIndex":0},{"name":"Channels (WAV)","type":"option","value":["1","2"],"defaultIndex":1},{"name":"Passphrase (AES for BMP/WAV; table seed for JPEG)","type":"string","value":""},{"name":"Luminance interval k (JPEG, 2-40)","type":"number","value":5}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            var positionArg = String(args[2] == null ? "Auto" : args[2]);
+            var positions = {
+                "Auto": "Auto",
+                "Top / beginning": "TOP",
+                "Bottom / ending": "BOTTOM",
+                "Signature (BMP/JPEG)": "SIGNATURE"
+            };
+            var position = positions[positionArg] || positionArg.toUpperCase();
+            var distribution = /INLINE/i.test(String(args[3] == null ? "" : args[3])) ? "INLINE" : "EQUI";
+            var channels = Number(args[5]) || 2;
+            return CF_STEGO.extractSilentEye(input, args[0], args[1], position, distribution,
+                args[4] == null ? "RGB" : args[4], channels, args[6] == null ? "" : args[6], args[7]);
         }
     },
     {

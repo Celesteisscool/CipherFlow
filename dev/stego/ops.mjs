@@ -56,6 +56,37 @@ export const ops = [
         }
     },
     {
+        name: "SilentEye Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by SilentEye 0.4.x's BMP, WAV or JPEG plug-in. The BMP and WAV plug-ins read a 32-bit little-endian length from the low bits of the used colours or PCM channels, then read that many bytes of a Data blob either inline or spread over the carrier with the EQUI block walk. The blob normally starts with a 4-byte big-endian size and a zlib stream (Qt's qCompress), followed by a format byte: text (UTF-8, Latin-1 or ASCII) or a file name and its bytes. Give it the same bits per colour/channel (1-6), header position, distribution and colours/channels chosen in SilentEye; Auto uses the BMP plug-in's signature position and the WAV plug-in's ending position, with all three colours or both channels. A passphrase enables those plug-ins' encryption: AES-256 or AES-128 in CBC mode with PKCS#7 padding, the tool's fixed key, and an IV made from the first 16 hex digits of MD5(passphrase); compression is detected automatically. The BMP side reads 8-, 24- and 32-bit uncompressed bitmaps, and the WAV side reads 8- and 16-bit integer PCM (the vendor treats each 16-bit sample in the opposite byte order, so its low bits come from the last byte of the sample group). The JPEG plug-in works differently: it hides one bit in the mean luminance of each 8x8 pixel block, with MD5(passphrase) seeding the luminance-interval tables and the interval k (2-40) selecting their size. Its passphrase is a table seed, not encryption, and bits, distribution, colours and channels do not apply. Auto uses its signature header position, and the image must be the JPEG SilentEye wrote: re-saving or re-compressing it destroys the payload. None of these formats has authentication, so wrong settings or passphrase can produce garbage rather than a clean error.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "BMP", "WAV", "JPEG"], defaultIndex: 0},
+            {name: "Bits per colour/channel (1-6, BMP/WAV)", type: "option", value: ["1", "2", "3", "4", "5", "6"], defaultIndex: 2},
+            {name: "Header position", type: "option", value: ["Auto", "Top / beginning", "Bottom / ending", "Signature (BMP/JPEG)"], defaultIndex: 0},
+            {name: "Distribution (BMP/WAV)", type: "option", value: ["Equidistribution (EQUI)", "Inline (INLINE)"], defaultIndex: 0},
+            {name: "Colours (BMP)", type: "option", value: ["RGB", "RG", "RB", "GB", "R", "G", "B"], defaultIndex: 0},
+            {name: "Channels (WAV)", type: "option", value: ["1", "2"], defaultIndex: 1},
+            {name: "Passphrase (AES for BMP/WAV; table seed for JPEG)", type: "string", value: ""},
+            {name: "Luminance interval k (JPEG, 2-40)", type: "number", value: 5}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            var positionArg = String(args[2] == null ? "Auto" : args[2]);
+            var positions = {
+                "Auto": "Auto",
+                "Top / beginning": "TOP",
+                "Bottom / ending": "BOTTOM",
+                "Signature (BMP/JPEG)": "SIGNATURE"
+            };
+            var position = positions[positionArg] || positionArg.toUpperCase();
+            var distribution = /INLINE/i.test(String(args[3] == null ? "" : args[3])) ? "INLINE" : "EQUI";
+            var channels = Number(args[5]) || 2;
+            return CF_STEGO.extractSilentEye(input, args[0], args[1], position, distribution,
+                args[4] == null ? "RGB" : args[4], channels, args[6] == null ? "" : args[6], args[7]);
+        }
+    },
+    {
         name: "SNOW Extract",
         group: "Steganography",
         description: "Extracts a message hidden by SNOW 20130616, Matthew Kwan's whitespace steganography. SNOW appends trailing tabs and spaces to the cover text: a tab marks the start of the message, and each group of 0-7 spaces after it carries three bits, separated by tabs. The input must be SNOW's output text with its trailing whitespace intact, not the cover on its own or a copy that has been reflowed or trimmed. Turn on Compressed (-C) for a carrier written with SNOW's Huffman compression, and enter the password used with -p (if any); the Huffman layer is undone after the optional ICE 1-bit CFB decryption. SNOW has no signature, length field or authentication, so a wrong password can produce arbitrary text, while a carrier with no start tab is rejected. The extracted bytes are shown as UTF-8 text.",

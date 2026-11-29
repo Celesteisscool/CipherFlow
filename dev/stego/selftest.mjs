@@ -9,20 +9,24 @@
  * JPEG hidden by the reference jphide from the original JPHS package when
  * /tmp/jphs-ref is present, over the JSteg fixture written by Upham's own
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
- * carriers written by SNOW 20130616 itself, and over WAVs written by
+ * carriers written by SNOW 20130616 itself, over WAVs written by
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
- * 32-bit stereo.
+ * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
+ * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
+ * interval table and block walk.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
  * single-DES mode (K1=K2=K3), not with this runtime. PNG encoding/decoding is the
- * pngjs package the CyberChef build already depends on.
+ * pngjs package the CyberChef build already depends on, and JPEG decoding uses
+ * jpeg-js from the same dependency tree.
  */
 import fs from "node:fs";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {PNG} from "pngjs";
+import jpeg from "jpeg-js";
 import {MODULE_NAME, allOps, renderModule} from "./payload.mjs";
 
 globalThis.self = {OperationConfig: {}, OpModules: {}, postMessage() {}};
@@ -339,6 +343,10 @@ function pngOf(rgba, width, height) {
 }
 
 globalThis.cfStegoDecodeImage = bytes => {
+    if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+        const image = jpeg.decode(Buffer.from(bytes), {useTArray: true, formatAsRGBA: true});
+        return {width: image.width, height: image.height, data: image.data};
+    }
     const png = PNG.sync.read(Buffer.from(bytes));
     return {width: png.width, height: png.height, data: png.data};
 };
@@ -490,6 +498,81 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await throws("F5 rejects a non-JPEG", () => runOp("F5 Extract", png, ["abc123"]));
     const clean = fs.readFileSync(new URL("jphide.jpg", fixtureDir));
     await throws("F5 rejects a JPEG without F5 data", () => runOp("F5 Extract", clean, ["browser-f5-pass"]));
+}
+
+/* --------------------------------------------------------------- SilentEye */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const silentEyeFixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "SilentEye Extract");
+    for (const fixture of silentEyeFixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            if (fixture.values[6]) {
+                await wrongSecret(`${fixture.id} does not reveal the message with a wrong passphrase`,
+                    () => runOp(fixture.operation, carrier, fixture.values.slice(0, 6).concat("wrong-" + fixture.id)), expected);
+            }
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    check("SilentEye fixtures cover BMP, WAV and JPEG, inline and EQUI, with and without a passphrase",
+        silentEyeFixtures.some(f => f.carrier.endsWith(".bmp")) &&
+            silentEyeFixtures.some(f => f.carrier.endsWith(".wav")) &&
+            silentEyeFixtures.some(f => f.carrier.endsWith(".jpg")) &&
+            silentEyeFixtures.some(f => f.values[3].includes("INLINE")) &&
+            silentEyeFixtures.some(f => f.values[3].includes("EQUI")) &&
+            silentEyeFixtures.some(f => f.values[6]) &&
+            silentEyeFixtures.some(f => f.values[7] === 9),
+        JSON.stringify(silentEyeFixtures.map(f => f.id)));
+
+    {
+        const pass = "silenteye-aes128";
+        const iv = Buffer.from(crypto.createHash("md5").update(pass).digest("hex").slice(0, 16), "ascii");
+        const cipher = crypto.createCipheriv("aes-128-cbc", Buffer.from("Silent Eye Encry"), iv);
+        const inner = Buffer.from("2SilentEye AES-128 branch", "utf8");
+        const encrypted = Buffer.concat([cipher.update(inner), cipher.final()]);
+        bytes("SilentEye decrypts the AES-128 fixed-key layout",
+            await T.silentEyeAesDecrypt(encrypted, pass, "Silent Eye Encry"), inner);
+    }
+    const bmp = fs.readFileSync(new URL("silenteye-bmp.bmp", fixtureDir));
+    const wav = fs.readFileSync(new URL("silenteye-wav.wav", fixtureDir));
+    const text = fs.readFileSync(new URL("silenteye.payload.txt", fixtureDir));
+    const file = fs.readFileSync(new URL("silenteye.payload.bin", fixtureDir));
+    bytes("SilentEye Auto finds a BMP signature header",
+        await runOp("SilentEye Extract", bmp, ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
+    bytes("SilentEye Auto finds a WAV ending header",
+        await runOp("SilentEye Extract", wav, ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]), file);
+    await wrongSecret("SilentEye does not reveal the BMP message with the wrong bit count",
+        () => runOp("SilentEye Extract", bmp, ["BMP", "4", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
+    await wrongSecret("SilentEye does not reveal the BMP message with the wrong colours",
+        () => runOp("SilentEye Extract", bmp, ["BMP", "3", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "R", "2", ""]), text);
+    await throws("SilentEye rejects a signature header on a WAV",
+        () => runOp("SilentEye Extract", wav, ["WAV", "3", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", ""]));
+
+    const jpegCarrier = fs.readFileSync(new URL("silenteye-jpeg.jpg", fixtureDir));
+    const jpegText = fs.readFileSync(new URL("silenteye-jpeg.payload.txt", fixtureDir));
+    const jpegBlock = fs.readFileSync(new URL("silenteye-jpeg-block.jpg", fixtureDir));
+    const jpegBlockPayload = fs.readFileSync(new URL("silenteye-jpeg-small.payload.bin", fixtureDir));
+    bytes("SilentEye Auto finds a JPEG signature header",
+        await runOp("SilentEye Extract", jpegCarrier,
+            ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", "", 5]), jpegText);
+    bytes("SilentEye reads a JPEG carrier through the block walk",
+        await runOp("SilentEye Extract", jpegBlock,
+            ["JPEG", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "silenteye-jpeg-seed", 9]), jpegBlockPayload);
+    await wrongSecret("SilentEye does not reveal the JPEG message with the wrong luminance interval",
+        () => runOp("SilentEye Extract", jpegCarrier,
+            ["JPEG", "3", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", "", 6]), jpegText);
+    await wrongSecret("SilentEye does not reveal the JPEG message with the wrong passphrase",
+        () => runOp("SilentEye Extract", jpegCarrier,
+            ["JPEG", "3", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", "wrong-seed", 5]), jpegText);
+    await throws("SilentEye rejects a JPEG header at the wrong position",
+        () => runOp("SilentEye Extract", jpegCarrier,
+            ["JPEG", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "", 5]));
+    await throws("SilentEye rejects a non-carrier image",
+        () => runOp("SilentEye Extract", PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6}), ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]));
 }
 
 /* -------------------------------------------------------------------- SNOW */

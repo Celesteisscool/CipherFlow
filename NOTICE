@@ -57,6 +57,6 @@ the implementations possible.
   stego-lsb 1.7.4              MIT                  Ryan Gibson
   steghide 0.5.1 / 0.6.0       GPL-2.0-or-later     Stefan Hetzl
 
-steghide support is planned but is not yet part of this release. Any ported
-code will retain the original copyright and license notice in the new source
-file.
+The steghide decoder is included in this release. The original project and
+copyright are acknowledged above; CipherFlow's JavaScript implementation is
+distributed under GPL-3.0-or-later and keeps this notice with it.

@@ -168,5 +168,18 @@ export const ops = [
         run: function (input, args) {
             return CF_STEGO.extractWavSteg(input, Number(args[0]), Number(args[1]));
         }
+    },
+    {
+        name: "Steghide Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in a JPEG by steghide 0.5.1 or 0.6.0. Rebuilds steghide's passphrase-seeded lazy Fisher-Yates permutation over the non-zero quantised DCT coefficients, reads its 24-bit header, and decrypts the default Rijndael-128 CBC payload with the 32-byte key libmcrypt derives from the passphrase (AES-256-CBC; the 128 names the block size). Undoes the optional zlib compression and checks the CRC32 when present. Supports carriers made with -e none and the default CBC layout; other ciphers and modes are reported by name. Use the JPEG exactly as steghide wrote it, not a re-saved copy.",
+        args: [
+            {name: "Passphrase", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractSteghide(input, args[0] == null ? "" : args[0]);
+        }
     }
 ];

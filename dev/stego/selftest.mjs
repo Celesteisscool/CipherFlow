@@ -13,8 +13,10 @@
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
- * interval table and block walk, and over PNG, WAV and JPEG carriers written by
- * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path.
+ * interval table and block walk, over PNG, WAV and JPEG carriers written by
+ * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path, and
+ * over JPEG carriers written by steghide 0.5.1 and 0.6.0, including the
+ * default AES-256-CBC layout, -e none -Z and -K -N.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -657,6 +659,49 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
         }
     }
+}
+
+/* ----------------------------------------------------------------- Steghide */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const steghideFixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Steghide Extract");
+
+    check("Steghide fixtures cover both vendor builds, none, no-checksum/no-name and binary",
+        steghideFixtures.length >= 5 &&
+            steghideFixtures.some(f => f.id === "steghide-jpeg-060") &&
+            steghideFixtures.some(f => f.id === "steghide-none") &&
+            steghideFixtures.some(f => f.id === "steghide-nocheck") &&
+            steghideFixtures.some(f => f.id === "steghide-binary"),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
+    const pass = "steghide-pass";
+    const first = crypto.createHash("md5").update(pass, "utf8").digest();
+    const second = crypto.createHash("md5").update(Buffer.concat([Buffer.from(pass, "utf8"), first])).digest();
+    check("Steghide derives libmcrypt's 32-byte AES key",
+        Buffer.from(T.steghideKey(pass, 32)).equals(Buffer.concat([first, second])),
+        "key derivation differs from MD5(pass) + MD5(pass + first 16 bytes)");
+    check("Steghide CRC32 matches the vendor header",
+        T.steghideCrc32(Buffer.from("steghide Phase 0 harness payload.\n", "utf8")) === 0xba1dc577,
+        "got 0x" + T.steghideCrc32(Buffer.from("steghide Phase 0 harness payload.\n", "utf8")).toString(16));
+
+    for (const fixture of steghideFixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            await wrongSecret(`${fixture.id} does not accept a wrong passphrase`,
+                () => runOp(fixture.operation, carrier, ["wrong-" + fixture.id]), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const ordinary = fs.readFileSync(new URL("steghide-jpeg.jpg", fixtureDir));
+    await throws("Steghide rejects a non-JPEG",
+        () => runOp("Steghide Extract", Buffer.from("not a JPEG file"), ["steghide-pass"]));
+    await throws("Steghide rejects a truncated JPEG",
+        () => runOp("Steghide Extract", ordinary.subarray(0, 200), ["steghide-pass"]));
 }
 
 /* --------------------------------------------------- OpenStego image payload */

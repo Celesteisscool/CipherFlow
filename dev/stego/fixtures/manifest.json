@@ -1,5 +1,5 @@
 {
-  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly.",
+  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly. The steghide fixtures were written by the Debian 0.5.1-15 and 0.5.1+git20240220-3 builds (self-reporting 0.5.1 and 0.6.0) from a 240x180 JPEG of the same CC0 green tree python: the default carrier uses AES-256-CBC under the rijndael-128 block name, one uses -e none -Z, one uses -K -N, and one carries a 256-byte binary payload. Both builds read the carriers back byte-for-byte.",
   "imageLicenses": {
     "stegpy-gallery.png": {
       "title": "Morelia-viridis-1 (green tree python)",
@@ -825,6 +825,77 @@
       "command": "magick Morelia-viridis-1.jpg -resize 240x180 -strip -alpha off -type TrueColor PNG24:python-cover.png; stegpy stegpy-gallery.payload.txt python-cover.png (wrote _python-cover.png, renamed to stegpy-gallery.png)",
       "verified": "stegpy stegpy-gallery.png wrote _stegpy-gallery.payload.txt byte-for-byte equal to stegpy-gallery.payload.txt",
       "also": "A CC0 green tree python photograph for the stegpy row in the steganography gallery example."
+    },
+    {
+      "id": "steghide-jpeg",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-jpeg.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-cover.jpg -ef steghide.payload.txt -sf steghide-jpeg.jpg -p steghide-pass",
+      "verified": "steghide extract -sf steghide-jpeg.jpg -xf /tmp/verify-steghide-jpeg.jpg.bin -p steghide-pass; cmp with steghide.payload.txt"
+    },
+    {
+      "id": "steghide-jpeg-060",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-jpeg-060.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.6.0 (Debian 0.5.1+git20240220-3)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-cover.jpg -ef steghide.payload.txt -sf steghide-jpeg-060.jpg -p steghide-pass",
+      "verified": "steghide extract -sf steghide-jpeg-060.jpg -xf /tmp/verify-steghide-jpeg-060.jpg.bin -p steghide-pass; cmp with steghide.payload.txt"
+    },
+    {
+      "id": "steghide-none",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-none.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-cover.jpg -ef steghide.payload.txt -sf steghide-none.jpg -e none -Z -p steghide-pass",
+      "verified": "steghide extract -sf steghide-none.jpg -xf /tmp/verify-steghide-none.jpg.bin -p steghide-pass; cmp with steghide.payload.txt"
+    },
+    {
+      "id": "steghide-nocheck",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-nocheck.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-cover.jpg -ef steghide.payload.txt -sf steghide-nocheck.jpg -K -N -p steghide-pass",
+      "verified": "steghide extract -sf steghide-nocheck.jpg -xf /tmp/verify-steghide-nocheck.jpg.bin -p steghide-pass; cmp with steghide.payload.txt"
+    },
+    {
+      "id": "steghide-binary",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-binary.jpg",
+      "payload": "steghide.payload.bin",
+      "mime": "image/jpeg",
+      "preview": "hex",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-cover.jpg -ef steghide.payload.bin -sf steghide-binary.jpg -p steghide-pass",
+      "verified": "steghide extract -sf steghide-binary.jpg -xf /tmp/verify-steghide-binary.jpg.bin -p steghide-pass; cmp with steghide.payload.bin"
     }
   ]
 }

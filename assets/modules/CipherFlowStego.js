@@ -1514,6 +1514,9 @@ function cfDecodeJpegCoefficients(jpegData) {
  *   SilentEye  BMP/WAV low-bit and JPEG luminance-interval plug-ins: 32-bit
  *              header, Data blob, optional qCompress, and the passphrase-seeded
  *              stego table the JPEG plug-in uses.
+ *   Steghide   JPEG non-zero DCT coefficients, passphrase-seeded lazy selector,
+ *              24-bit header, default AES-256-CBC under the rijndael-128 block
+ *              name, zlib, mhash CRC32 and filename.
  *
  * Each format is reconstructed from its published source: OpenStego
  * (LSBInputStream / RandomLSBInputStream / OpenStegoCrypto), Allan Latham's
@@ -3639,6 +3642,353 @@ var CF_STEGO = (function () {
         return toByteArray(data);
     }
 
+    /* ------------------------------------------------------------- steghide
+     * Decoder for steghide 0.5.1 and 0.6.0 JPEG carriers. The format and the
+     * selector were reconstructed from steghide's GPL-2.0-or-later source
+     * (Extractor.cc, Selector.cc, PseudoRandomSource.cc, EmbData.cc,
+     * JpegFile.cc, MCryptPP.cc, MHashPP.cc, BitString.cc), Copyright (C)
+     * 1999-2003 Stefan Hetzl. This implementation is distributed under
+     * GPL-3.0-or-later as part of CipherFlow; see NOTICE.
+     *
+     * The default header value "rijndael-128" names the 128-bit block, not a
+     * 128-bit key. libmcrypt reports a 32-byte key size for that module, so the
+     * default payload is AES-256-CBC. The key is mhash KEYGEN_MCRYPT: MD5 of
+     * the passphrase, then MD5(passphrase || previous key bytes) for further
+     * chunks.
+     */
+    var STEGHIDE_MAX_SAMPLES = 8000000;
+    var STEGHIDE_ALGORITHMS = [
+        "none", "twofish", "rijndael-128", "rijndael-192", "rijndael-256",
+        "saferplus", "rc2", "xtea", "serpent", "safer-sk64", "safer-sk128",
+        "cast-256", "loki97", "gost", "threeway", "cast-128", "blowfish",
+        "des", "tripledes", "enigma", "arcfour", "panama", "wake"
+    ];
+    var STEGHIDE_MODES = ["ecb", "cbc", "ofb", "cfb", "nofb", "ncfb", "ctr", "stream"];
+
+    function steghideSamples(decoded) {
+        if (!decoded || !decoded.components || !decoded.components.length) {
+            fail("Steghide needs a JPEG with DCT coefficients.");
+        }
+        var components = decoded.components;
+        var maxH = 1, maxV = 1;
+        for (var c = 0; c < components.length; c++) {
+            if (components[c].h > maxH) maxH = components[c].h;
+            if (components[c].v > maxV) maxV = components[c].v;
+        }
+        var values = [];
+        for (c = 0; c < components.length; c++) {
+            var component = components[c];
+            // libjpeg's component block counts, not the MCU-padded allocation.
+            var heightInBlocks = Math.ceil(decoded.height * component.v / (8 * maxV));
+            var widthInBlocks = Math.ceil(decoded.width * component.h / (8 * maxH));
+            for (var row = 0; row < heightInBlocks; row++) {
+                var blocks = component.blocks[row];
+                if (!blocks) fail("This JPEG is missing a steghide coefficient block row.");
+                for (var col = 0; col < widthInBlocks; col++) {
+                    var block = blocks[col];
+                    if (!block) fail("This JPEG is missing a steghide coefficient block.");
+                    for (var k = 0; k < 64; k++) {
+                        var value = block[k] | 0;
+                        if (value !== 0) {
+                            values.push(value);
+                            if (values.length > STEGHIDE_MAX_SAMPLES) {
+                                fail("This JPEG has more than " + STEGHIDE_MAX_SAMPLES + " non-zero coefficients, which is larger than the steghide decoder accepts.");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (values.length < 3) fail("This JPEG has too few non-zero DCT coefficients for a steghide payload.");
+        return Int16Array.from(values);
+    }
+
+    function steghideSeed(passphrase) {
+        var hash = md5(utf8Encode(String(passphrase == null ? "" : passphrase)));
+        return (readLE32(hash, 0) ^ readLE32(hash, 4) ^ readLE32(hash, 8) ^ readLE32(hash, 12)) >>> 0;
+    }
+
+    // Selector is steghide's lazy Fisher-Yates permutation: X holds the prefix,
+    // Y the displaced values, and Xreversed the value-to-index map. It must be
+    // walked in order; a generic shuffle or an index-skip does not match.
+    function steghideSelector(maximum, passphrase) {
+        var X = new Uint32Array(maximum);
+        var Y = new Uint32Array(maximum);
+        var Xreversed = new Int32Array(maximum);
+        Xreversed.fill(-1);
+        var calculated = 0;
+        var position = 0;
+        var state = steghideSeed(passphrase);
+
+        function random(n) {
+            state = (Math.imul(1367208549, state) + 1) >>> 0;
+            // Match PseudoRandomSource.cc's double arithmetic order exactly.
+            return Math.floor(n * (state / 4294967296));
+        }
+
+        function idxX(value, limit) {
+            var index = Xreversed[value];
+            return index >= 0 && index < limit ? index : -1;
+        }
+
+        function setX(index, value) {
+            X[index] = value;
+            Xreversed[value] = index;
+        }
+
+        function calculate(limit) {
+            var j = calculated;
+            if (limit > calculated) calculated = limit;
+            for (; j < limit; j++) {
+                var k = j + random(maximum - j);
+                var i = idxX(k, j);
+                if (i >= 0) {
+                    setX(j, Y[i]);
+                    if (X[j] > j) Y[j] = j;
+                    if (X[i] > j) {
+                        Y[i] = j;
+                        var l = idxX(Y[i], j);
+                        if (l >= 0) Y[i] = Y[l];
+                    }
+                } else {
+                    setX(j, k);
+                    Y[j] = j;
+                }
+                if (X[j] > j) {
+                    var m = idxX(Y[j], j);
+                    if (m >= 0) Y[j] = Y[m];
+                }
+            }
+        }
+
+        return {
+            next: function () {
+                var index = position++;
+                calculate(index + 1);
+                return X[index];
+            },
+            get: function (index) {
+                calculate(index + 1);
+                return X[index];
+            }
+        };
+    }
+
+    function steghideBitReader(decoded, passphrase) {
+        var samples = steghideSamples(decoded);
+        var selector = steghideSelector(samples.length, passphrase);
+        var at = 0;
+        return function readBit() {
+            // Extractor.cc rejects a request when sv_idx + 3 >= numSamples.
+            if (at + 3 >= samples.length) {
+                fail("The JPEG is too short to contain the whole steghide payload.");
+            }
+            var value = 0;
+            for (var j = 0; j < 3; j++) {
+                var sample = samples[selector.next()];
+                value = (value + ((sample < 0 ? -sample : sample) % 2)) % 2;
+            }
+            return value;
+        };
+    }
+
+    function steghideReadBits(readBit, count) {
+        var value = 0;
+        for (var i = 0; i < count; i++) value |= readBit() << i;
+        return value >>> 0;
+    }
+
+    function steghidePassphraseBytes(passphrase) {
+        var text = String(passphrase == null ? "" : passphrase);
+        // MHashKeyGen copies through strcpy/strlen, so an embedded NUL ends the
+        // passphrase for the key derivation.
+        var zero = text.indexOf("\0");
+        if (zero >= 0) text = text.slice(0, zero);
+        return utf8Encode(text);
+    }
+
+    function steghideKey(passphrase, keySize) {
+        var pass = steghidePassphraseBytes(passphrase);
+        var key = new Uint8Array(keySize);
+        var filled = 0;
+        while (filled < keySize) {
+            var input = new Uint8Array(pass.length + filled);
+            input.set(pass, 0);
+            input.set(key.subarray(0, filled), pass.length);
+            var digest = md5(input);
+            var take = Math.min(16, keySize - filled);
+            key.set(digest.subarray(0, take), filled);
+            filled += take;
+        }
+        return key;
+    }
+
+    // mhash's MHASH_CRC32 is the non-reflected CRC-32 (polynomial
+    // 0x04c11db7), not zlib's reflected 0xedb88320 variant.
+    var STEGHIDE_CRC_TABLE = (function () {
+        var table = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) {
+            var c = (n << 24) >>> 0;
+            for (var k = 0; k < 8; k++) {
+                c = ((c & 0x80000000) ? ((c << 1) ^ 0x04c11db7) : (c << 1)) >>> 0;
+            }
+            table[n] = c;
+        }
+        return table;
+    })();
+
+    function steghideCrc32(bytes) {
+        var crc = 0xffffffff;
+        for (var i = 0; i < bytes.length; i++) {
+            crc = ((crc << 8) ^ STEGHIDE_CRC_TABLE[((crc >>> 24) ^ bytes[i]) & 0xff]) >>> 0;
+        }
+        return (~crc) >>> 0;
+    }
+
+    async function steghideUncompress(bytes, startBit, endBit, expectedBits) {
+        var count = endBit - startBit;
+        if (count < 0 || count % 8 !== 0) {
+            fail("The compressed steghide payload is not a whole number of bytes.");
+        }
+        var packed = new Uint8Array(count / 8);
+        for (var i = 0; i < count; i++) {
+            var at = startBit + i;
+            packed[i >> 3] |= ((bytes[at >> 3] >> (at & 7)) & 1) << (i & 7);
+        }
+        if (typeof DecompressionStream !== "function") {
+            fail("This browser cannot decompress the steghide zlib payload (DecompressionStream is missing).");
+        }
+        var out;
+        try {
+            var stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate"));
+            out = new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch (err) {
+            fail("Could not decompress the steghide payload: " + (err && err.message ? err.message : err));
+        }
+        if (out.length !== Math.ceil(expectedBits / 8)) {
+            fail("The steghide zlib stream did not produce the length its header claims.");
+        }
+        return out;
+    }
+
+    async function steghideDecode(decoded, passphrase) {
+        var readBit = steghideBitReader(decoded, passphrase);
+        var magic = steghideReadBits(readBit, 24);
+        if (magic !== 0x73688d) {
+            fail("No steghide payload was found with that passphrase.");
+        }
+        var version = 0;
+        while (readBit() === 1) {
+            version++;
+            if (version > 8) fail("The steghide header has an invalid version count.");
+        }
+        if (version !== 0) {
+            fail("This steghide embedding uses format version " + version + ", which this decoder does not support.");
+        }
+        var algorithm = steghideReadBits(readBit, 5);
+        var mode = steghideReadBits(readBit, 3);
+        if (algorithm >= STEGHIDE_ALGORITHMS.length) {
+            fail("The steghide header names an unknown cipher index " + algorithm + ".");
+        }
+        if (mode >= STEGHIDE_MODES.length) {
+            fail("The steghide header names an unknown cipher mode index " + mode + ".");
+        }
+        var algorithmName = STEGHIDE_ALGORITHMS[algorithm];
+        var modeName = STEGHIDE_MODES[mode];
+        if (algorithm !== 0 && algorithm !== 2) {
+            fail("This steghide carrier uses " + algorithmName + "." + modeName + "; this decoder supports none and rijndael-128.cbc.");
+        }
+        if (algorithm === 2 && mode !== 1) {
+            fail("This steghide carrier uses rijndael-128." + modeName + "; this decoder supports only rijndael-128.cbc.");
+        }
+        var plainBits = steghideReadBits(readBit, 32);
+        if (Math.ceil(plainBits / 8) > MAX_OUTPUT) {
+            fail("The steghide payload is larger than this page will decode.");
+        }
+        var encryptedBits = algorithm === 0 ? plainBits : 128 + Math.ceil(plainBits / 128) * 128;
+        var encryptedBytes = Math.ceil(encryptedBits / 8);
+        if (encryptedBytes > MAX_OUTPUT) {
+            fail("The steghide payload is larger than this page will decode.");
+        }
+        var encrypted = new Uint8Array(encryptedBytes);
+        for (var i = 0; i < encryptedBits; i++) {
+            encrypted[i >> 3] |= readBit() << (i & 7);
+        }
+
+        var plain = encrypted;
+        var plainLength = plainBits;
+        if (algorithm === 2) {
+            if (encrypted.length < 32) fail("The steghide ciphertext is too short to contain an IV.");
+            var key = steghideKey(passphrase, 32);
+            plain = aesRijndaelCbcDecrypt(encrypted.subarray(16), key, encrypted.subarray(0, 16));
+        }
+
+        var pos = 0;
+        function plainBit() {
+            if (pos >= plainLength) fail("The steghide header ended before the payload was complete.");
+            var bit = (plain[pos >> 3] >> (pos & 7)) & 1;
+            pos++;
+            return bit;
+        }
+        function plainBitsValue(count) {
+            var value = 0;
+            for (var j = 0; j < count; j++) value |= plainBit() << j;
+            return value >>> 0;
+        }
+
+        var compressed = plainBit();
+        if (compressed) {
+            var uncompressedBits = plainBitsValue(32);
+            if (Math.ceil(uncompressedBits / 8) > MAX_OUTPUT) {
+                fail("The uncompressed steghide payload is larger than this page will decode.");
+            }
+            plain = await steghideUncompress(plain, pos, plainLength, uncompressedBits);
+            plainLength = uncompressedBits;
+            pos = 0;
+        }
+
+        var checksum = plainBit();
+        var expectedCrc = checksum ? plainBitsValue(32) : 0;
+        var nameLength = 0;
+        while (true) {
+            var ch = plainBitsValue(8);
+            if (ch === 0) break;
+            nameLength++;
+            if (nameLength > 4096) fail("The steghide file name is unreasonably long.");
+        }
+
+        var remaining = plainLength - pos;
+        if (remaining < 0 || remaining % 8 !== 0) {
+            fail("The embedded steghide data has an invalid length.");
+        }
+        var dataLength = remaining / 8;
+        if (dataLength > MAX_OUTPUT) fail("The steghide payload is larger than this page will decode.");
+        var data = new Uint8Array(dataLength);
+        for (i = 0; i < dataLength; i++) data[i] = plainBitsValue(8);
+        if (checksum && steghideCrc32(data) !== expectedCrc) {
+            fail("The steghide CRC32 checksum failed; the payload is probably corrupt.");
+        }
+        return data;
+    }
+
+    async function steghideFromJpeg(input, passphrase) {
+        var bytes = toBytes(input);
+        if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+            fail("Steghide needs a JPEG file (no SOI marker).");
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            fail("Could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
+        }
+        return steghideDecode(decoded, passphrase);
+    }
+
+    async function steghideExtract(input, passphrase) {
+        return toByteArray(await steghideFromJpeg(input, passphrase));
+    }
+
     /* ------------------------------------------------------------- AES-256
      * StegFS uses libgcrypt's CBC mode with no padding and keeps the CBC
      * chaining state across the blocks of one file copy. WebCrypto's AES-CBC
@@ -3682,22 +4032,30 @@ var CF_STEGO = (function () {
             AES_SBOX[word & 0xff];
     }
 
-    function aesExpandKey(key) {
-        if (key.length !== 32) fail("StegFS needs a 32-byte AES-256 key.");
-        var words = new Uint32Array(60);
-        for (var i = 0; i < 8; i++) words[i] = readBE32(key, i * 4);
+    function aesExpandKeySize(key) {
+        var nk = key.length >> 2;
+        if (nk !== 4 && nk !== 6 && nk !== 8) fail("AES needs a 16-, 24- or 32-byte key.");
+        var rounds = nk + 6;
+        var total = 4 * (rounds + 1);
+        var words = new Uint32Array(total);
+        for (var i = 0; i < nk; i++) words[i] = readBE32(key, i * 4);
         var rcon = 1;
-        for (i = 8; i < 60; i++) {
+        for (i = nk; i < total; i++) {
             var temp = words[i - 1];
-            if ((i & 7) === 0) {
+            if (i % nk === 0) {
                 temp = aesSubWord(((temp << 8) | (temp >>> 24)) >>> 0) ^ (rcon << 24);
                 rcon = aesXtime(rcon);
-            } else if ((i & 7) === 4) {
+            } else if (nk > 6 && i % nk === 4) {
                 temp = aesSubWord(temp);
             }
-            words[i] = (words[i - 8] ^ temp) >>> 0;
+            words[i] = (words[i - nk] ^ temp) >>> 0;
         }
         return words;
+    }
+
+    function aesExpandKey(key) {
+        if (key.length !== 32) fail("StegFS needs a 32-byte AES-256 key.");
+        return aesExpandKeySize(key);
     }
 
     function aesAddRoundKey(state, words, round) {
@@ -3745,10 +4103,10 @@ var CF_STEGO = (function () {
         }
     }
 
-    function aesDecryptBlock(block, roundKeys) {
+    function aesDecryptBlockRounds(block, roundKeys, rounds) {
         var state = new Uint8Array(block);
-        aesAddRoundKey(state, roundKeys, 14);
-        for (var round = 13; round >= 1; round--) {
+        aesAddRoundKey(state, roundKeys, rounds);
+        for (var round = rounds - 1; round >= 1; round--) {
             aesInvShiftRows(state);
             aesInvSubBytes(state);
             aesAddRoundKey(state, roundKeys, round);
@@ -3758,6 +4116,10 @@ var CF_STEGO = (function () {
         aesInvSubBytes(state);
         aesAddRoundKey(state, roundKeys, 0);
         return state;
+    }
+
+    function aesDecryptBlock(block, roundKeys) {
+        return aesDecryptBlockRounds(block, roundKeys, 14);
     }
 
     // Raw CBC: no padding is added, removed or checked. The caller keeps the
@@ -3770,6 +4132,24 @@ var CF_STEGO = (function () {
         for (var offset = 0; offset < ciphertext.length; offset += 16) {
             var block = ciphertext.subarray(offset, offset + 16);
             var plain = aesDecryptBlock(block, roundKeys);
+            for (var i = 0; i < 16; i++) out[offset + i] = plain[i] ^ previous[i];
+            previous = block;
+        }
+        return out;
+    }
+
+    function aesRijndaelCbcDecrypt(ciphertext, key, iv) {
+        if (!ciphertext.length || ciphertext.length % 16) {
+            fail("The steghide ciphertext is not a whole number of 16-byte blocks.");
+        }
+        if (!iv || iv.length !== 16) fail("The steghide IV is not 16 bytes.");
+        var roundKeys = aesExpandKeySize(key);
+        var rounds = (key.length >> 2) + 6;
+        var out = new Uint8Array(ciphertext.length);
+        var previous = iv;
+        for (var offset = 0; offset < ciphertext.length; offset += 16) {
+            var block = ciphertext.subarray(offset, offset + 16);
+            var plain = aesDecryptBlockRounds(block, roundKeys, rounds);
             for (var i = 0; i < 16; i++) out[offset + i] = plain[i] ^ previous[i];
             previous = block;
         }
@@ -5420,6 +5800,15 @@ var CF_STEGO = (function () {
         extractJphide: jphideExtract,
         extractJsteg: jstegExtract,
         extractF5: f5Extract,
+        extractSteghide: steghideExtract,
+        steghideFromJpeg: steghideFromJpeg,
+        steghideSamples: steghideSamples,
+        steghideSelector: steghideSelector,
+        steghideKey: steghideKey,
+        steghideCrc32: steghideCrc32,
+        aesExpandKeySize: aesExpandKeySize,
+        aesDecryptBlockRounds: aesDecryptBlockRounds,
+        aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,
         extractSilentEye: silentEyeExtract,
         silentEyeReadBmp: silentEyeReadBmp,
         silentEyeBmpFromBytes: silentEyeBmpFromBytes,
@@ -5582,6 +5971,17 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: function (input, args) {
             return CF_STEGO.extractWavSteg(input, Number(args[0]), Number(args[1]));
+        }
+    },
+    {
+        name: "Steghide Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in a JPEG by steghide 0.5.1 or 0.6.0. Rebuilds steghide's passphrase-seeded lazy Fisher-Yates permutation over the non-zero quantised DCT coefficients, reads its 24-bit header, and decrypts the default Rijndael-128 CBC payload with the 32-byte key libmcrypt derives from the passphrase (AES-256-CBC; the 128 names the block size). Undoes the optional zlib compression and checks the CRC32 when present. Supports carriers made with -e none and the default CBC layout; other ciphers and modes are reported by name. Use the JPEG exactly as steghide wrote it, not a re-saved copy.",
+        args: [{"name":"Passphrase","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractSteghide(input, args[0] == null ? "" : args[0]);
         }
     }
 ];

@@ -1994,7 +1994,7 @@ var CF_STEGO = (function () {
      * OffscreenCanvas. The Node self-test substitutes a decoder through a global
      * hook; nothing in the browser path uses that hook.
      */
-    async function decodeImage(bytes) {
+    async function decodeImage(bytes, options) {
         if (typeof globalThis !== "undefined" && typeof globalThis.cfStegoDecodeImage === "function") {
             return globalThis.cfStegoDecodeImage(bytes);
         }
@@ -2003,7 +2003,7 @@ var CF_STEGO = (function () {
         }
         var bitmap;
         try {
-            bitmap = await createImageBitmap(new Blob([bytes]));
+            bitmap = await createImageBitmap(new Blob([bytes]), options);
         } catch (err) {
             fail("Could not decode the input as an image. PNG, BMP, GIF and JPEG files are supported.");
         }
@@ -5095,6 +5095,274 @@ var CF_STEGO = (function () {
         fail("This carrier does not contain a SilentEye message with these options. Check the 1-6 bit count, header position, distribution and colours/channels; enable the passphrase field for an encrypted carrier.");
     }
 
+    /* --------------------------------------------------------------- STEGPY
+     * stegpy 0.2.0 writes the stegv3 format. For PNG, BMP and WebP the carrier is
+     * the image's red, green and blue bytes in reading order (Pillow's
+     * convert("RGB"), so alpha is dropped); for WAV it is every byte after the
+     * first 10,000; for JPEG it is the quantised DCT coefficients with the DC
+     * term of every block skipped. For the byte carriers the first byte records
+     * the bits per value in bits 4-5 (1, 2 or 4); for JPEG the low two bits of
+     * the first AC coefficient hold a code (0 means 1, 1 means 2, 2 means 4).
+     * The payload bytes are assembled from those low bits least-significant
+     * chunk first. A message begins with
+     * "stegv3", a 4-byte big-endian payload length and a 1-byte file-name length,
+     * then the name and the payload. With a password the whole formatted message
+     * is a Fernet token prefixed by a 16-byte salt: PBKDF2-HMAC-SHA256 with
+     * 100,000 iterations derives the key, and the token itself is URL-safe
+     * base64 over version + timestamp + IV + AES-128-CBC ciphertext + an
+     * HMAC-SHA256 tag. GIF carriers keep the bits in palette indices, which the
+     * browser's RGBA decode does not expose, so they are refused.
+     */
+    var STEGPY_MAGIC = "stegv3";
+    var STEGPY_JPEG_OFFSETS = [
+        1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12,
+        19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35,
+        42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58,
+        59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
+    ];
+
+    function stegpyBase64UrlDecode(bytes) {
+        var out = [];
+        var buffer = 0;
+        var bits = 0;
+        for (var i = 0; i < bytes.length; i++) {
+            var code = bytes[i];
+            var value;
+            if (code >= 0x41 && code <= 0x5a) value = code - 0x41;
+            else if (code >= 0x61 && code <= 0x7a) value = code - 0x47;
+            else if (code >= 0x30 && code <= 0x39) value = code + 0x04;
+            else if (code === 0x2d) value = 0x3e;
+            else if (code === 0x5f) value = 0x3f;
+            else if (code === 0x3d) continue;
+            else return null;
+            buffer = (buffer << 6) | value;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.push((buffer >>> bits) & 0xff);
+            }
+        }
+        return Uint8Array.from(out);
+    }
+
+    function stegpyFernetTokenLengths(token) {
+        function valid(code) {
+            return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) ||
+                (code >= 0x30 && code <= 0x39) || code === 0x2d || code === 0x5f || code === 0x3d;
+        }
+        var maxEnd = 0;
+        while (maxEnd < token.length && valid(token[maxEnd])) maxEnd++;
+        var lengths = [];
+        var paddingIndex = -1;
+        for (var i = 0; i < maxEnd; i++) {
+            if (token[i] === 0x3d) { paddingIndex = i; break; }
+        }
+        if (paddingIndex >= 0) {
+            var paddingEnd = paddingIndex + 1;
+            while (paddingEnd < maxEnd && token[paddingEnd] === 0x3d) paddingEnd++;
+            if (paddingEnd <= maxEnd) lengths.push(paddingEnd);
+        }
+        for (var end = 4; end <= maxEnd; end += 4) lengths.push(end);
+        return lengths;
+    }
+
+    async function stegpyFernetOpen(password, carrierData) {
+        if (carrierData.length < 16 + 73) return null;
+        var salt = carrierData.subarray(0, 16);
+        var token = carrierData.subarray(16);
+        var derived = await pbkdf2Sha256(utf8Encode(password), salt, 100000, 32);
+        var signingKey = derived.subarray(0, 16);
+        var encryptionKey = derived.subarray(16, 32);
+        var subtle = webCryptoSubtle();
+        var hmacKey = await subtle.importKey("raw", signingKey, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+        var aesKey = await subtle.importKey("raw", encryptionKey, "AES-CBC", false, ["decrypt"]);
+        var lengths = stegpyFernetTokenLengths(token);
+        var seen = {};
+
+        for (var i = 0; i < lengths.length; i++) {
+            var length = lengths[i];
+            if (seen[length]) continue;
+            seen[length] = true;
+            var raw = stegpyBase64UrlDecode(token.subarray(0, length));
+            if (!raw || raw.length < 73 || raw[0] !== 0x80) continue;
+            var body = raw.subarray(0, raw.length - 32);
+            var signature = raw.subarray(raw.length - 32);
+            var expected = new Uint8Array(await subtle.sign("HMAC", hmacKey, body));
+            if (!equalBytes(expected, signature)) continue;
+            var iv = body.subarray(9, 25);
+            var ciphertext = body.subarray(25);
+            if (!ciphertext.length || ciphertext.length % 16) continue;
+            try {
+                return new Uint8Array(await subtle.decrypt({name: "AES-CBC", iv: iv}, aesKey, ciphertext));
+            } catch (err) {
+                /* the tag matched but the padding did not: try another token boundary */
+            }
+        }
+        return null;
+    }
+
+    async function stegpyOpenMessage(data, password) {
+        if (password) {
+            var plain = await stegpyFernetOpen(password, data);
+            if (!plain) {
+                fail("This carrier does not decrypt with that password. Check the password, or clear it for a carrier stegpy wrote without one.");
+            }
+            data = plain;
+        }
+        if (data.length < 11) {
+            fail("This carrier is too short for a stegpy message header.");
+        }
+        var magic = "";
+        for (var i = 0; i < 6; i++) magic += String.fromCharCode(data[i]);
+        if (magic !== STEGPY_MAGIC) {
+            fail("No stegpy message was found (the data does not start with \"stegv3\"). Check the carrier type, and use the file stegpy wrote rather than a re-saved copy.");
+        }
+        var length = readBE32(data, 6);
+        var nameLength = data[10];
+        if (length > MAX_OUTPUT) fail("The stegpy payload is larger than this page will decode.");
+        var start = 11 + nameLength;
+        if (start + length > data.length) {
+            fail("The stegpy header claims " + length + " bytes, but this carrier ended before they were recovered.");
+        }
+        return data.subarray(start, start + length);
+    }
+
+    async function stegpyDecodeFixed(values, bits, password) {
+        var mask = (1 << bits) - 1;
+        var divisor = 8 / bits;
+        var capacity = Math.floor(values.length / divisor);
+        if (!capacity) fail("This carrier has no complete stegpy byte to read.");
+        var data = new Uint8Array(capacity);
+        var at = 0;
+        for (var i = 0; i < capacity; i++) {
+            var value = 0;
+            for (var chunk = 0; chunk < divisor; chunk++) {
+                var carrier = values[at++];
+                if (carrier < 0) carrier = -carrier;
+                value |= (carrier & mask) << (bits * chunk);
+            }
+            data[i] = value;
+        }
+        return stegpyOpenMessage(data, password);
+    }
+
+    async function stegpyDecodeLsb(values, password) {
+        if (!values.length) fail("This carrier has no bytes for stegpy to read.");
+        var code = (values[0] & 48) >> 4;
+        if (code > 2) {
+            fail("This file does not look like a stegpy carrier: its first carrier byte does not hold a 1, 2 or 4 bit count.");
+        }
+        return stegpyDecodeFixed(values, 1 << code, password);
+    }
+
+    function stegpyJpegValues(decoded) {
+        var components = decoded.components || [];
+        if (!components.length) fail("This JPEG has no components to read.");
+        var channels;
+        if (components.length === 1) {
+            channels = [components[0]];
+        } else if (components.length === 3) {
+            var byId = {};
+            for (var c = 0; c < components.length; c++) byId[components[c].id] = components[c];
+            channels = byId[1] && byId[2] && byId[3]
+                ? [byId[1], byId[2], byId[3]]
+                : [components[0], components[1], components[2]];
+        } else {
+            fail("stegpy's JPEG carriers are one- or three-component JPEGs; this one has " + components.length + " components.");
+        }
+
+        var total = 0;
+        for (var i = 0; i < channels.length; i++) {
+            total += 63 * channels[i].blocksPerLine * channels[i].blocksPerColumn;
+        }
+        var values = new Int32Array(total);
+        var at = 0;
+        for (i = 0; i < channels.length; i++) {
+            var component = channels[i];
+            for (var row = 0; row < component.blocksPerColumn; row++) {
+                var line = component.blocks[row] || [];
+                for (var col = 0; col < component.blocksPerLine; col++) {
+                    var block = line[col];
+                    for (var z = 0; z < 63; z++) {
+                        values[at++] = block ? (block[STEGPY_JPEG_OFFSETS[z]] | 0) : 0;
+                    }
+                }
+            }
+        }
+        return values;
+    }
+
+    async function stegpyFromJpeg(input, password) {
+        var bytes = toBytes(input);
+        if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+            fail("Stegpy's JPEG carrier must be a JPEG file (no SOI marker).");
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            fail("Could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
+        }
+        var values = stegpyJpegValues(decoded);
+        if (values.length < 64) fail("This JPEG has too few DCT coefficients for a stegpy message.");
+        var code = Math.abs(values[0]) & 3;
+        var bits = code === 0 ? 1 : code === 1 ? 2 : code === 2 ? 4 : 2;
+        return stegpyDecodeFixed(values.subarray(1), bits, password);
+    }
+
+    async function stegpyExtract(input, carrierArg, password) {
+        var bytes = toBytes(input);
+        var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
+        var isPng = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+        var isJpeg = bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
+        var isWav = bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE";
+        var isWebp = bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WEBP";
+        var isBmp = bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
+        var isGif = bytes.length > 4 && wavFourCC(bytes, 0) === "GIF8";
+
+        if (carrier === "AUTO") {
+            if (isPng) carrier = "PNG";
+            else if (isJpeg) carrier = "JPEG";
+            else if (isWav) carrier = "WAV";
+            else if (isWebp) carrier = "WEBP";
+            else if (isBmp) carrier = "BMP";
+            else if (isGif) carrier = "GIF";
+            else fail("Stegpy Extract needs a PNG, BMP, WebP, WAV or JPEG carrier (this file is none of them).");
+        }
+        if (carrier === "WAVE") carrier = "WAV";
+        if (carrier !== "PNG" && carrier !== "BMP" && carrier !== "WEBP" && carrier !== "WAV" && carrier !== "JPEG" && carrier !== "GIF") {
+            fail("Choose Auto, PNG, BMP, WebP, WAV or JPEG as the stegpy carrier type.");
+        }
+        if (carrier === "GIF") {
+            fail("stegpy's GIF carriers keep the message in palette indices, which the browser's RGBA decode does not expose. Convert the GIF to PNG without changing its colours, or use stegpy itself for that carrier.");
+        }
+        var pass = password == null ? "" : String(password);
+
+        if (carrier === "JPEG") {
+            if (!isJpeg) fail("Stegpy Extract was set to JPEG, but this file is not a JPEG.");
+            return toByteArray(await stegpyFromJpeg(bytes, pass));
+        }
+        if (carrier === "WAV") {
+            if (!isWav) fail("Stegpy Extract was set to WAV, but this file is not a RIFF/WAVE file.");
+            if (bytes.length <= 10000) {
+                fail("This WAV is too short for stegpy's layout: it leaves the first 10,000 bytes alone and writes the message after them.");
+            }
+            return toByteArray(await stegpyDecodeLsb(bytes.subarray(10000), pass));
+        }
+        if (carrier === "PNG" && !isPng) fail("Stegpy Extract was set to PNG, but this file is not a PNG.");
+        if (carrier === "BMP" && !isBmp) fail("Stegpy Extract was set to BMP, but this file is not a BMP.");
+        if (carrier === "WEBP" && !isWebp) fail("Stegpy Extract was set to WebP, but this file is not a WebP.");
+
+        var image = await decodeImage(bytes, {premultiplyAlpha: "none", colorSpaceConversion: "none"});
+        var values = new Uint8Array(image.width * image.height * 3);
+        for (var p = 0, v = 0; p < image.width * image.height; p++, v += 3) {
+            values[v] = image.data[p * 4];
+            values[v + 1] = image.data[p * 4 + 1];
+            values[v + 2] = image.data[p * 4 + 2];
+        }
+        return toByteArray(await stegpyDecodeLsb(values, pass));
+    }
+
     async function openStegoExtract(input, plugin, password) {
         var image = await decodeImage(toBytes(input));
         var result = await openStegoFromRgba(image.data, image.width, image.height, password, plugin);
@@ -5162,6 +5430,13 @@ var CF_STEGO = (function () {
         silentEyeJpegStegoTable: silentEyeJpegStegoTable,
         silentEyeJpegFromRgba: silentEyeJpegFromRgba,
         extractWavSteg: wavstegExtract,
+        extractStegpy: stegpyExtract,
+        stegpyExtract: stegpyExtract,
+        stegpyFromJpeg: stegpyFromJpeg,
+        stegpyJpegValues: stegpyJpegValues,
+        stegpyDecodeFixed: stegpyDecodeFixed,
+        stegpyFernetOpen: stegpyFernetOpen,
+        stegpyBase64UrlDecode: stegpyBase64UrlDecode,
         extractSnow: snowExtract,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
@@ -5241,6 +5516,17 @@ var CF_SPECS = [
             var channels = Number(args[5]) || 2;
             return CF_STEGO.extractSilentEye(input, args[0], args[1], position, distribution,
                 args[4] == null ? "RGB" : args[4], channels, args[6] == null ? "" : args[6], args[7]);
+        }
+    },
+    {
+        name: "Stegpy Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). PNG, BMP and WebP carriers use each pixel's red, green and blue bytes; WAV uses every byte after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","PNG","BMP","WebP","WAV","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.stegpyExtract(input, args[0], args[1] == null ? "" : args[1]);
         }
     },
     {

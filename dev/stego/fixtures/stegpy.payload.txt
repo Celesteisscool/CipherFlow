@@ -1,0 +1,1 @@
+stegpy fixture: the quick brown fox jumps over 13 lazy dogs.

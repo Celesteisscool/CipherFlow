@@ -13,7 +13,8 @@
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
- * interval table and block walk.
+ * interval table and block walk, and over PNG, WAV and JPEG carriers written by
+ * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -737,6 +738,44 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
             return share.index === 0 && share.size === 336 && share.capacity === png.width * png.height - 6;
         })(),
         "header did not decode as expected");
+}
+
+/* ------------------------------------------------------------------ stegpy */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const stegpyFixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Stegpy Extract");
+    for (const fixture of stegpyFixtures) {
+        if (fixture.selftest === false) continue; // BMP/WebP need the browser decoder
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            if (fixture.values[1]) {
+                const wrong = fixture.values.slice();
+                wrong[1] = "wrong-" + fixture.id;
+                await wrongSecret(`${fixture.id} does not reveal the payload with a wrong password`,
+                    () => runOp(fixture.operation, carrier, wrong), expected);
+            }
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const plainPng = fs.readFileSync(new URL("stegpy.png", fixtureDir));
+    const encryptedPng = fs.readFileSync(new URL("stegpy-encrypted.png", fixtureDir));
+    bytes("stegpy PNG extracts with Auto carrier detection",
+        await runOp("Stegpy Extract", plainPng, ["Auto", ""]), fs.readFileSync(new URL("stegpy.payload.txt", fixtureDir)));
+    await throws("stegpy rejects an encrypted carrier without a password",
+        () => runOp("Stegpy Extract", encryptedPng, ["PNG", ""]));
+    await throws("stegpy rejects a password on a plain carrier",
+        () => runOp("Stegpy Extract", plainPng, ["PNG", "stegpy-pass"]));
+    await throws("stegpy rejects an ordinary PNG",
+        () => runOp("Stegpy Extract", PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6}), ["PNG", ""]));
+    await throws("stegpy rejects the wrong carrier type",
+        () => runOp("Stegpy Extract", fs.readFileSync(new URL("stegpy.wav", fixtureDir)), ["PNG", ""]));
+    await throws("stegpy rejects a truncated WAV",
+        () => runOp("Stegpy Extract", Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"), ["WAV", ""]));
 }
 
 console.log(failures ? `\n${failures} problem(s) across ${executed} executed check(s)` : `\nall ${executed} checks passed`);

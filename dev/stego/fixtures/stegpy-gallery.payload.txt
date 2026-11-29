@@ -1,0 +1,1 @@
+stegpy hid this note in a PNG's least-significant bits.

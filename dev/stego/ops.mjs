@@ -87,6 +87,20 @@ export const ops = [
         }
     },
     {
+        name: "Stegpy Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). PNG, BMP and WebP carriers use each pixel's red, green and blue bytes; WAV uses every byte after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "PNG", "BMP", "WebP", "WAV", "JPEG"], defaultIndex: 0},
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.stegpyExtract(input, args[0], args[1] == null ? "" : args[1]);
+        }
+    },
+    {
         name: "SNOW Extract",
         group: "Steganography",
         description: "Extracts a message hidden by SNOW 20130616, Matthew Kwan's whitespace steganography. SNOW appends trailing tabs and spaces to the cover text: a tab marks the start of the message, and each group of 0-7 spaces after it carries three bits, separated by tabs. The input must be SNOW's output text with its trailing whitespace intact, not the cover on its own or a copy that has been reflowed or trimmed. Turn on Compressed (-C) for a carrier written with SNOW's Huffman compression, and enter the password used with -p (if any); the Huffman layer is undone after the optional ICE 1-bit CFB decryption. SNOW has no signature, length field or authentication, so a wrong password can produce arbitrary text, while a carrier with no start tab is rejected. The extracted bytes are shown as UTF-8 text.",

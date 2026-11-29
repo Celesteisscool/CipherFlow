@@ -1,6 +1,12 @@
 {
-  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, and a kingfisher cover with a spoonbill hidden in it for the image-in-image row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload.",
+  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload.",
   "imageLicenses": {
+    "stegpy-gallery.png": {
+      "title": "Morelia-viridis-1 (green tree python)",
+      "author": "Martin Thoma",
+      "license": "CC0 1.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Morelia-viridis-1.jpg"
+    },
     "f5.jpg": {
       "title": "Bearded Dragon",
       "author": "magdalena_b",
@@ -619,6 +625,162 @@
       "command": "QT_QPA_PLATFORM=offscreen ./sejpegharness --cover /tmp/seharness/se-jpeg-cover.jpg --out /tmp/seharness/out/silenteye-jpeg-bottom.jpg --payload /tmp/seharness/se-jpeg-text.payload.txt --k 11 --quality 78 --passphrase silenteye-jpeg-bottom --header BOTTOM --compress true",
       "verified": "the harness decodes its own carrier with the vendor JPEG plug-in and prints VENDOR_ROUNDTRIP_OK",
       "also": "The 32-bit header sits at the bottom-right corner and the payload is qCompress'ed. The passphrase is a table seed, not an AES key."
+    },
+    {
+      "id": "stegpy-png",
+      "operation": "Stegpy Extract",
+      "values": [
+        "Auto",
+        ""
+      ],
+      "carrier": "stegpy.png",
+      "payload": "stegpy.payload.txt",
+      "mime": "image/png",
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 160x120 RGB PNG with smooth gradients and low-level noise; cover not committed",
+      "command": "stegpy stegpy.payload.txt cover.png (wrote _cover.png, renamed to stegpy.png)",
+      "verified": "stegpy stegpy.png wrote _stegpy.payload.txt byte-for-byte equal to stegpy.payload.txt"
+    },
+    {
+      "id": "stegpy-bits4",
+      "operation": "Stegpy Extract",
+      "values": [
+        "PNG",
+        ""
+      ],
+      "carrier": "stegpy-bits4.png",
+      "payload": "stegpy.payload.bin",
+      "mime": "image/png",
+      "binary": true,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 160x120 RGB PNG with smooth gradients and low-level noise; cover not committed",
+      "command": "stegpy -b 4 stegpy.payload.bin cover.png (wrote _cover.png, renamed to stegpy-bits4.png)",
+      "verified": "stegpy stegpy-bits4.png wrote _stegpy.payload.bin byte-for-byte equal to stegpy.payload.bin",
+      "also": "Four bits per colour byte, no password. The payload is the 256 byte values 0..255.",
+      "preview": "hex"
+    },
+    {
+      "id": "stegpy-encrypted",
+      "operation": "Stegpy Extract",
+      "values": [
+        "PNG",
+        "stegpy-pass"
+      ],
+      "carrier": "stegpy-encrypted.png",
+      "payload": "stegpy.payload.bin",
+      "mime": "image/png",
+      "binary": true,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 160x120 RGB PNG with smooth gradients and low-level noise; cover not committed",
+      "command": "printf 'stegpy-pass\\nstegpy-pass\\n' | stegpy -p stegpy.payload.bin cover.png (wrote _cover.png, renamed to stegpy-encrypted.png)",
+      "verified": "stegpy.lsb.HostElement('stegpy-encrypted.png').read_message('stegpy-pass') wrote _stegpy.payload.bin byte-for-byte equal to stegpy.payload.bin; the CLI's password prompt needs a terminal, so verification used the package API",
+      "also": "Fernet adds a 16-byte salt plus a URL-safe base64 token, so the carrier is larger than the plain PNG. Two bits per colour byte.",
+      "preview": "hex"
+    },
+    {
+      "id": "stegpy-jpeg",
+      "operation": "Stegpy Extract",
+      "values": [
+        "Auto",
+        ""
+      ],
+      "carrier": "stegpy.jpg",
+      "payload": "stegpy.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 240x180 RGB JPEG, quality 92 with 4:2:0 subsampling; cover not committed",
+      "command": "stegpy -b 4 stegpy.payload.txt cover.jpg (wrote _cover.jpg, renamed to stegpy.jpg)",
+      "verified": "stegpy -b 4 stegpy.jpg wrote _stegpy.payload.txt byte-for-byte equal to stegpy.payload.txt; the carrier's first AC coefficient is -6, whose low two bits encode the 4-bit code",
+      "also": "Four bits per coefficient. A re-saved or re-compressed copy would lose the payload."
+    },
+    {
+      "id": "stegpy-wav",
+      "operation": "Stegpy Extract",
+      "values": [
+        "Auto",
+        ""
+      ],
+      "carrier": "stegpy.wav",
+      "payload": "stegpy.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 9600,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 16-bit mono 8 kHz WAV (1.2 s, quiet 220 Hz and 440 Hz tones with low-level noise); cover not committed",
+      "command": "stegpy stegpy.payload.txt cover.wav (wrote _cover.wav, renamed to stegpy.wav)",
+      "verified": "stegpy stegpy.wav wrote _stegpy.payload.txt byte-for-byte equal to stegpy.payload.txt",
+      "also": "stegpy treats a WAV as raw bytes and leaves the first 10,000 untouched; the message follows them. Two bits per byte."
+    },
+    {
+      "id": "stegpy-wav-encrypted",
+      "operation": "Stegpy Extract",
+      "values": [
+        "WAV",
+        "stegpy-wav-pass"
+      ],
+      "carrier": "stegpy-encrypted.wav",
+      "payload": "stegpy.payload.bin",
+      "mime": "audio/wav",
+      "binary": true,
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 16000,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 16-bit mono 8 kHz WAV (2 s, quiet 220 Hz and 440 Hz tones with low-level noise); cover not committed",
+      "command": "printf 'stegpy-wav-pass\\nstegpy-wav-pass\\n' | stegpy -b 4 -p stegpy.payload.bin cover-long.wav (wrote _cover-long.wav, renamed to stegpy-encrypted.wav)",
+      "verified": "stegpy.lsb.HostElement('stegpy-encrypted.wav').read_message('stegpy-wav-pass') wrote _stegpy.payload.bin byte-for-byte equal to stegpy.payload.bin; the CLI's password prompt needs a terminal, so verification used the package API",
+      "also": "Four bits per byte with the Fernet layer, covering a binary payload in the WAV layout.",
+      "preview": "hex"
+    },
+    {
+      "id": "stegpy-bmp",
+      "operation": "Stegpy Extract",
+      "values": [
+        "BMP",
+        ""
+      ],
+      "carrier": "stegpy.bmp",
+      "payload": "stegpy.payload.txt",
+      "mime": "image/bmp",
+      "selftest": false,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 96x72 24-bit BMP with smooth gradients and low-level noise; cover not committed",
+      "command": "stegpy stegpy.payload.txt cover.bmp (wrote _cover.bmp, renamed to stegpy.bmp)",
+      "verified": "stegpy stegpy.bmp wrote _stegpy.payload.txt byte-for-byte equal to stegpy.payload.txt"
+    },
+    {
+      "id": "stegpy-webp",
+      "operation": "Stegpy Extract",
+      "values": [
+        "WebP",
+        ""
+      ],
+      "carrier": "stegpy.webp",
+      "payload": "stegpy.payload.txt",
+      "mime": "image/webp",
+      "selftest": false,
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "procedurally generated 96x72 lossless WebP with smooth gradients and low-level noise; cover not committed",
+      "command": "stegpy stegpy.payload.txt cover.webp (wrote _cover.webp, renamed to stegpy.webp)",
+      "verified": "stegpy stegpy.webp wrote _stegpy.payload.txt byte-for-byte equal to stegpy.payload.txt",
+      "also": "Lossless WebP only; a lossy re-encode destroys the low bits."
+    },
+    {
+      "id": "stegpy-gallery",
+      "operation": "Stegpy Extract",
+      "values": [
+        "PNG",
+        ""
+      ],
+      "carrier": "stegpy-gallery.png",
+      "payload": "stegpy-gallery.payload.txt",
+      "mime": "image/png",
+      "tool": "stegpy 0.2.0 (izcoser; MIT)",
+      "cover": "CC0 green tree python photograph \"Morelia-viridis-1\" by Martin Thoma, resized to 240x180 (see imageLicenses)",
+      "command": "magick Morelia-viridis-1.jpg -resize 240x180 -strip -alpha off -type TrueColor PNG24:python-cover.png; stegpy stegpy-gallery.payload.txt python-cover.png (wrote _python-cover.png, renamed to stegpy-gallery.png)",
+      "verified": "stegpy stegpy-gallery.png wrote _stegpy-gallery.payload.txt byte-for-byte equal to stegpy-gallery.payload.txt",
+      "also": "A CC0 green tree python photograph for the stegpy row in the steganography gallery example."
     }
   ]
 }

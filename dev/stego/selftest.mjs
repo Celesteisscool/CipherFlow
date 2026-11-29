@@ -15,8 +15,10 @@
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
  * interval table and block walk, over PNG, WAV and JPEG carriers written by
  * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path, and
- * over JPEG carriers written by steghide 0.5.1 and 0.6.0, including the
- * default AES-256-CBC layout, -e none -Z and -K -N.
+ * over JPEG, BMP, WAV and AU carriers written by steghide 0.5.1 and 0.6.0,
+ * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
+ * Rijndael block sizes and every block-cipher mode, plus 24/8/4-bit BMP,
+ * 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU carriers.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -675,6 +677,24 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             steghideFixtures.some(f => f.id === "steghide-binary"),
         JSON.stringify(steghideFixtures.map(f => f.id)));
 
+    const phase2 = [
+        "steghide-rijndael-128-ecb", "steghide-rijndael-128-cfb", "steghide-rijndael-128-ofb",
+        "steghide-rijndael-128-nofb", "steghide-rijndael-128-ncfb", "steghide-rijndael-128-ctr",
+        "steghide-rijndael-192-cbc", "steghide-rijndael-256-cbc"
+    ];
+    check("Steghide fixtures cover every Rijndael block size and mode",
+        phase2.every(id => steghideFixtures.some(f => f.id === id)),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
+    const phase3 = [
+        "steghide-bmp", "steghide-bmp8", "steghide-bmp4",
+        "steghide-wav16", "steghide-wav8",
+        "steghide-au16", "steghide-aulaw", "steghide-au8"
+    ];
+    check("Steghide fixtures cover 24-bit/palette BMP, 8/16-bit WAV and every AU encoding",
+        phase3.every(id => steghideFixtures.some(f => f.id === id)),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
     const pass = "steghide-pass";
     const first = crypto.createHash("md5").update(pass, "utf8").digest();
     const second = crypto.createHash("md5").update(Buffer.concat([Buffer.from(pass, "utf8"), first])).digest();
@@ -698,8 +718,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
 
     const ordinary = fs.readFileSync(new URL("steghide-jpeg.jpg", fixtureDir));
-    await throws("Steghide rejects a non-JPEG",
-        () => runOp("Steghide Extract", Buffer.from("not a JPEG file"), ["steghide-pass"]));
+    await throws("Steghide rejects a file with no supported carrier signature",
+        () => runOp("Steghide Extract", Buffer.from("not a JPEG, BMP, WAV or AU file"), ["steghide-pass"]));
     await throws("Steghide rejects a truncated JPEG",
         () => runOp("Steghide Extract", ordinary.subarray(0, 200), ["steghide-pass"]));
 }

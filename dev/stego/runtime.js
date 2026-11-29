@@ -34,8 +34,8 @@
  *              header, Data blob, optional qCompress, and the passphrase-seeded
  *              stego table the JPEG plug-in uses.
  *   Steghide   JPEG non-zero DCT coefficients, passphrase-seeded lazy selector,
- *              24-bit header, default AES-256-CBC under the rijndael-128 block
- *              name, zlib, mhash CRC32 and filename.
+ *              24-bit header, all three Rijndael block sizes and the seven
+ *              block-cipher modes, zlib, mhash CRC32 and filename.
  *
  * Each format is reconstructed from its published source: OpenStego
  * (LSBInputStream / RandomLSBInputStream / OpenStegoCrypto), Allan Latham's
@@ -2184,7 +2184,7 @@ var CF_STEGO = (function () {
     ];
     var STEGHIDE_MODES = ["ecb", "cbc", "ofb", "cfb", "nofb", "ncfb", "ctr", "stream"];
 
-    function steghideSamples(decoded) {
+    function steghideJpegSamples(decoded) {
         if (!decoded || !decoded.components || !decoded.components.length) {
             fail("Steghide needs a JPEG with DCT coefficients.");
         }
@@ -2219,7 +2219,191 @@ var CF_STEGO = (function () {
             }
         }
         if (values.length < 3) fail("This JPEG has too few non-zero DCT coefficients for a steghide payload.");
-        return Int16Array.from(values);
+        // JPEG vertices hold three coefficient parities and a two-value modulus.
+        return {values: Uint8Array.from(values, function (value) { return (value < 0 ? -value : value) % 2; }),
+            samplesPerVertex: 3, modulus: 2, label: "JPEG"};
+    }
+
+    // steghide walks a BMP in file row order (bottom-up for a positive height),
+    // one sample per pixel. A 24-bit pixel's four-value vertex comes from the
+    // red/green/blue parity pairs; palette pixels use their index, with the
+    // 8-bit palette holding three samples per vertex and 1/4-bit two.
+    function steghideBmpSamples(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 26 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("Steghide's BMP reader needs a Windows bitmap (no BM signature).");
+        }
+        var dataOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        var width, height, bpp, compression, planes;
+        if (headerSize === 40) {
+            if (bytes.length < 54) fail("This BMP header is truncated.");
+            width = readLE32(bytes, 18) | 0;
+            height = readLE32(bytes, 22) | 0;
+            planes = readLE16(bytes, 26);
+            bpp = readLE16(bytes, 28);
+            compression = readLE32(bytes, 30);
+        } else if (headerSize === 12) {
+            width = readLE16(bytes, 18);
+            height = readLE16(bytes, 20);
+            planes = readLE16(bytes, 22);
+            bpp = readLE16(bytes, 24);
+            compression = 0;
+        } else {
+            fail("This BMP uses a " + headerSize + "-byte header; steghide reads only the 40-byte BITMAPINFOHEADER and the 12-byte BITMAPCOREHEADER.");
+        }
+        if (planes !== 1) fail("This BMP has " + planes + " colour planes; steghide reads single-plane bitmaps.");
+        if (compression !== 0) {
+            fail("This BMP uses compression method " + compression + "; steghide reads uncompressed BI_RGB bitmaps.");
+        }
+        if (width <= 0 || height <= 0) {
+            fail("This BMP has unsupported dimensions (steghide reads a positive width and a bottom-up positive height).");
+        }
+        if (bpp !== 1 && bpp !== 4 && bpp !== 8 && bpp !== 24) {
+            fail("This BMP has " + bpp + " bits per pixel; steghide reads 1-, 4-, 8- and 24-bit uncompressed bitmaps.");
+        }
+        if (dataOffset < 14 + headerSize || dataOffset > bytes.length) {
+            fail("This BMP's pixel-data offset is invalid.");
+        }
+        var rowBytes = Math.ceil(width * bpp / 8);
+        var stride = (rowBytes + 3) & ~3;
+        if (dataOffset + stride * height > bytes.length) {
+            fail("This BMP is truncated before the end of its pixel rows.");
+        }
+        var count = width * height;
+        if (count > STEGHIDE_MAX_SAMPLES) {
+            fail("This BMP has more than " + STEGHIDE_MAX_SAMPLES + " pixels, which is larger than the steghide decoder accepts.");
+        }
+
+        var values = new Uint8Array(count);
+        var samplesPerVertex, modulus;
+        if (bpp === 24) {
+            samplesPerVertex = 2;
+            modulus = 4;
+            for (var y = 0; y < height; y++) {
+                var at = dataOffset + y * stride;
+                for (var x = 0; x < width; x++, at += 3) {
+                    // BMP stores BGR; the embedded value pairs the red parity
+                    // with green and blue, exactly as BmpRGBSampleValue does.
+                    var red = bytes[at + 2] & 1;
+                    values[y * width + x] = (((red ^ (bytes[at + 1] & 1)) << 1) | (red ^ (bytes[at] & 1)));
+                }
+            }
+        } else if (bpp === 8) {
+            samplesPerVertex = 3;
+            modulus = 4;
+            for (y = 0; y < height; y++) {
+                at = dataOffset + y * stride;
+                for (x = 0; x < width; x++) values[y * width + x] = bytes[at + x] & 3;
+            }
+        } else {
+            samplesPerVertex = 2;
+            modulus = 2;
+            var perByte = 8 / bpp;
+            var mask = (1 << bpp) - 1;
+            for (y = 0; y < height; y++) {
+                at = dataOffset + y * stride;
+                for (x = 0; x < width; x++) {
+                    // Packed palette pixels run most-significant bits first.
+                    var packed = bytes[at + Math.floor(x / perByte)];
+                    var shift = 8 - bpp * ((x % perByte) + 1);
+                    values[y * width + x] = ((packed >> shift) & mask) & 1;
+                }
+            }
+        }
+        return {values: values, samplesPerVertex: samplesPerVertex, modulus: modulus, label: "BMP"};
+    }
+
+    // steghide's WAV reader takes every PCM sample in the data chunk's order:
+    // 8-bit samples as unsigned bytes and 16-bit samples as little-endian signed
+    // words. Only FormatTag 1 (plain PCM) is accepted, which is what the vendor
+    // writes and reads; 24/32-bit WAVs normally carry the extensible header the
+    // vendor rejects.
+    function steghideWavSamples(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 12 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "WAVE") {
+            fail("Steghide's WAV reader needs a RIFF/WAVE file.");
+        }
+        var format = null;
+        var dataOffset = -1;
+        var dataSize = 0;
+        var at = 12;
+        while (at + 8 <= bytes.length) {
+            var id = wavFourCC(bytes, at);
+            var size = readLE32(bytes, at + 4);
+            var start = at + 8;
+            if (start + size > bytes.length) {
+                fail("The WAV file is truncated inside its \"" + id + "\" chunk.");
+            }
+            if (id === "fmt " && !format) {
+                if (size < 16) fail("The WAV fmt chunk is too short to describe its samples.");
+                var audioFormat = readLE16(bytes, start);
+                var channels = readLE16(bytes, start + 2);
+                var blockAlign = readLE16(bytes, start + 12);
+                var bitsPerSample = readLE16(bytes, start + 14);
+                if (audioFormat !== 1) {
+                    fail("This WAV uses audio format 0x" + audioFormat.toString(16) + "; steghide reads plain PCM (FormatTag 1) WAV files.");
+                }
+                if (bitsPerSample !== 8 && bitsPerSample !== 16) {
+                    fail("This WAV uses " + bitsPerSample + " bits per sample; this decoder reads the 8- and 16-bit PCM WAV files steghide writes.");
+                }
+                if (!channels || blockAlign !== channels * (bitsPerSample / 8)) {
+                    fail("The WAV's channel count and block alignment do not agree with its sample width.");
+                }
+                format = {channels: channels, sampleBytes: bitsPerSample / 8, bitsPerSample: bitsPerSample};
+            } else if (id === "data" && dataOffset < 0) {
+                dataOffset = start;
+                dataSize = size;
+            }
+            at = start + size + (size & 1);
+        }
+        if (!format) fail("The WAV has no fmt chunk.");
+        if (dataOffset < 0) fail("The WAV has no data chunk.");
+        var count = Math.floor(dataSize / format.sampleBytes);
+        if (!count) fail("The WAV data chunk contains no complete samples.");
+        if (count > STEGHIDE_MAX_SAMPLES) {
+            fail("This WAV has more than " + STEGHIDE_MAX_SAMPLES + " samples, which is larger than the steghide decoder accepts.");
+        }
+        var values = new Uint8Array(count);
+        for (var i = 0; i < count; i++) {
+            values[i] = bytes[dataOffset + i * format.sampleBytes] & 1;
+        }
+        return {values: values, samplesPerVertex: 2, modulus: 2, label: "WAV"};
+    }
+
+    // Sun/NeXT AU: a 24-byte big-endian header, then samples in file order.
+    // steghide reads mu-law (encoding 1), signed 8-bit PCM (2) and signed 16-bit
+    // big-endian PCM (3); the low bit is the sample's parity for all three.
+    function steghideAuSamples(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 24 || bytes[0] !== 0x2e || bytes[1] !== 0x73 || bytes[2] !== 0x6e || bytes[3] !== 0x64) {
+            fail("Steghide's AU reader needs a Sun/NeXT audio file (no .snd signature).");
+        }
+        var dataOffset = readBE32(bytes, 4);
+        var dataSize = readBE32(bytes, 8);
+        var encoding = readBE32(bytes, 12);
+        var channels = readBE32(bytes, 20);
+        if (dataOffset < 24 || dataOffset > bytes.length) fail("This AU file has an invalid data offset.");
+        if (!channels) fail("This AU file claims no channels.");
+        var sampleBytes;
+        if (encoding === 1 || encoding === 2) sampleBytes = 1;
+        else if (encoding === 3) sampleBytes = 2;
+        else {
+            fail("This AU file uses encoding " + encoding + "; steghide reads mu-law (1), 8-bit PCM (2) and 16-bit PCM (3).");
+        }
+        var available = bytes.length - dataOffset;
+        var length = dataSize === 0xffffffff ? available : dataSize;
+        if (length > available) fail("This AU file is truncated before the end of its audio data.");
+        var count = Math.floor(length / sampleBytes);
+        if (!count) fail("This AU file contains no complete samples.");
+        if (count > STEGHIDE_MAX_SAMPLES) {
+            fail("This AU file has more than " + STEGHIDE_MAX_SAMPLES + " samples, which is larger than the steghide decoder accepts.");
+        }
+        var values = new Uint8Array(count);
+        for (var i = 0; i < count; i++) {
+            values[i] = bytes[dataOffset + i * sampleBytes + sampleBytes - 1] & 1;
+        }
+        return {values: values, samplesPerVertex: 2, modulus: 2, label: "AU"};
     }
 
     function steghideSeed(passphrase) {
@@ -2293,21 +2477,38 @@ var CF_STEGO = (function () {
         };
     }
 
-    function steghideBitReader(decoded, passphrase) {
-        var samples = steghideSamples(decoded);
+    function steghideBitReader(carrier, passphrase) {
+        var samples = carrier.values;
+        var samplesPerVertex = carrier.samplesPerVertex;
+        var modulus = carrier.modulus;
+        var bitsPerValue = modulus > 2 ? 2 : 1;
         var selector = steghideSelector(samples.length, passphrase);
         var at = 0;
-        return function readBit() {
-            // Extractor.cc rejects a request when sv_idx + 3 >= numSamples.
-            if (at + 3 >= samples.length) {
-                fail("The JPEG is too short to contain the whole steghide payload.");
+        var buffer = 0;
+        var buffered = 0;
+
+        function nextValue() {
+            // Extractor.cc rejects a request when sv_idx + samplesPerVertex >=
+            // numSamples; keep that strict bound for a one-value request.
+            if (at + samplesPerVertex >= samples.length) {
+                fail("This " + (carrier.label || "carrier") + " is too short to contain the whole steghide payload.");
             }
             var value = 0;
-            for (var j = 0; j < 3; j++) {
-                var sample = samples[selector.next()];
-                value = (value + ((sample < 0 ? -sample : sample) % 2)) % 2;
+            for (var j = 0; j < samplesPerVertex; j++) value += samples[selector.next()];
+            at += samplesPerVertex;
+            return value % modulus;
+        }
+
+        return function readBit() {
+            if (!buffered) {
+                // BitString::appendNAry appends each embedded value low bit first.
+                buffer = nextValue();
+                buffered = bitsPerValue;
             }
-            return value;
+            var bit = buffer & 1;
+            buffer >>= 1;
+            buffered--;
+            return bit;
         };
     }
 
@@ -2340,6 +2541,121 @@ var CF_STEGO = (function () {
             filled += take;
         }
         return key;
+    }
+
+    // libmcrypt names the Rijndael modules by block size: rijndael-128 has a
+    // 16-byte block, rijndael-192 a 24-byte block and rijndael-256 a 32-byte
+    // block. All three report a 32-byte key, so none of them is AES-192/256.
+    var STEGHIDE_RIJNDAEL_BLOCKS = {2: 16, 3: 24, 4: 32};
+
+    // Port of libmcrypt 2.5.8's mode modules. `mode` is steghide's 3-bit mode
+    // index: 0 ecb, 1 cbc, 2 ofb, 3 cfb, 4 nofb, 5 ncfb, 6 ctr. CFB and OFB are
+    // byte-at-a-time in libmcrypt, while NCFB and NOFB work a whole block at a
+    // time; that difference changes the keystream, so they cannot share code.
+    function steghideRijndaelDecrypt(ciphertext, key, iv, mode, blockSize) {
+        var columns = blockSize >> 2;
+        if (!ciphertext.length || ciphertext.length % blockSize) {
+            fail("The steghide ciphertext is not a whole number of " + blockSize + "-byte blocks.");
+        }
+        if (mode !== 0 && (!iv || iv.length !== blockSize)) {
+            fail("The steghide IV is not " + blockSize + " bytes.");
+        }
+        var roundKeys = aesExpandKeySize(key, columns);
+        var rounds = Math.max(key.length >> 2, columns) + 6;
+
+        function encryptBlock(block) {
+            return aesEncryptBlockRounds(block, roundKeys, rounds, columns);
+        }
+
+        function decryptBlock(block) {
+            return aesDecryptBlockRounds(block, roundKeys, rounds, columns);
+        }
+
+        var out = new Uint8Array(ciphertext.length);
+        var offset, i, block, plain, chunkLength;
+
+        if (mode === 0) { // ECB has no IV
+            for (offset = 0; offset < ciphertext.length; offset += blockSize) {
+                out.set(decryptBlock(ciphertext.subarray(offset, offset + blockSize)), offset);
+            }
+            return out;
+        }
+
+        if (mode === 1) { // CBC
+            var previous = iv;
+            for (offset = 0; offset < ciphertext.length; offset += blockSize) {
+                block = ciphertext.subarray(offset, offset + blockSize);
+                plain = decryptBlock(block);
+                for (i = 0; i < blockSize; i++) out[offset + i] = plain[i] ^ previous[i];
+                previous = block;
+            }
+            return out;
+        }
+
+        if (mode === 2) { // OFB, one byte at a time
+            var ofbRegister = new Uint8Array(iv);
+            for (i = 0; i < ciphertext.length; i++) {
+                var ofbKeystream = encryptBlock(ofbRegister);
+                out[i] = ciphertext[i] ^ ofbKeystream[0];
+                ofbRegister.copyWithin(0, 1);
+                ofbRegister[blockSize - 1] = ofbKeystream[0];
+            }
+            return out;
+        }
+
+        if (mode === 3) { // CFB, one byte at a time
+            var cfbRegister = new Uint8Array(iv);
+            for (i = 0; i < ciphertext.length; i++) {
+                var cfbKeystream = encryptBlock(cfbRegister);
+                var cfbByte = ciphertext[i];
+                out[i] = cfbByte ^ cfbKeystream[0];
+                cfbRegister.copyWithin(0, 1);
+                cfbRegister[blockSize - 1] = cfbByte;
+            }
+            return out;
+        }
+
+        if (mode === 4) { // NOFB, a whole block at a time
+            var nofbRegister = new Uint8Array(iv);
+            for (offset = 0; offset < ciphertext.length; offset += blockSize) {
+                nofbRegister = encryptBlock(nofbRegister);
+                chunkLength = Math.min(blockSize, ciphertext.length - offset);
+                for (i = 0; i < chunkLength; i++) {
+                    out[offset + i] = ciphertext[offset + i] ^ nofbRegister[i];
+                }
+            }
+            return out;
+        }
+
+        if (mode === 5) { // NCFB, a whole block at a time
+            var ncfbRegister = new Uint8Array(iv);
+            for (offset = 0; offset < ciphertext.length; offset += blockSize) {
+                var ncfbKeystream = encryptBlock(ncfbRegister);
+                chunkLength = Math.min(blockSize, ciphertext.length - offset);
+                var ncfbCipher = ciphertext.subarray(offset, offset + chunkLength);
+                for (i = 0; i < chunkLength; i++) out[offset + i] = ncfbCipher[i] ^ ncfbKeystream[i];
+                ncfbRegister.set(ncfbCipher, 0);
+            }
+            return out;
+        }
+
+        if (mode === 6) { // CTR, big-endian counter over the whole block
+            var counter = new Uint8Array(iv);
+            for (offset = 0; offset < ciphertext.length; offset += blockSize) {
+                var ctrKeystream = encryptBlock(counter);
+                chunkLength = Math.min(blockSize, ciphertext.length - offset);
+                for (i = 0; i < chunkLength; i++) out[offset + i] = ciphertext[offset + i] ^ ctrKeystream[i];
+                if (chunkLength === blockSize) {
+                    for (var at = blockSize - 1; at >= 0; at--) {
+                        if (counter[at] === 0xff) counter[at] = 0;
+                        else { counter[at]++; break; }
+                    }
+                }
+            }
+            return out;
+        }
+
+        fail("Unsupported steghide cipher mode index " + mode + ".");
     }
 
     // mhash's MHASH_CRC32 is the non-reflected CRC-32 (polynomial
@@ -2390,8 +2706,8 @@ var CF_STEGO = (function () {
         return out;
     }
 
-    async function steghideDecode(decoded, passphrase) {
-        var readBit = steghideBitReader(decoded, passphrase);
+    async function steghideDecode(carrier, passphrase) {
+        var readBit = steghideBitReader(carrier, passphrase);
         var magic = steghideReadBits(readBit, 24);
         if (magic !== 0x73688d) {
             fail("No steghide payload was found with that passphrase.");
@@ -2414,17 +2730,25 @@ var CF_STEGO = (function () {
         }
         var algorithmName = STEGHIDE_ALGORITHMS[algorithm];
         var modeName = STEGHIDE_MODES[mode];
-        if (algorithm !== 0 && algorithm !== 2) {
-            fail("This steghide carrier uses " + algorithmName + "." + modeName + "; this decoder supports none and rijndael-128.cbc.");
+        var blockSize = STEGHIDE_RIJNDAEL_BLOCKS[algorithm] || 0;
+        if (algorithm !== 0 && !blockSize) {
+            fail("This steghide carrier uses " + algorithmName + "." + modeName +
+                "; this decoder supports none and the three Rijndael ciphers (rijndael-128, rijndael-192 and rijndael-256).");
         }
-        if (algorithm === 2 && mode !== 1) {
-            fail("This steghide carrier uses rijndael-128." + modeName + "; this decoder supports only rijndael-128.cbc.");
+        if (blockSize && mode === 7) {
+            fail("This steghide carrier uses " + algorithmName + ".stream; libmcrypt does not allow the stream mode with a block cipher.");
         }
         var plainBits = steghideReadBits(readBit, 32);
         if (Math.ceil(plainBits / 8) > MAX_OUTPUT) {
             fail("The steghide payload is larger than this page will decode.");
         }
-        var encryptedBits = algorithm === 0 ? plainBits : 128 + Math.ceil(plainBits / 128) * 128;
+        // Encryption pads the plaintext to a whole block and prefixes the IV
+        // unless the mode is ECB. The block size comes from the cipher name.
+        var encryptedBits = plainBits;
+        if (algorithm !== 0) {
+            var blockBits = blockSize * 8;
+            encryptedBits = (mode === 0 ? 0 : blockBits) + Math.ceil(plainBits / blockBits) * blockBits;
+        }
         var encryptedBytes = Math.ceil(encryptedBits / 8);
         if (encryptedBytes > MAX_OUTPUT) {
             fail("The steghide payload is larger than this page will decode.");
@@ -2436,10 +2760,16 @@ var CF_STEGO = (function () {
 
         var plain = encrypted;
         var plainLength = plainBits;
-        if (algorithm === 2) {
-            if (encrypted.length < 32) fail("The steghide ciphertext is too short to contain an IV.");
+        if (algorithm !== 0) {
             var key = steghideKey(passphrase, 32);
-            plain = aesRijndaelCbcDecrypt(encrypted.subarray(16), key, encrypted.subarray(0, 16));
+            var iv = null;
+            var cipherText = encrypted;
+            if (mode !== 0) {
+                if (encrypted.length < blockSize) fail("The steghide ciphertext is too short to contain an IV.");
+                iv = encrypted.subarray(0, blockSize);
+                cipherText = encrypted.subarray(blockSize);
+            }
+            plain = steghideRijndaelDecrypt(cipherText, key, iv, mode, blockSize);
         }
 
         var pos = 0;
@@ -2501,11 +2831,28 @@ var CF_STEGO = (function () {
         } catch (err) {
             fail("Could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
         }
-        return steghideDecode(decoded, passphrase);
+        return steghideDecode(steghideJpegSamples(decoded), passphrase);
+    }
+
+    async function steghideFromCarrier(input, passphrase) {
+        var bytes = toBytes(input);
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+            return steghideFromJpeg(bytes, passphrase);
+        }
+        if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+            return steghideDecode(steghideBmpSamples(bytes), passphrase);
+        }
+        if (bytes.length >= 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") {
+            return steghideDecode(steghideWavSamples(bytes), passphrase);
+        }
+        if (bytes.length >= 4 && bytes[0] === 0x2e && bytes[1] === 0x73 && bytes[2] === 0x6e && bytes[3] === 0x64) {
+            return steghideDecode(steghideAuSamples(bytes), passphrase);
+        }
+        fail("Steghide needs a JPEG, BMP, WAV or AU carrier (no recognised file signature).");
     }
 
     async function steghideExtract(input, passphrase) {
-        return toByteArray(await steghideFromJpeg(input, passphrase));
+        return toByteArray(await steghideFromCarrier(input, passphrase));
     }
 
     /* ------------------------------------------------------------- AES-256
@@ -2551,11 +2898,14 @@ var CF_STEGO = (function () {
             AES_SBOX[word & 0xff];
     }
 
-    function aesExpandKeySize(key) {
+    function aesExpandKeySize(key, columns) {
+        if (!columns) columns = 4;
         var nk = key.length >> 2;
         if (nk !== 4 && nk !== 6 && nk !== 8) fail("AES needs a 16-, 24- or 32-byte key.");
-        var rounds = nk + 6;
-        var total = 4 * (rounds + 1);
+        // Rijndael's round count and expanded-key length follow the larger of
+        // the key and block lengths; AES is the columns = 4 case.
+        var rounds = Math.max(nk, columns) + 6;
+        var total = columns * (rounds + 1);
         var words = new Uint32Array(total);
         for (var i = 0; i < nk; i++) words[i] = readBE32(key, i * 4);
         var rcon = 1;
@@ -2577,9 +2927,10 @@ var CF_STEGO = (function () {
         return aesExpandKeySize(key);
     }
 
-    function aesAddRoundKey(state, words, round) {
-        for (var column = 0; column < 4; column++) {
-            var word = words[round * 4 + column];
+    function aesAddRoundKey(state, words, round, columns) {
+        if (!columns) columns = state.length >> 2;
+        for (var column = 0; column < columns; column++) {
+            var word = words[round * columns + column];
             var at = column * 4;
             state[at] ^= (word >>> 24) & 0xff;
             state[at + 1] ^= (word >>> 16) & 0xff;
@@ -2588,15 +2939,36 @@ var CF_STEGO = (function () {
         }
     }
 
-    function aesInvShiftRows(state) {
+    // Rijndael's row offsets are 0,1,2,3 for 128- and 192-bit blocks and
+    // 0,1,3,4 for the 256-bit block (FIPS-197 is the four-column case).
+    function aesShiftRows(state, columns) {
+        if (!columns) columns = state.length >> 2;
+        var shifts = columns === 8 ? [0, 1, 3, 4] : [0, 1, 2, 3];
         var copy = new Uint8Array(state);
-        state[1] = copy[13]; state[5] = copy[1]; state[9] = copy[5]; state[13] = copy[9];
-        state[2] = copy[10]; state[6] = copy[14]; state[10] = copy[2]; state[14] = copy[6];
-        state[3] = copy[7]; state[7] = copy[11]; state[11] = copy[15]; state[15] = copy[3];
+        for (var row = 0; row < 4; row++) {
+            for (var column = 0; column < columns; column++) {
+                state[row + 4 * column] = copy[row + 4 * ((column + shifts[row]) % columns)];
+            }
+        }
+    }
+
+    function aesInvShiftRows(state, columns) {
+        if (!columns) columns = state.length >> 2;
+        var shifts = columns === 8 ? [0, 1, 3, 4] : [0, 1, 2, 3];
+        var copy = new Uint8Array(state);
+        for (var row = 0; row < 4; row++) {
+            for (var column = 0; column < columns; column++) {
+                state[row + 4 * column] = copy[row + 4 * ((column - shifts[row] + columns) % columns)];
+            }
+        }
+    }
+
+    function aesSubBytes(state) {
+        for (var i = 0; i < state.length; i++) state[i] = AES_SBOX[state[i]];
     }
 
     function aesInvSubBytes(state) {
-        for (var i = 0; i < 16; i++) state[i] = AES_INV_SBOX[state[i]];
+        for (var i = 0; i < state.length; i++) state[i] = AES_INV_SBOX[state[i]];
     }
 
     function aesGmul(a, b) {
@@ -2611,8 +2983,21 @@ var CF_STEGO = (function () {
         return product & 0xff;
     }
 
-    function aesInvMixColumns(state) {
-        for (var col = 0; col < 4; col++) {
+    function aesMixColumns(state, columns) {
+        if (!columns) columns = state.length >> 2;
+        for (var col = 0; col < columns; col++) {
+            var at = col * 4;
+            var a0 = state[at], a1 = state[at + 1], a2 = state[at + 2], a3 = state[at + 3];
+            state[at] = aesXtime(a0) ^ (aesXtime(a1) ^ a1) ^ a2 ^ a3;
+            state[at + 1] = a0 ^ aesXtime(a1) ^ (aesXtime(a2) ^ a2) ^ a3;
+            state[at + 2] = a0 ^ a1 ^ aesXtime(a2) ^ (aesXtime(a3) ^ a3);
+            state[at + 3] = (aesXtime(a0) ^ a0) ^ a1 ^ a2 ^ aesXtime(a3);
+        }
+    }
+
+    function aesInvMixColumns(state, columns) {
+        if (!columns) columns = state.length >> 2;
+        for (var col = 0; col < columns; col++) {
             var at = col * 4;
             var a0 = state[at], a1 = state[at + 1], a2 = state[at + 2], a3 = state[at + 3];
             state[at] = aesGmul(a0, 14) ^ aesGmul(a1, 11) ^ aesGmul(a2, 13) ^ aesGmul(a3, 9);
@@ -2622,18 +3007,35 @@ var CF_STEGO = (function () {
         }
     }
 
-    function aesDecryptBlockRounds(block, roundKeys, rounds) {
+    function aesDecryptBlockRounds(block, roundKeys, rounds, columns) {
+        if (!columns) columns = block.length >> 2;
         var state = new Uint8Array(block);
-        aesAddRoundKey(state, roundKeys, rounds);
+        aesAddRoundKey(state, roundKeys, rounds, columns);
         for (var round = rounds - 1; round >= 1; round--) {
-            aesInvShiftRows(state);
+            aesInvShiftRows(state, columns);
             aesInvSubBytes(state);
-            aesAddRoundKey(state, roundKeys, round);
-            aesInvMixColumns(state);
+            aesAddRoundKey(state, roundKeys, round, columns);
+            aesInvMixColumns(state, columns);
         }
-        aesInvShiftRows(state);
+        aesInvShiftRows(state, columns);
         aesInvSubBytes(state);
-        aesAddRoundKey(state, roundKeys, 0);
+        aesAddRoundKey(state, roundKeys, 0, columns);
+        return state;
+    }
+
+    function aesEncryptBlockRounds(block, roundKeys, rounds, columns) {
+        if (!columns) columns = block.length >> 2;
+        var state = new Uint8Array(block);
+        aesAddRoundKey(state, roundKeys, 0, columns);
+        for (var round = 1; round < rounds; round++) {
+            aesSubBytes(state);
+            aesShiftRows(state, columns);
+            aesMixColumns(state, columns);
+            aesAddRoundKey(state, roundKeys, round, columns);
+        }
+        aesSubBytes(state);
+        aesShiftRows(state, columns);
+        aesAddRoundKey(state, roundKeys, rounds, columns);
         return state;
     }
 
@@ -4321,10 +4723,15 @@ var CF_STEGO = (function () {
         extractF5: f5Extract,
         extractSteghide: steghideExtract,
         steghideFromJpeg: steghideFromJpeg,
-        steghideSamples: steghideSamples,
+        steghideFromCarrier: steghideFromCarrier,
+        steghideJpegSamples: steghideJpegSamples,
+        steghideBmpSamples: steghideBmpSamples,
+        steghideWavSamples: steghideWavSamples,
+        steghideAuSamples: steghideAuSamples,
         steghideSelector: steghideSelector,
         steghideKey: steghideKey,
         steghideCrc32: steghideCrc32,
+        steghideRijndaelDecrypt: steghideRijndaelDecrypt,
         aesExpandKeySize: aesExpandKeySize,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,

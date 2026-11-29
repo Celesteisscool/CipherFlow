@@ -1,0 +1,62 @@
+CipherFlow
+Copyright (C) 2026 CipherFlow contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+Source code: https://github.com/Celesteisscool/CipherFlow
+
+Bundled third-party code
+------------------------
+
+CyberChef 11.5.0
+  Copyright GCHQ and the CyberChef contributors.
+  Apache License 2.0. The engine, worker and operation modules under assets/
+  are built from CyberChef. See LICENSES/Apache-2.0.txt.
+
+jpeg-js decoder
+  Copyright 2011 notmasteryet.
+  Apache License 2.0. Adapted in dev/stego/jpeg-coeff.js.
+  See LICENSES/Apache-2.0.txt.
+
+pngjs
+  MIT License. Used by the CyberChef build and the steganography self-test.
+
+Blowfish reference tables
+  Constants from Bruce Schneier's public-domain Blowfish reference
+  implementation, in dev/stego/blowfish-tables.js.
+
+Format references
+-----------------
+
+The steganography decoders under dev/stego are CipherFlow's own JavaScript
+implementations, written from the published formats and behaviour of the
+projects below. Their source files are not vendored in this repository; the
+projects are acknowledged here because their formats and documentation made
+the implementations possible.
+
+  OpenStego 0.8.6              GPL-2.0              Samir Vaidya
+  JPHide / JPSeek 0.3, 0.51    GPL                  Allan Latham
+  JSteg                        public domain        Derek Upham
+  StegFS                       GPL-2.0-or-later     the StegFS authors
+  OutGuess 0.2                 BSD                  Niels Provos
+  StegoShare 1.01              GPL-3.0              Digital Equality Foundation
+  SilentEye 0.4.3              GPL-3.0-or-later     Sébastien Drouet
+  F5                           GPL-2.0              Andreas Westfeld
+  SNOW 20130616                Apache-2.0           Matthew Kwan
+  stegpy 0.2.0                 MIT                  the stegpy authors
+  stego-lsb 1.7.4              MIT                  Ryan Gibson
+  steghide 0.5.1 / 0.6.0       GPL-2.0-or-later     Stefan Hetzl
+
+steghide support is planned but is not yet part of this release. Any ported
+code will retain the original copyright and license notice in the new source
+file.

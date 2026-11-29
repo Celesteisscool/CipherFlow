@@ -95,6 +95,16 @@ node dev/gen-meta.mjs        # -> dev/meta.json, dev/testplan.json
 node dev/build.mjs           # -> index.html
 ```
 
+## License
+
+CipherFlow is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [`LICENSE`](LICENSE) for the full text and [`NOTICE`](NOTICE) for
+third-party acknowledgements.
+
+Source: <https://github.com/Celesteisscool/CipherFlow>
+
 ## Credits
 
 Built on [CyberChef](https://github.com/gchq/CyberChef) (Apache-2.0). Some operation

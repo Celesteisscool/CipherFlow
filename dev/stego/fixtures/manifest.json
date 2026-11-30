@@ -1157,6 +1157,216 @@
       "command": "steghide embed -cf /tmp/steghide-phase3/cover.jpg -ef steghide.payload.txt -sf steghide-twofish-cbc.jpg -e twofish cbc -p steghide-pass",
       "verified": "steghide 0.6.0 extract -sf steghide-twofish-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
       "also": "Twofish uses libmcrypt's 16-byte block and 32-byte key; CBC is its default IV mode."
+    },
+    {
+      "id": "steghide-blowfish-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-blowfish-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-blowfish-cbc.jpg -e blowfish cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-blowfish-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "libmcrypt's Blowfish module uses an 8-byte block and a 56-byte key."
+    },
+    {
+      "id": "steghide-cast-128-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-cast-128-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-cast-128-cbc.jpg -e cast-128 cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-cast-128-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "libmcrypt's CAST-128 module uses an 8-byte block and a 16-byte key (16 rounds)."
+    },
+    {
+      "id": "steghide-des-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-des-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-des-cbc.jpg -e des cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-des-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Single DES: 8-byte block and 8-byte key."
+    },
+    {
+      "id": "steghide-tripledes-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-tripledes-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-tripledes-cbc.jpg -e tripledes cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-tripledes-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "libmcrypt's tripledes is EDE with a 24-byte key and an 8-byte block."
+    },
+    {
+      "id": "steghide-rc2-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-rc2-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-rc2-cbc.jpg -e rc2 cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-rc2-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "libmcrypt's RC2 module uses its 128-byte maximum key and an 8-byte block; the 1024-bit effective-key phase is not reduced."
+    },
+    {
+      "id": "steghide-arcfour-stream",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-arcfour-stream.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-arcfour-stream.jpg -e arcfour stream -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-arcfour-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Arcfour is libmcrypt's RC4 stream module: 256-byte key, no IV and no block padding."
+    },
+    {
+      "id": "steghide-cast-256-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-cast-256-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-cast-256-cbc.jpg -e cast-256 cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-cast-256-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "CAST-256: 16-byte block, 32-byte key, twelve quad-rounds; all seven block modes were also exercised from temporary 0.5.1 carriers read back by 0.6.0."
+    },
+    {
+      "id": "steghide-gost-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-gost-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-gost-cbc.jpg -e gost cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-gost-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "GOST 28147-89: 8-byte block, 32-byte key, the Applied Cryptography S-box set libmcrypt ships; all seven block modes were also exercised."
+    },
+    {
+      "id": "steghide-loki97-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-loki97-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-loki97-cbc.jpg -e loki97 cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-loki97-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "LOKI97: 16-byte block, 32-byte key, 16 rounds; its GF(2^13)/GF(2^11) S-boxes are generated at load time; all seven block modes were also exercised."
+    },
+    {
+      "id": "steghide-saferplus-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-saferplus-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-saferplus-cbc.jpg -e saferplus cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-saferplus-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "SAFER+: 16-byte block, 32-byte key, 16 rounds; all seven block modes were also exercised."
+    },
+    {
+      "id": "steghide-serpent-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-serpent-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-serpent-cbc.jpg -e serpent cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-serpent-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Serpent: 16-byte block, 32-byte key, 32 rounds; all seven block modes were also exercised."
+    },
+    {
+      "id": "steghide-xtea-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-xtea-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-xtea-cbc.jpg -e xtea cbc -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-xtea-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "xTEA: 8-byte block, 16-byte key, 32 rounds; all seven block modes were also exercised."
+    },
+    {
+      "id": "steghide-wake-stream",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-wake-stream.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-wake-stream.jpg -e wake stream -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-wake-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "WAKE: 32-byte key and a byte-oriented stream state, no IV and no block padding."
+    },
+    {
+      "id": "steghide-enigma-stream",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-enigma-stream.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15)",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-enigma-stream.jpg -e enigma stream -p steghide-pass",
+      "verified": "steghide 0.6.0 extract -sf steghide-enigma-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Enigma: 13-byte key and a byte-substitution stream; the stream's last byte is byte-padded, so the decoder reads the full rounded ciphertext."
     }
   ]
 }

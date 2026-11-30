@@ -17,8 +17,9 @@
  * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path, and
  * over JPEG, BMP, WAV and AU carriers written by steghide 0.5.1 and 0.6.0,
  * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
- * Rijndael block sizes, Twofish CBC and every block-cipher mode, plus
- * 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU carriers.
+ * Rijndael block sizes, every Tier 2 and Tier 3 cipher and every block-cipher
+ * mode, plus 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU
+ * carriers.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -695,9 +696,22 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         phase3.every(id => steghideFixtures.some(f => f.id === id)),
         JSON.stringify(steghideFixtures.map(f => f.id)));
 
-    const phase4 = ["steghide-twofish-cbc"];
-    check("Steghide fixtures cover Twofish",
+    const phase4 = [
+        "steghide-twofish-cbc", "steghide-blowfish-cbc", "steghide-cast-128-cbc",
+        "steghide-des-cbc", "steghide-tripledes-cbc", "steghide-rc2-cbc",
+        "steghide-arcfour-stream"
+    ];
+    check("Steghide fixtures cover all Tier 2 ciphers",
         phase4.every(id => steghideFixtures.some(f => f.id === id)),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
+    const phase5 = [
+        "steghide-cast-256-cbc", "steghide-gost-cbc", "steghide-loki97-cbc",
+        "steghide-saferplus-cbc", "steghide-serpent-cbc", "steghide-xtea-cbc",
+        "steghide-wake-stream", "steghide-enigma-stream"
+    ];
+    check("Steghide fixtures cover all Tier 3 ciphers",
+        phase5.every(id => steghideFixtures.some(f => f.id === id)),
         JSON.stringify(steghideFixtures.map(f => f.id)));
 
     const pass = "steghide-pass";
@@ -716,6 +730,75 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             Buffer.from("019f9809de1711858faac3a3ba20fbc3", "hex"),
             Buffer.from("9f589f5cf6122c32b6bfec2f2ae8c35a", "hex"), null, 0)),
         Buffer.from("d491db16e7b1c39e86cb086b789f5419", "hex"));
+
+    // Tier 2 vectors produced by libmcrypt 2.5.8 itself (ECB/stream).
+    function libmcryptKey(size) {
+        return Buffer.from(Array.from({length: size}, (_, i) => (i * 2 + 10) % 256));
+    }
+    const libmcryptBlock = Buffer.from("0001020304050607", "hex");
+    bytes("Steghide Blowfish matches libmcrypt's block vector",
+        Buffer.from(T.steghideBlowfishDecrypt(
+            Buffer.from("c8c033bc57874d74", "hex"), libmcryptKey(56), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide CAST-128 matches libmcrypt's block vector",
+        Buffer.from(T.steghideCast128Decrypt(
+            Buffer.from("434e25460c8c9525", "hex"), libmcryptKey(16), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide DES matches libmcrypt's block vector",
+        Buffer.from(T.steghideDesDecrypt(
+            Buffer.from("a1502d70ba1320c8", "hex"), libmcryptKey(8), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide 3DES matches libmcrypt's block vector",
+        Buffer.from(T.steghideTripleDesDecrypt(
+            Buffer.from("10d3b9efdef3ec1b", "hex"), libmcryptKey(24), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide RC2 matches libmcrypt's block vector",
+        Buffer.from(T.steghideRc2Decrypt(
+            Buffer.from("becbe4c8e6237a14", "hex"), libmcryptKey(128), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide Arcfour matches libmcrypt's stream vector",
+        Buffer.from(T.steghideArcfourDecrypt(
+            Buffer.from("3abaa03a286e24c4196d292ab72934d6854c3eee", "hex"),
+            libmcryptKey(256))),
+        Buffer.from("000102030405060708090a0b0c0d0e0f10111213", "hex"));
+
+    // libmcrypt 2.5.8 self-test vectors for the remaining Tier 3 ciphers.
+    const libmcryptBlock16 = Buffer.from("000102030405060708090a0b0c0d0e0f", "hex");
+    bytes("Steghide CAST-256 matches libmcrypt's block vector",
+        Buffer.from(T.steghideCast256Decrypt(
+            Buffer.from("5db4dd765f1d3835615a14afcb5dc2f5", "hex"), libmcryptKey(32), null, 0)),
+        libmcryptBlock16);
+    bytes("Steghide GOST matches libmcrypt's block vector",
+        Buffer.from(T.steghideGostDecrypt(
+            Buffer.from("e498cf78cdf1d4a5", "hex"), libmcryptKey(32), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide LOKI97 matches libmcrypt's block vector",
+        Buffer.from(T.steghideLoki97Decrypt(
+            Buffer.from("8cb28c958024bae27a94c698f96f12a9", "hex"), libmcryptKey(32), null, 0)),
+        libmcryptBlock16);
+    bytes("Steghide SAFER+ matches libmcrypt's block vector",
+        Buffer.from(T.steghideSaferPlusDecrypt(
+            Buffer.from("97fa76704bf6b578549f65c6f75b228b", "hex"), libmcryptKey(32), null, 0)),
+        libmcryptBlock16);
+    bytes("Steghide Serpent matches libmcrypt's block vector",
+        Buffer.from(T.steghideSerpentDecrypt(
+            Buffer.from("9a99455df5080bfccadf049b5aaf7d61", "hex"), libmcryptKey(32), null, 0)),
+        libmcryptBlock16);
+    bytes("Steghide xTEA matches libmcrypt's block vector",
+        Buffer.from(T.steghideXteaDecrypt(
+            Buffer.from("f61e7ff6da7cdb27", "hex"), libmcryptKey(16), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide WAKE matches libmcrypt's stream vector",
+        Buffer.from(T.steghideWakeDecrypt(
+            Buffer.from("434d575db053acfe6e4076f05298bedbd5f4f000be555d029b1367cffc7cd51bba61c76aa17da3530fb7d9", "hex"),
+            Buffer.from(Array.from({length: 32}, (_, i) => (i * 5 + 10) & 0xff)))),
+        Buffer.from(Array.from({length: 43}, (_, i) => (i + 5) % 255)));
+    const enigmaKey = Buffer.alloc(13);
+    Buffer.from("enadyotr", "latin1").copy(enigmaKey);
+    bytes("Steghide Enigma matches libmcrypt's stream vector",
+        Buffer.from(T.steghideEnigmaDecrypt(
+            Buffer.from("f3edda7da20f8975884600f014d32c7a08e59d7b", "hex"), enigmaKey)),
+        Buffer.from(Array.from({length: 20}, (_, i) => i)));
 
     for (const fixture of steghideFixtures) {
         try {

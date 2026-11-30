@@ -104,6 +104,11 @@ var CF_STEGO = (function () {
         return bytes[offset] | (bytes[offset + 1] << 8);
     }
 
+    function writeLE16(out, offset, value) {
+        out[offset] = value & 0xff;
+        out[offset + 1] = (value >>> 8) & 0xff;
+    }
+
     function readLE32(bytes, offset) {
         return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
     }
@@ -2767,10 +2772,1198 @@ var CF_STEGO = (function () {
             function (block) { return steghideTwofishDecryptBlock(state, block); });
     }
 
+    /* --------------------------------------------------------- Blowfish
+     * libmcrypt's Blowfish module reads and writes each 64-bit block as two
+     * big-endian 32-bit words, while its key expansion runs on native words.
+     * The JPHide helper above already has both halves: bfExpandKey builds the
+     * schedule from key bytes, and bfEncryptWords/bfDecryptWords operate on
+     * the word pair. steghide uses libmcrypt's 56-byte maximum key.
+     */
+    function steghideBlowfishDecrypt(ciphertext, key, iv, mode) {
+        var expanded = bfExpandKey(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) {
+                var words = bfEncryptWords(readBE32(block, 0), readBE32(block, 4), expanded);
+                var out = new Uint8Array(8);
+                writeBE32(out, 0, words[0]);
+                writeBE32(out, 4, words[1]);
+                return out;
+            },
+            function (block) {
+                var words = bfDecryptWords(readBE32(block, 0), readBE32(block, 4), expanded);
+                var out = new Uint8Array(8);
+                writeBE32(out, 0, words[0]);
+                writeBE32(out, 4, words[1]);
+                return out;
+            });
+    }
+
+    /* --------------------------------------------------------------- DES
+     * The FIPS DES helper above is also what libmcrypt's des module uses. Add
+     * the encryption direction for 3DES and the mode wrappers here; the mode
+     * layer supplies CBC/CFB/OFB/CTR around these single-block functions.
+     */
+    function desEncryptBlock(block, keys) {
+        var hi = readBE32(block, 0);
+        var lo = readBE32(block, 4);
+        var ip = permute64(hi, lo, DES_IP);
+        var left = 0, right = 0;
+        for (var i = 0; i < 32; i++) {
+            left = (left << 1) | ip[i];
+            right = (right << 1) | ip[32 + i];
+        }
+        for (var round = 0; round < 16; round++) {
+            var next = (left ^ desF(right, keys[round])) >>> 0;
+            left = right;
+            right = next;
+        }
+        // DES preoutput is R16 || L16, which is right || left here.
+        var fp = permute64(right, left, DES_FP);
+        var out = new Uint8Array(8);
+        for (var n = 0; n < 8; n++) {
+            out[n] = 0;
+            for (var b = 0; b < 8; b++) out[n] = (out[n] << 1) | fp[n * 8 + b];
+        }
+        return out;
+    }
+
+    function steghideDesDecrypt(ciphertext, key, iv, mode) {
+        var keys = desSubkeys(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) { return desEncryptBlock(block, keys); },
+            function (block) { return desDecryptBlock(block, keys); });
+    }
+
+    // libmcrypt's tripledes is EDE with the key split into three 8-byte parts:
+    // encrypt E(k1), D(k2), E(k3); decrypt D(k3), E(k2), D(k1).
+    function steghideTripleDesDecrypt(ciphertext, key, iv, mode) {
+        var k1 = desSubkeys(key.subarray(0, 8));
+        var k2 = desSubkeys(key.subarray(8, 16));
+        var k3 = desSubkeys(key.subarray(16, 24));
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) {
+                return desEncryptBlock(desDecryptBlock(desEncryptBlock(block, k1), k2), k3);
+            },
+            function (block) {
+                return desDecryptBlock(desEncryptBlock(desDecryptBlock(block, k3), k2), k1);
+            });
+    }
+
+    /* ------------------------------------------------------------ CAST-128
+     * Port of libmcrypt 2.5.8's cast-128.c (Steve Reid's public-domain C
+     * implementation). CAST reads and writes big-endian 32-bit words. Steve
+     * Reid's key schedule uses S-boxes 5-8; the round functions use 1-4.
+     */
+    function castRotl(x, n) {
+        n &= 31;
+        return ((x << n) | (x >>> (32 - n))) >>> 0;
+    }
+
+    function castXor() {
+        var value = 0;
+        for (var i = 0; i < arguments.length; i++) value ^= arguments[i];
+        return value >>> 0;
+    }
+
+    function castSchedule(rawkey) {
+        var S5 = CF_CAST_S5, S6 = CF_CAST_S6, S7 = CF_CAST_S7, S8 = CF_CAST_S8;
+        function ua(x) { return (x >>> 24) & 0xff; }
+        function ub(x) { return (x >>> 16) & 0xff; }
+        function uc(x) { return (x >>> 8) & 0xff; }
+        function ud(x) { return x & 0xff; }
+        var x = [0, 0, 0, 0], z = [0, 0, 0, 0], t = [0, 0, 0, 0];
+        var xk = new Uint32Array(32);
+        var i, j;
+        for (i = 0; i < 4; i++) {
+            x[i] = 0;
+            for (j = 0; j < 4; j++) {
+                if (i * 4 + j < rawkey.length) x[i] |= rawkey[i * 4 + j] << (24 - j * 8);
+            }
+            x[i] = x[i] >>> 0;
+        }
+        for (i = 0; i < 32; i += 4) {
+            if ((i & 4) === 0) {
+                t[0] = z[0] = castXor(x[0], S5[ub(x[3])], S6[ud(x[3])], S7[ua(x[3])], S8[uc(x[3])], S7[ua(x[2])]);
+                t[1] = z[1] = castXor(x[2], S5[ua(z[0])], S6[uc(z[0])], S7[ub(z[0])], S8[ud(z[0])], S8[uc(x[2])]);
+                t[2] = z[2] = castXor(x[3], S5[ud(z[1])], S6[uc(z[1])], S7[ub(z[1])], S8[ua(z[1])], S5[ub(x[2])]);
+                t[3] = z[3] = castXor(x[1], S5[uc(z[2])], S6[ub(z[2])], S7[ud(z[2])], S8[ua(z[2])], S6[ud(x[2])]);
+            } else {
+                t[0] = x[0] = castXor(z[2], S5[ub(z[1])], S6[ud(z[1])], S7[ua(z[1])], S8[uc(z[1])], S7[ua(z[0])]);
+                t[1] = x[1] = castXor(z[0], S5[ua(x[0])], S6[uc(x[0])], S7[ub(x[0])], S8[ud(x[0])], S8[uc(z[0])]);
+                t[2] = x[2] = castXor(z[1], S5[ud(x[1])], S6[uc(x[1])], S7[ub(x[1])], S8[ua(x[1])], S5[ub(z[0])]);
+                t[3] = x[3] = castXor(z[3], S5[uc(x[2])], S6[ub(x[2])], S7[ud(x[2])], S8[ua(x[2])], S6[ud(z[0])]);
+            }
+            if ((i & 12) === 0 || (i & 12) === 12) {
+                xk[i] = castXor(S5[ua(t[2])], S6[ub(t[2])], S7[ud(t[1])], S8[uc(t[1])]);
+                xk[i + 1] = castXor(S5[uc(t[2])], S6[ud(t[2])], S7[ub(t[1])], S8[ua(t[1])]);
+                xk[i + 2] = castXor(S5[ua(t[3])], S6[ub(t[3])], S7[ud(t[0])], S8[uc(t[0])]);
+                xk[i + 3] = castXor(S5[uc(t[3])], S6[ud(t[3])], S7[ub(t[0])], S8[ua(t[0])]);
+            } else {
+                xk[i] = castXor(S5[ud(t[0])], S6[uc(t[0])], S7[ua(t[3])], S8[ub(t[3])]);
+                xk[i + 1] = castXor(S5[ub(t[0])], S6[ua(t[0])], S7[uc(t[3])], S8[ud(t[3])]);
+                xk[i + 2] = castXor(S5[ud(t[1])], S6[uc(t[1])], S7[ua(t[2])], S8[ub(t[2])]);
+                xk[i + 3] = castXor(S5[ub(t[1])], S6[ua(t[1])], S7[uc(t[2])], S8[ud(t[2])]);
+            }
+            if ((i & 12) === 0) {
+                xk[i] = castXor(xk[i], S5[uc(z[0])]);
+                xk[i + 1] = castXor(xk[i + 1], S6[uc(z[1])]);
+                xk[i + 2] = castXor(xk[i + 2], S7[ub(z[2])]);
+                xk[i + 3] = castXor(xk[i + 3], S8[ua(z[3])]);
+            } else if ((i & 12) === 4) {
+                xk[i] = castXor(xk[i], S5[ua(x[2])]);
+                xk[i + 1] = castXor(xk[i + 1], S6[ub(x[3])]);
+                xk[i + 2] = castXor(xk[i + 2], S7[ud(x[0])]);
+                xk[i + 3] = castXor(xk[i + 3], S8[ud(x[1])]);
+            } else if ((i & 12) === 8) {
+                xk[i] = castXor(xk[i], S5[ub(z[2])]);
+                xk[i + 1] = castXor(xk[i + 1], S6[ua(z[3])]);
+                xk[i + 2] = castXor(xk[i + 2], S7[uc(z[0])]);
+                xk[i + 3] = castXor(xk[i + 3], S8[uc(z[1])]);
+            } else {
+                xk[i] = castXor(xk[i], S5[ud(x[0])]);
+                xk[i + 1] = castXor(xk[i + 1], S6[ud(x[1])]);
+                xk[i + 2] = castXor(xk[i + 2], S7[ua(x[2])]);
+                xk[i + 3] = castXor(xk[i + 3], S8[ub(x[3])]);
+            }
+            if (i >= 16) {
+                xk[i] &= 31;
+                xk[i + 1] &= 31;
+                xk[i + 2] &= 31;
+                xk[i + 3] &= 31;
+            }
+        }
+        return {xk: xk, rounds: rawkey.length <= 10 ? 12 : 16};
+    }
+
+    function castF1(l, r, xk, i) {
+        var t = castRotl((xk[i] + r) >>> 0, xk[i + 16]);
+        var a = ((CF_CAST_S1[(t >>> 24) & 0xff] ^ CF_CAST_S2[(t >>> 16) & 0xff]) - CF_CAST_S3[(t >>> 8) & 0xff]) >>> 0;
+        return (l ^ ((a + CF_CAST_S4[t & 0xff]) >>> 0)) >>> 0;
+    }
+
+    function castF2(l, r, xk, i) {
+        var t = castRotl((xk[i] ^ r) >>> 0, xk[i + 16]);
+        var a = ((CF_CAST_S1[(t >>> 24) & 0xff] - CF_CAST_S2[(t >>> 16) & 0xff]) + CF_CAST_S3[(t >>> 8) & 0xff]) >>> 0;
+        return (l ^ (a ^ CF_CAST_S4[t & 0xff])) >>> 0;
+    }
+
+    function castF3(l, r, xk, i) {
+        var t = castRotl((xk[i] - r) >>> 0, xk[i + 16]);
+        var a = (((CF_CAST_S1[(t >>> 24) & 0xff] + CF_CAST_S2[(t >>> 16) & 0xff]) >>> 0) ^ CF_CAST_S3[(t >>> 8) & 0xff]) >>> 0;
+        return (l ^ ((a - CF_CAST_S4[t & 0xff]) >>> 0)) >>> 0;
+    }
+
+    function castEncryptBlock(block, key) {
+        var xk = key.xk;
+        var l = readBE32(block, 0), r = readBE32(block, 4);
+        l = castF1(l, r, xk, 0);
+        r = castF2(r, l, xk, 1);
+        l = castF3(l, r, xk, 2);
+        r = castF1(r, l, xk, 3);
+        l = castF2(l, r, xk, 4);
+        r = castF3(r, l, xk, 5);
+        l = castF1(l, r, xk, 6);
+        r = castF2(r, l, xk, 7);
+        l = castF3(l, r, xk, 8);
+        r = castF1(r, l, xk, 9);
+        l = castF2(l, r, xk, 10);
+        r = castF3(r, l, xk, 11);
+        if (key.rounds > 12) {
+            l = castF1(l, r, xk, 12);
+            r = castF2(r, l, xk, 13);
+            l = castF3(l, r, xk, 14);
+            r = castF1(r, l, xk, 15);
+        }
+        var out = new Uint8Array(8);
+        writeBE32(out, 0, r);
+        writeBE32(out, 4, l);
+        return out;
+    }
+
+    function castDecryptBlock(block, key) {
+        var xk = key.xk;
+        var r = readBE32(block, 0), l = readBE32(block, 4);
+        if (key.rounds > 12) {
+            r = castF1(r, l, xk, 15);
+            l = castF3(l, r, xk, 14);
+            r = castF2(r, l, xk, 13);
+            l = castF1(l, r, xk, 12);
+        }
+        r = castF3(r, l, xk, 11);
+        l = castF2(l, r, xk, 10);
+        r = castF1(r, l, xk, 9);
+        l = castF3(l, r, xk, 8);
+        r = castF2(r, l, xk, 7);
+        l = castF1(l, r, xk, 6);
+        r = castF3(r, l, xk, 5);
+        l = castF2(l, r, xk, 4);
+        r = castF1(r, l, xk, 3);
+        l = castF3(l, r, xk, 2);
+        r = castF2(r, l, xk, 1);
+        l = castF1(l, r, xk, 0);
+        var out = new Uint8Array(8);
+        writeBE32(out, 0, l);
+        writeBE32(out, 4, r);
+        return out;
+    }
+
+    function steghideCast128Decrypt(ciphertext, key, iv, mode) {
+        var schedule = castSchedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) { return castEncryptBlock(block, schedule); },
+            function (block) { return castDecryptBlock(block, schedule); });
+    }
+
+    /* ---------------------------------------------------------------- RC2
+     * Port of libmcrypt 2.5.8's rc2.c (public-domain RC2 reference). steghide
+     * takes libmcrypt's 128-byte maximum key, which fills the 128-byte working
+     * key directly; the effective-key-bits phase is stripped in libmcrypt.
+     */
+    function rc2Rotl16(x, n) {
+        return ((x << n) | (x >>> (16 - n))) & 0xffff;
+    }
+
+    function rc2Rotr16(x, n) {
+        return ((x >>> n) | (x << (16 - n))) & 0xffff;
+    }
+
+    function rc2Schedule(key) {
+        var working = new Uint8Array(128);
+        working.set(key);
+        var j;
+        for (j = key.length; j < 128; j++) {
+            working[j] = CF_RC2_PERMUTE[(working[j - key.length] + working[j - 1]) & 0xff];
+        }
+        working[0] = CF_RC2_PERMUTE[working[0]];
+        var xk = new Uint16Array(64);
+        for (j = 0; j < 64; j++) xk[j] = working[2 * j] | (working[2 * j + 1] << 8);
+        return xk;
+    }
+
+    function rc2EncryptBlock(block, xk) {
+        var x0 = readLE16(block, 0), x1 = readLE16(block, 2);
+        var x2 = readLE16(block, 4), x3 = readLE16(block, 6);
+        for (var i = 0; i < 16; i++) {
+            x0 = rc2Rotl16((x0 + (x1 & (~x3 & 0xffff)) + (x2 & x3) + xk[4 * i]) & 0xffff, 1);
+            x1 = rc2Rotl16((x1 + (x2 & (~x0 & 0xffff)) + (x3 & x0) + xk[4 * i + 1]) & 0xffff, 2);
+            x2 = rc2Rotl16((x2 + (x3 & (~x1 & 0xffff)) + (x0 & x1) + xk[4 * i + 2]) & 0xffff, 3);
+            x3 = rc2Rotl16((x3 + (x0 & (~x2 & 0xffff)) + (x1 & x2) + xk[4 * i + 3]) & 0xffff, 5);
+            if (i === 4 || i === 10) {
+                x0 = (x0 + xk[x3 & 63]) & 0xffff;
+                x1 = (x1 + xk[x0 & 63]) & 0xffff;
+                x2 = (x2 + xk[x1 & 63]) & 0xffff;
+                x3 = (x3 + xk[x2 & 63]) & 0xffff;
+            }
+        }
+        var out = new Uint8Array(8);
+        writeLE16(out, 0, x0);
+        writeLE16(out, 2, x1);
+        writeLE16(out, 4, x2);
+        writeLE16(out, 6, x3);
+        return out;
+    }
+
+    function rc2DecryptBlock(block, xk) {
+        var x0 = readLE16(block, 0), x1 = readLE16(block, 2);
+        var x2 = readLE16(block, 4), x3 = readLE16(block, 6);
+        var i = 15;
+        do {
+            x3 = (rc2Rotr16(x3, 5) - ((x0 & (~x2 & 0xffff)) + (x1 & x2) + xk[4 * i + 3])) & 0xffff;
+            x2 = (rc2Rotr16(x2, 3) - ((x3 & (~x1 & 0xffff)) + (x0 & x1) + xk[4 * i + 2])) & 0xffff;
+            x1 = (rc2Rotr16(x1, 2) - ((x2 & (~x0 & 0xffff)) + (x3 & x0) + xk[4 * i + 1])) & 0xffff;
+            x0 = (rc2Rotr16(x0, 1) - ((x1 & (~x3 & 0xffff)) + (x2 & x3) + xk[4 * i]) ) & 0xffff;
+            if (i === 5 || i === 11) {
+                x3 = (x3 - xk[x2 & 63]) & 0xffff;
+                x2 = (x2 - xk[x1 & 63]) & 0xffff;
+                x1 = (x1 - xk[x0 & 63]) & 0xffff;
+                x0 = (x0 - xk[x3 & 63]) & 0xffff;
+            }
+        } while (i--);
+        var out = new Uint8Array(8);
+        writeLE16(out, 0, x0);
+        writeLE16(out, 2, x1);
+        writeLE16(out, 4, x2);
+        writeLE16(out, 6, x3);
+        return out;
+    }
+
+    function steghideRc2Decrypt(ciphertext, key, iv, mode) {
+        var xk = rc2Schedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) { return rc2EncryptBlock(block, xk); },
+            function (block) { return rc2DecryptBlock(block, xk); });
+    }
+
+    /* ------------------------------------------------------------- Arcfour
+     * libmcrypt's arcfour module is a stream cipher with a 256-byte key and a
+     * 1-byte block size. Its KSA and PRGA are the standard RC4 ones; the
+     * steghide payload has no IV and no block padding in stream mode.
+     */
+    function steghideArcfourDecrypt(ciphertext, key) {
+        var state = new Uint8Array(256);
+        var i, j = 0, tmp;
+        for (i = 0; i < 256; i++) state[i] = i;
+        for (i = 0; i < 256; i++) {
+            j = (j + state[i] + key[i % key.length]) & 0xff;
+            tmp = state[i];
+            state[i] = state[j];
+            state[j] = tmp;
+        }
+        var out = new Uint8Array(ciphertext.length);
+        i = 0;
+        j = 0;
+        for (var n = 0; n < ciphertext.length; n++) {
+            i = (i + 1) & 0xff;
+            j = (j + state[i]) & 0xff;
+            tmp = state[i];
+            state[i] = state[j];
+            state[j] = tmp;
+            out[n] = ciphertext[n] ^ state[(state[i] + state[j]) & 0xff];
+        }
+        return out;
+    }
+
+    /* -------------------------------------------------------- Tier 3 ciphers
+     * Ports of libmcrypt 2.5.8's remaining algorithms. Every block cipher uses
+     * the shared steghideBlockModeDecrypt mode layer; WAKE and Enigma are
+     * stream ciphers and consume the exact payload bytes. Key and block word
+     * order follows libmcrypt's native-word reads plus the byteswap it applies
+     * on little-endian hosts, which makes some modules little-endian and some
+     * big-endian at the byte level.
+     */
+
+    /* xTEA: 16-byte key, 8-byte block, 32 rounds with delta 0x9e3779b9.
+     * libmcrypt byte-swaps both block words and key words on little-endian
+     * hosts, so the byte-level representation is big-endian throughout.
+     */
+    function steghideXteaDecrypt(ciphertext, key, iv, mode) {
+        var k = new Uint32Array(4);
+        for (var i = 0; i < 4; i++) k[i] = readBE32(key, i * 4);
+        var delta = 0x9e3779b9;
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) {
+                var y = readBE32(block, 0), z = readBE32(block, 4), sum = 0;
+                for (var r = 0; r < 32; r++) {
+                    y = (y + ((((z << 4) ^ (z >>> 5)) + z) ^ (sum + k[sum & 3]))) >>> 0;
+                    sum = (sum + delta) >>> 0;
+                    z = (z + ((((y << 4) ^ (y >>> 5)) + y) ^ (sum + k[(sum >>> 11) & 3]))) >>> 0;
+                }
+                var out = new Uint8Array(8);
+                writeBE32(out, 0, y);
+                writeBE32(out, 4, z);
+                return out;
+            },
+            function (block) {
+                var y = readBE32(block, 0), z = readBE32(block, 4);
+                var sum = (delta * 32) >>> 0;
+                for (var r = 0; r < 32; r++) {
+                    z = (z - ((((y << 4) ^ (y >>> 5)) + y) ^ (sum + k[(sum >>> 11) & 3]))) >>> 0;
+                    sum = (sum - delta) >>> 0;
+                    y = (y - ((((z << 4) ^ (z >>> 5)) + z) ^ (sum + k[sum & 3]))) >>> 0;
+                }
+                var out = new Uint8Array(8);
+                writeBE32(out, 0, y);
+                writeBE32(out, 4, z);
+                return out;
+            });
+    }
+
+    /* GOST 28147-89: 32-byte key, 8-byte block, 32 rounds. libmcrypt reads the
+     * key as native little-endian words and the block as big-endian words. The
+     * S-boxes are the Schneier Applied Cryptography set libmcrypt ships.
+     */
+    var STEGHIDE_GOST_TABLES = null;
+    function steghideGostTables() {
+        if (STEGHIDE_GOST_TABLES) return STEGHIDE_GOST_TABLES;
+        var k1 = [1, 15, 13, 0, 5, 7, 10, 4, 9, 2, 3, 14, 6, 11, 8, 2];
+        var k2 = [13, 11, 4, 1, 3, 15, 5, 9, 0, 10, 14, 7, 6, 8, 2, 12];
+        var k3 = [4, 11, 10, 0, 7, 2, 1, 13, 3, 6, 8, 5, 9, 12, 15, 14];
+        var k4 = [6, 12, 7, 1, 5, 15, 13, 8, 4, 10, 9, 14, 0, 3, 11, 2];
+        var k5 = [7, 13, 10, 1, 0, 8, 9, 15, 14, 4, 6, 12, 11, 2, 5, 3];
+        var k6 = [5, 8, 1, 13, 10, 3, 4, 2, 14, 15, 12, 7, 6, 0, 9, 11];
+        var k7 = [14, 11, 4, 12, 6, 13, 15, 10, 2, 3, 8, 1, 0, 7, 5, 9];
+        var k8 = [4, 10, 9, 2, 13, 8, 0, 14, 6, 11, 1, 12, 7, 15, 5, 3];
+        var k87 = new Uint8Array(256), k65 = new Uint8Array(256);
+        var k43 = new Uint8Array(256), k21 = new Uint8Array(256);
+        for (var i = 0; i < 256; i++) {
+            k87[i] = (k8[i >> 4] << 4) | k7[i & 15];
+            k65[i] = (k6[i >> 4] << 4) | k5[i & 15];
+            k43[i] = (k4[i >> 4] << 4) | k3[i & 15];
+            k21[i] = (k2[i >> 4] << 4) | k1[i & 15];
+        }
+        STEGHIDE_GOST_TABLES = [k87, k65, k43, k21];
+        return STEGHIDE_GOST_TABLES;
+    }
+
+    function steghideGostDecrypt(ciphertext, key, iv, mode) {
+        var tables = steghideGostTables();
+        var k87 = tables[0], k65 = tables[1], k43 = tables[2], k21 = tables[3];
+        var kw = new Uint32Array(8);
+        for (var i = 0; i < 8; i++) kw[i] = readLE32(key, i * 4);
+        function gostF(x) {
+            x = ((k87[(x >>> 24) & 255] << 24) | (k65[(x >>> 16) & 255] << 16) |
+                (k43[(x >>> 8) & 255] << 8) | k21[x & 255]) >>> 0;
+            return ((x << 11) | (x >>> 21)) >>> 0;
+        }
+        function cryptBlock(block, order) {
+            var n1 = readBE32(block, 0), n2 = readBE32(block, 4);
+            for (var r = 0; r < 32; r++) {
+                if ((r & 1) === 0) n2 = (n2 ^ gostF((n1 + kw[order[r]]) >>> 0)) >>> 0;
+                else n1 = (n1 ^ gostF((n2 + kw[order[r]]) >>> 0)) >>> 0;
+            }
+            var out = new Uint8Array(8);
+            writeBE32(out, 0, n2);
+            writeBE32(out, 4, n1);
+            return out;
+        }
+        var encryptOrder = new Uint8Array(32);
+        var decryptOrder = new Uint8Array(32);
+        for (i = 0; i < 32; i++) {
+            encryptOrder[i] = i < 24 ? i & 7 : 31 - i;
+            decryptOrder[i] = i < 8 ? i : (i < 16 ? 15 - i : (i < 24 ? 23 - i : 31 - i));
+        }
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 8,
+            function (block) { return cryptBlock(block, encryptOrder); },
+            function (block) { return cryptBlock(block, decryptOrder); });
+    }
+
+    /* CAST-256: 32-byte key, 16-byte block, 48 rounds (six forward and six
+     * inverse quad-rounds). libmcrypt keeps key and block words little-endian.
+     */
+    function cast256F1(x, yi, xi, kr, km) {
+        var t = castRotl((km + x[xi]) >>> 0, kr);
+        var u = CF_CAST256_SBOX[0][(t >>> 24) & 255] ^ CF_CAST256_SBOX[1][(t >>> 16) & 255];
+        u = (u - CF_CAST256_SBOX[2][(t >>> 8) & 255]) >>> 0;
+        u = (u + CF_CAST256_SBOX[3][t & 255]) >>> 0;
+        x[yi] = (x[yi] ^ u) >>> 0;
+    }
+    function cast256F2(x, yi, xi, kr, km) {
+        var t = castRotl((km ^ x[xi]) >>> 0, kr);
+        var u = CF_CAST256_SBOX[0][(t >>> 24) & 255];
+        u = (u - CF_CAST256_SBOX[1][(t >>> 16) & 255]) >>> 0;
+        u = (u + CF_CAST256_SBOX[2][(t >>> 8) & 255]) >>> 0;
+        u = (u ^ CF_CAST256_SBOX[3][t & 255]) >>> 0;
+        x[yi] = (x[yi] ^ u) >>> 0;
+    }
+    function cast256F3(x, yi, xi, kr, km) {
+        var t = castRotl((km - x[xi]) >>> 0, kr);
+        var u = CF_CAST256_SBOX[0][(t >>> 24) & 255];
+        u = (u + CF_CAST256_SBOX[1][(t >>> 16) & 255]) >>> 0;
+        u = (u ^ CF_CAST256_SBOX[2][(t >>> 8) & 255]) >>> 0;
+        u = (u - CF_CAST256_SBOX[3][t & 255]) >>> 0;
+        x[yi] = (x[yi] ^ u) >>> 0;
+    }
+    function cast256FRound(x, k, n) {
+        cast256F1(x, 2, 3, k[n], k[n + 4]);
+        cast256F2(x, 1, 2, k[n + 1], k[n + 5]);
+        cast256F3(x, 0, 1, k[n + 2], k[n + 6]);
+        cast256F1(x, 3, 0, k[n + 3], k[n + 7]);
+    }
+    function cast256IRound(x, k, n) {
+        cast256F1(x, 3, 0, k[n + 3], k[n + 7]);
+        cast256F3(x, 0, 1, k[n + 2], k[n + 6]);
+        cast256F2(x, 1, 2, k[n + 1], k[n + 5]);
+        cast256F1(x, 2, 3, k[n], k[n + 4]);
+    }
+    function steghideCast256Schedule(key) {
+        var lk = new Uint32Array(8);
+        for (var i = 0; i < 8; i++) lk[i] = readLE32(key, i * 4);
+        var lKey = new Uint32Array(96);
+        var tm = new Uint32Array(8), tr = new Uint32Array(8);
+        var cm = 0x5a827999, cr = 19;
+        for (i = 0; i < 96; i += 8) {
+            for (var pass = 0; pass < 2; pass++) {
+                for (var j = 0; j < 8; j++) {
+                    tm[j] = cm;
+                    cm = (cm + 0x6ed9eba1) >>> 0;
+                    tr[j] = cr;
+                    cr += 17;
+                }
+                // k_rnd: seven new values feed the next, then the last two.
+                cast256F1(lk, 6, 7, tr[0], tm[0]);
+                cast256F2(lk, 5, 6, tr[1], tm[1]);
+                cast256F3(lk, 4, 5, tr[2], tm[2]);
+                cast256F1(lk, 3, 4, tr[3], tm[3]);
+                cast256F2(lk, 2, 3, tr[4], tm[4]);
+                cast256F3(lk, 1, 2, tr[5], tm[5]);
+                cast256F1(lk, 0, 1, tr[6], tm[6]);
+                cast256F2(lk, 7, 0, tr[7], tm[7]);
+            }
+            lKey[i] = lk[0];
+            lKey[i + 1] = lk[2];
+            lKey[i + 2] = lk[4];
+            lKey[i + 3] = lk[6];
+            lKey[i + 4] = lk[7];
+            lKey[i + 5] = lk[5];
+            lKey[i + 6] = lk[3];
+            lKey[i + 7] = lk[1];
+        }
+        return lKey;
+    }
+    function steghideCast256Decrypt(ciphertext, key, iv, mode) {
+        var k = steghideCast256Schedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 16,
+            function (block) {
+                var x = [readLE32(block, 0), readLE32(block, 4), readLE32(block, 8), readLE32(block, 12)];
+                for (var n = 0; n < 48; n += 8) cast256FRound(x, k, n);
+                for (n = 48; n < 96; n += 8) cast256IRound(x, k, n);
+                var out = new Uint8Array(16);
+                for (var i = 0; i < 4; i++) writeLE32(out, i * 4, x[i]);
+                return out;
+            },
+            function (block) {
+                var x = [readLE32(block, 0), readLE32(block, 4), readLE32(block, 8), readLE32(block, 12)];
+                for (var n = 88; n >= 48; n -= 8) cast256FRound(x, k, n);
+                for (n = 40; n >= 0; n -= 8) cast256IRound(x, k, n);
+                var out = new Uint8Array(16);
+                for (var i = 0; i < 4; i++) writeLE32(out, i * 4, x[i]);
+                return out;
+            });
+    }
+
+    /* LOKI97: 32-byte key, 16-byte block, 16 rounds. Its S-boxes are generated
+     * from GF(2^13) and GF(2^11) arithmetic exactly as libmcrypt's init_tables
+     * does, and its key schedule works on little-endian word pairs.
+     */
+    var STEGHIDE_LOKI_TABLES = null;
+    function steghideLokiTables() {
+        if (STEGHIDE_LOKI_TABLES) return STEGHIDE_LOKI_TABLES;
+        function ffMult(a, b, tpow, mpol) {
+            var r = 0, s = 0, m = 1 << tpow;
+            while (b) {
+                if (b & 1) s ^= a;
+                b >>>= 1;
+                a = (a << 1) >>> 0;
+                if (a & m) a = (a ^ mpol) >>> 0;
+            }
+            return s >>> 0;
+        }
+        var sb1 = new Uint8Array(1 << 13), sb2 = new Uint8Array(1 << 11);
+        var i, j, v;
+        for (i = 0; i < (1 << 13); i++) {
+            j = i ^ ((1 << 13) - 1);
+            v = ffMult(j, j, 13, 0x2911);
+            sb1[i] = ffMult(v, j, 13, 0x2911) & 0xff;
+        }
+        for (i = 0; i < (1 << 11); i++) {
+            j = i ^ ((1 << 11) - 1);
+            v = ffMult(j, j, 11, 0x0aa7);
+            sb2[i] = ffMult(v, j, 11, 0x0aa7) & 0xff;
+        }
+        var prm = new Uint32Array(512);
+        for (i = 0; i < 256; i++) {
+            prm[i * 2] = (((i & 1) << 7) | ((i & 2) << 14) | ((i & 4) << 21) | ((i & 8) << 28)) >>> 0;
+            prm[i * 2 + 1] = (((i & 16) << 3) | ((i & 32) << 10) | ((i & 64) << 17) | ((i & 128) << 24)) >>> 0;
+        }
+        STEGHIDE_LOKI_TABLES = {sb1: sb1, sb2: sb2, prm: prm};
+        return STEGHIDE_LOKI_TABLES;
+    }
+    function lokiAddEq(x, xo, y, yo) {
+        var s = (x[xo] + y[yo]) >>> 0;
+        x[xo + 1] = (x[xo + 1] + y[yo + 1] + (s < y[yo] ? 1 : 0)) >>> 0;
+        x[xo] = s;
+    }
+    function lokiSubEq(x, xo, y, yo) {
+        var old = x[xo];
+        var s = (old - y[yo]) >>> 0;
+        x[xo + 1] = (x[xo + 1] - y[yo + 1] - (s > old ? 1 : 0)) >>> 0;
+        x[xo] = s;
+    }
+    function steghideLokiF(res, ro, inp, io, key, ko, tables) {
+        var sb1 = tables.sb1, sb2 = tables.sb2, prm = tables.prm;
+        var tt0 = ((inp[io] & ~key[ko]) | (inp[io + 1] & key[ko])) >>> 0;
+        var tt1 = ((inp[io + 1] & ~key[ko]) | (inp[io] & key[ko])) >>> 0;
+        var i = sb1[((tt1 >>> 24) | (tt0 << 8)) & 0x1fff];
+        var p0 = prm[i * 2] >>> 7, p1 = prm[i * 2 + 1] >>> 7;
+        i = sb2[(tt1 >>> 16) & 0x7ff];
+        p0 |= prm[i * 2] >>> 6;
+        p1 |= prm[i * 2 + 1] >>> 6;
+        i = sb1[(tt1 >>> 8) & 0x1fff];
+        p0 |= prm[i * 2] >>> 5;
+        p1 |= prm[i * 2 + 1] >>> 5;
+        i = sb2[tt1 & 0x7ff];
+        p0 |= prm[i * 2] >>> 4;
+        p1 |= prm[i * 2 + 1] >>> 4;
+        i = sb2[((tt0 >>> 24) | (tt1 << 8)) & 0x7ff];
+        p0 |= prm[i * 2] >>> 3;
+        p1 |= prm[i * 2 + 1] >>> 3;
+        i = sb1[(tt0 >>> 16) & 0x1fff];
+        p0 |= prm[i * 2] >>> 2;
+        p1 |= prm[i * 2 + 1] >>> 2;
+        i = sb2[(tt0 >>> 8) & 0x7ff];
+        p0 |= prm[i * 2] >>> 1;
+        p1 |= prm[i * 2 + 1] >>> 1;
+        i = sb1[tt0 & 0x1fff];
+        p0 |= prm[i * 2];
+        p1 |= prm[i * 2 + 1];
+        var k1 = key[ko + 1];
+        res[ro] = (res[ro] ^ (
+            sb1[(p0 & 0xff) | ((k1 << 8) & 0x1f00)] |
+            (sb1[((p0 >>> 8) & 0xff) | ((k1 << 3) & 0x1f00)] << 8) |
+            (sb2[((p0 >>> 16) & 0xff) | ((k1 >>> 2) & 0x700)] << 16) |
+            (sb2[((p0 >>> 24) & 0xff) | ((k1 >>> 5) & 0x700)] << 24))) >>> 0;
+        res[ro + 1] = (res[ro + 1] ^ (
+            sb1[(p1 & 0xff) | ((k1 >>> 8) & 0x1f00)] |
+            (sb1[((p1 >>> 8) & 0xff) | ((k1 >>> 13) & 0x1f00)] << 8) |
+            (sb2[((p1 >>> 16) & 0xff) | ((k1 >>> 18) & 0x700)] << 16) |
+            (sb2[((p1 >>> 24) & 0xff) | ((k1 >>> 21) & 0x700)] << 24))) >>> 0;
+    }
+    function steghideLokiSchedule(key, tables) {
+        var inKey = new Uint32Array(8);
+        for (var i = 0; i < 8; i++) inKey[i] = readLE32(key, i * 4);
+        var k4 = [inKey[1], inKey[0]], k3 = [inKey[3], inKey[2]];
+        var k2 = [inKey[5], inKey[4]], k1 = [inKey[7], inKey[6]];
+        var del = [0x7f4a7c15, 0x9e3779b9];
+        var delta = [0x7f4a7c15, 0x9e3779b9];
+        var lKey = new Uint32Array(96);
+        for (i = 0; i < 48; i++) {
+            var tt = [k1[0], k1[1]];
+            lokiAddEq(tt, 0, k3, 0);
+            lokiAddEq(tt, 0, del, 0);
+            lokiAddEq(del, 0, delta, 0);
+            var sk = [k4[0], k4[1]];
+            k4 = [k3[0], k3[1]];
+            k3 = [k2[0], k2[1]];
+            k2 = [k1[0], k1[1]];
+            k1 = sk;
+            steghideLokiF(k1, 0, tt, 0, k3, 0, tables);
+            lKey[i * 2] = k1[0];
+            lKey[i * 2 + 1] = k1[1];
+        }
+        return lKey;
+    }
+    function lokiR(blk, lo, ro, k, ki, tables) {
+        lokiAddEq(blk, lo, k, ki);
+        steghideLokiF(blk, ro, blk, lo, k, ki + 2, tables);
+        lokiAddEq(blk, lo, k, ki + 4);
+    }
+    function lokiIR(blk, lo, ro, k, ki, tables) {
+        lokiSubEq(blk, lo, k, ki + 4);
+        steghideLokiF(blk, ro, blk, lo, k, ki + 2, tables);
+        lokiSubEq(blk, lo, k, ki);
+    }
+    function steghideLoki97Decrypt(ciphertext, key, iv, mode) {
+        var tables = steghideLokiTables();
+        var k = steghideLokiSchedule(key, tables);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 16,
+            function (block) {
+                var blk = [readLE32(block, 12), readLE32(block, 8), readLE32(block, 4), readLE32(block, 0)];
+                for (var n = 0; n < 96; n += 6) {
+                    if ((n / 6) % 2 === 0) lokiR(blk, 0, 2, k, n, tables);
+                    else lokiR(blk, 2, 0, k, n, tables);
+                }
+                var out = new Uint8Array(16);
+                writeLE32(out, 0, blk[1]);
+                writeLE32(out, 4, blk[0]);
+                writeLE32(out, 8, blk[3]);
+                writeLE32(out, 12, blk[2]);
+                return out;
+            },
+            function (block) {
+                var blk = [readLE32(block, 12), readLE32(block, 8), readLE32(block, 4), readLE32(block, 0)];
+                for (var n = 90; n >= 0; n -= 6) {
+                    if (((90 - n) / 6) % 2 === 0) lokiIR(blk, 0, 2, k, n, tables);
+                    else lokiIR(blk, 2, 0, k, n, tables);
+                }
+                var out = new Uint8Array(16);
+                writeLE32(out, 0, blk[1]);
+                writeLE32(out, 4, blk[0]);
+                writeLE32(out, 8, blk[3]);
+                writeLE32(out, 12, blk[2]);
+                return out;
+            });
+    }
+
+    /* SAFER+: 32-byte key, 16-byte block, 16 rounds. libmcrypt's key schedule
+     * builds 32-byte round keys from a byte-rotated working key, and the block
+     * is processed with its four 32-bit groups reversed.
+     */
+    function steghideSaferPlusSchedule(key) {
+        var keyBytes = key.length;
+        var words = keyBytes >> 2;
+        var wlk = new Uint8Array(36);
+        var i, j;
+        for (i = 0; i < words; i++) {
+            var at = (words - 1 - i) * 4;
+            wlk[i * 4] = key[at];
+            wlk[i * 4 + 1] = key[at + 1];
+            wlk[i * 4 + 2] = key[at + 2];
+            wlk[i * 4 + 3] = key[at + 3];
+        }
+        var lKey = new Uint8Array(33 * 16);
+        wlk[keyBytes] = 0;
+        for (i = 0; i < keyBytes; i++) {
+            wlk[keyBytes] ^= wlk[i];
+            lKey[i] = wlk[i];
+        }
+        for (i = 0; i < keyBytes; i++) {
+            for (j = 0; j <= keyBytes; j++) {
+                var by = wlk[j];
+                wlk[j] = ((by << 3) | (by >>> 5)) & 0xff;
+            }
+            var kk = 17 * i + 35;
+            var ll = 16 * i + 16;
+            var m = i + 1;
+            for (j = 0; j < 16; j++) {
+                var add = i < 16
+                    ? CF_SAFER_EXP[CF_SAFER_EXP[(kk + j) & 255]]
+                    : CF_SAFER_EXP[(kk + j) & 255];
+                lKey[ll + j] = (wlk[m] + add) & 0xff;
+                m = (m === keyBytes ? 0 : m + 1);
+            }
+        }
+        return lKey;
+    }
+    function steghideSaferPlusRound(x, k, ko) {
+        var EXP = CF_SAFER_EXP, LOG = CF_SAFER_LOG;
+        x[0] = EXP[x[0] ^ k[ko]] + k[ko + 16];
+        x[1] = LOG[x[1] + k[ko + 1]] ^ k[ko + 17];
+        x[2] = LOG[x[2] + k[ko + 2]] ^ k[ko + 18];
+        x[3] = EXP[x[3] ^ k[ko + 3]] + k[ko + 19];
+        x[4] = EXP[x[4] ^ k[ko + 4]] + k[ko + 20];
+        x[5] = LOG[x[5] + k[ko + 5]] ^ k[ko + 21];
+        x[6] = LOG[x[6] + k[ko + 6]] ^ k[ko + 22];
+        x[7] = EXP[x[7] ^ k[ko + 7]] + k[ko + 23];
+        x[8] = EXP[x[8] ^ k[ko + 8]] + k[ko + 24];
+        x[9] = LOG[x[9] + k[ko + 9]] ^ k[ko + 25];
+        x[10] = LOG[x[10] + k[ko + 10]] ^ k[ko + 26];
+        x[11] = EXP[x[11] ^ k[ko + 11]] + k[ko + 27];
+        x[12] = EXP[x[12] ^ k[ko + 12]] + k[ko + 28];
+        x[13] = LOG[x[13] + k[ko + 13]] ^ k[ko + 29];
+        x[14] = LOG[x[14] + k[ko + 14]] ^ k[ko + 30];
+        x[15] = EXP[x[15] ^ k[ko + 15]] + k[ko + 31];
+        x[1] += x[0]; x[0] += x[1]; x[3] += x[2]; x[2] += x[3];
+        x[5] += x[4]; x[4] += x[5]; x[7] += x[6]; x[6] += x[7];
+        x[9] += x[8]; x[8] += x[9]; x[11] += x[10]; x[10] += x[11];
+        x[13] += x[12]; x[12] += x[13]; x[15] += x[14]; x[14] += x[15];
+        x[7] += x[0]; x[0] += x[7]; x[1] += x[2]; x[2] += x[1];
+        x[3] += x[4]; x[4] += x[3]; x[5] += x[6]; x[6] += x[5];
+        x[11] += x[8]; x[8] += x[11]; x[9] += x[10]; x[10] += x[9];
+        x[15] += x[12]; x[12] += x[15]; x[13] += x[14]; x[14] += x[13];
+        x[3] += x[0]; x[0] += x[3]; x[15] += x[2]; x[2] += x[15];
+        x[7] += x[4]; x[4] += x[7]; x[1] += x[6]; x[6] += x[1];
+        x[5] += x[8]; x[8] += x[5]; x[13] += x[10]; x[10] += x[13];
+        x[11] += x[12]; x[12] += x[11]; x[9] += x[14]; x[14] += x[9];
+        x[13] += x[0]; x[0] += x[13]; x[5] += x[2]; x[2] += x[5];
+        x[9] += x[4]; x[4] += x[9]; x[11] += x[6]; x[6] += x[11];
+        x[15] += x[8]; x[8] += x[15]; x[1] += x[10]; x[10] += x[1];
+        x[3] += x[12]; x[12] += x[3]; x[7] += x[14]; x[14] += x[7];
+        var t = x[0];
+        x[0] = x[14]; x[14] = x[12]; x[12] = x[10]; x[10] = x[2];
+        x[2] = x[8]; x[8] = x[4]; x[4] = t;
+        t = x[1];
+        x[1] = x[7]; x[7] = x[11]; x[11] = x[5]; x[5] = x[13]; x[13] = t;
+        t = x[15];
+        x[15] = x[3]; x[3] = t;
+    }
+    function steghideSaferPlusInverseRound(x, k, ko) {
+        var EXP = CF_SAFER_EXP, LOG = CF_SAFER_LOG;
+        var t = x[3];
+        x[3] = x[15]; x[15] = t;
+        t = x[13];
+        x[13] = x[5]; x[5] = x[11]; x[11] = x[7]; x[7] = x[1]; x[1] = t;
+        t = x[4];
+        x[4] = x[8]; x[8] = x[2]; x[2] = x[10]; x[10] = x[12]; x[12] = x[14]; x[14] = x[0]; x[0] = t;
+        x[14] -= x[7]; x[7] -= x[14]; x[12] -= x[3]; x[3] -= x[12];
+        x[10] -= x[1]; x[1] -= x[10]; x[8] -= x[15]; x[15] -= x[8];
+        x[6] -= x[11]; x[11] -= x[6]; x[4] -= x[9]; x[9] -= x[4];
+        x[2] -= x[5]; x[5] -= x[2]; x[0] -= x[13]; x[13] -= x[0];
+        x[14] -= x[9]; x[9] -= x[14]; x[12] -= x[11]; x[11] -= x[12];
+        x[10] -= x[13]; x[13] -= x[10]; x[8] -= x[5]; x[5] -= x[8];
+        x[6] -= x[1]; x[1] -= x[6]; x[4] -= x[7]; x[7] -= x[4];
+        x[2] -= x[15]; x[15] -= x[2]; x[0] -= x[3]; x[3] -= x[0];
+        x[14] -= x[13]; x[13] -= x[14]; x[12] -= x[15]; x[15] -= x[12];
+        x[10] -= x[9]; x[9] -= x[10]; x[8] -= x[11]; x[11] -= x[8];
+        x[6] -= x[5]; x[5] -= x[6]; x[4] -= x[3]; x[3] -= x[4];
+        x[2] -= x[1]; x[1] -= x[2]; x[0] -= x[7]; x[7] -= x[0];
+        x[14] -= x[15]; x[15] -= x[14]; x[12] -= x[13]; x[13] -= x[12];
+        x[10] -= x[11]; x[11] -= x[10]; x[8] -= x[9]; x[9] -= x[8];
+        x[6] -= x[7]; x[7] -= x[6]; x[4] -= x[5]; x[5] -= x[4];
+        x[2] -= x[3]; x[3] -= x[2]; x[0] -= x[1]; x[1] -= x[0];
+        x[0] = LOG[x[0] - k[ko + 16] + 256] ^ k[ko];
+        x[1] = EXP[x[1] ^ k[ko + 17]] - k[ko + 1];
+        x[2] = EXP[x[2] ^ k[ko + 18]] - k[ko + 2];
+        x[3] = LOG[x[3] - k[ko + 19] + 256] ^ k[ko + 3];
+        x[4] = LOG[x[4] - k[ko + 20] + 256] ^ k[ko + 4];
+        x[5] = EXP[x[5] ^ k[ko + 21]] - k[ko + 5];
+        x[6] = EXP[x[6] ^ k[ko + 22]] - k[ko + 6];
+        x[7] = LOG[x[7] - k[ko + 23] + 256] ^ k[ko + 7];
+        x[8] = LOG[x[8] - k[ko + 24] + 256] ^ k[ko + 8];
+        x[9] = EXP[x[9] ^ k[ko + 25]] - k[ko + 9];
+        x[10] = EXP[x[10] ^ k[ko + 26]] - k[ko + 10];
+        x[11] = LOG[x[11] - k[ko + 27] + 256] ^ k[ko + 11];
+        x[12] = LOG[x[12] - k[ko + 28] + 256] ^ k[ko + 12];
+        x[13] = EXP[x[13] ^ k[ko + 29]] - k[ko + 13];
+        x[14] = EXP[x[14] ^ k[ko + 30]] - k[ko + 14];
+        x[15] = LOG[x[15] - k[ko + 31] + 256] ^ k[ko + 15];
+    }
+    function steghideSaferPlusBlock(lKey, keyBytes, block, decrypt) {
+        var x = new Uint8Array(16);
+        for (var g = 0; g < 4; g++) x.set(block.subarray((3 - g) * 4, (3 - g) * 4 + 4), g * 4);
+        var rounds = 8 + (keyBytes > 16 ? 4 : 0) + (keyBytes > 24 ? 4 : 0);
+        var ko = 16 * keyBytes;
+        var r;
+        if (decrypt) {
+            x[0] ^= lKey[ko]; x[1] -= lKey[ko + 1]; x[2] -= lKey[ko + 2]; x[3] ^= lKey[ko + 3];
+            x[4] ^= lKey[ko + 4]; x[5] -= lKey[ko + 5]; x[6] -= lKey[ko + 6]; x[7] ^= lKey[ko + 7];
+            x[8] ^= lKey[ko + 8]; x[9] -= lKey[ko + 9]; x[10] -= lKey[ko + 10]; x[11] ^= lKey[ko + 11];
+            x[12] ^= lKey[ko + 12]; x[13] -= lKey[ko + 13]; x[14] -= lKey[ko + 14]; x[15] ^= lKey[ko + 15];
+            for (r = rounds - 1; r >= 0; r--) steghideSaferPlusInverseRound(x, lKey, r * 32);
+        } else {
+            for (r = 0; r < rounds; r++) steghideSaferPlusRound(x, lKey, r * 32);
+            x[0] ^= lKey[ko]; x[1] += lKey[ko + 1]; x[2] += lKey[ko + 2]; x[3] ^= lKey[ko + 3];
+            x[4] ^= lKey[ko + 4]; x[5] += lKey[ko + 5]; x[6] += lKey[ko + 6]; x[7] ^= lKey[ko + 7];
+            x[8] ^= lKey[ko + 8]; x[9] += lKey[ko + 9]; x[10] += lKey[ko + 10]; x[11] ^= lKey[ko + 11];
+            x[12] ^= lKey[ko + 12]; x[13] += lKey[ko + 13]; x[14] += lKey[ko + 14]; x[15] ^= lKey[ko + 15];
+        }
+        var out = new Uint8Array(16);
+        for (g = 0; g < 4; g++) out.set(x.subarray(g * 4, g * 4 + 4), (3 - g) * 4);
+        return out;
+    }
+    function steghideSaferPlusDecrypt(ciphertext, key, iv, mode) {
+        var lKey = steghideSaferPlusSchedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 16,
+            function (block) { return steghideSaferPlusBlock(lKey, key.length, block, false); },
+            function (block) { return steghideSaferPlusBlock(lKey, key.length, block, true); });
+    }
+
+    /* Serpent: 32-byte key, 16-byte block, 32 rounds. The S-boxes are the
+     * boolean forms from Gladman's implementation; the linear transform and
+     * key schedule follow libmcrypt exactly.
+     */
+    function serpentSb0(a, b, c, d) {
+        var t1 = a ^ d, t2 = a & d, t3 = c ^ t1, t6 = b & t1, t4 = b ^ t3, t10 = ~t3;
+        var h = t2 ^ t4, t7 = a ^ t6, t14 = ~t7, t8 = c | t7, t11 = t3 ^ t7;
+        var g = t4 ^ t8, t12 = h & t11, f = t10 ^ t12, e = t12 ^ t14;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb0(a, b, c, d) {
+        var t1 = ~a, t2 = a ^ b, t3 = t1 | t2, t4 = d ^ t3, t7 = d & t2, t5 = c ^ t4, t8 = t1 ^ t7;
+        var g = t2 ^ t5, t11 = a & t4, t9 = g & t8, t14 = t5 ^ t8, f = t4 ^ t9, t12 = t5 | f;
+        var h = t11 ^ t12, e = h ^ t14;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb1(a, b, c, d) {
+        var t1 = ~a, t2 = b ^ t1, t3 = a | t2, t4 = d | t2, t5 = c ^ t3, g = d ^ t5;
+        var t7 = b ^ t4, t8 = t2 ^ g, t9 = t5 & t7, h = t8 ^ t9, t11 = t5 ^ t7;
+        var f = h ^ t11, t13 = t8 & t11, e = t5 ^ t13;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb1(a, b, c, d) {
+        var t1 = a ^ d, t2 = a & b, t3 = b ^ c, t4 = a ^ t3, t5 = b | d, t7 = c | t1;
+        var h = t4 ^ t5, t8 = b ^ t7, t11 = ~t2, t9 = t4 & t8, f = t1 ^ t9;
+        var t13 = t9 ^ t11, t12 = h & f, g = t12 ^ t13, t15 = a & d, t16 = c ^ t13, e = t15 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb2(a, b, c, d) {
+        var t1 = ~a, t2 = b ^ d, t3 = c & t1, t13 = d | t1, e = t2 ^ t3;
+        var t5 = c ^ t1, t6 = c ^ e, t7 = b & t6, t10 = e | t5, h = t5 ^ t7;
+        var t9 = d | t7, t11 = t9 & t10, t14 = t2 ^ h, g = a ^ t11, t15 = g ^ t13, f = t14 ^ t15;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb2(a, b, c, d) {
+        var t1 = b ^ d, t2 = ~t1, t3 = a ^ c, t4 = c ^ t1, t7 = a | t2, t5 = b & t4, t8 = d ^ t7;
+        var t11 = ~t4, e = t3 ^ t5, t9 = t3 | t8, t14 = d & t11, h = t1 ^ t9;
+        var t12 = e | h, f = t11 ^ t12, t15 = t3 ^ t12, g = t14 ^ t15;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb3(a, b, c, d) {
+        var t1 = a ^ c, t2 = d ^ t1, t3 = a & t2, t4 = d ^ t3, t5 = b & t4, g = t2 ^ t5;
+        var t7 = a | g, t8 = b | d, t11 = a | d, t9 = t4 & t7, f = t8 ^ t9;
+        var t12 = b ^ t11, t13 = g ^ t9, t15 = t3 ^ t8, h = t12 ^ t13, t16 = c & t15, e = t12 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb3(a, b, c, d) {
+        var t1 = b ^ c, t2 = b | c, t3 = a ^ c, t7 = a ^ d, t4 = t2 ^ t3, t5 = d | t4;
+        var t9 = t2 ^ t7, e = t1 ^ t5, t8 = t1 | t5, t11 = a & t4, g = t8 ^ t9;
+        var t12 = e | t9, f = t11 ^ t12, t14 = a & g, t15 = t2 ^ t14, t16 = e & t15, h = t4 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb4(a, b, c, d) {
+        var t1 = a ^ d, t2 = d & t1, t3 = c ^ t2, t4 = b | t3, h = t1 ^ t4;
+        var t6 = ~b, t7 = t1 | t6, e = t3 ^ t7, t9 = a & e, t10 = t1 ^ t6;
+        var t11 = t4 & t10, g = t9 ^ t11, t13 = a ^ t3, t14 = t10 & g, f = t13 ^ t14;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb4(a, b, c, d) {
+        var t1 = c ^ d, t2 = c | d, t3 = b ^ t2, t4 = a & t3, f = t1 ^ t4;
+        var t6 = a ^ d, t7 = b | d, t8 = t6 & t7, h = t3 ^ t8;
+        var t10 = ~a, t11 = c ^ h, t12 = t10 | t11, e = t3 ^ t12;
+        var t14 = c | t4, t15 = t7 ^ t14, t16 = h | t10, g = t15 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb5(a, b, c, d) {
+        var t1 = ~a, t2 = a ^ b, t3 = a ^ d, t4 = c ^ t1, t5 = t2 | t3, e = t4 ^ t5;
+        var t7 = d & e, t8 = t2 ^ e, t10 = t1 | e, f = t7 ^ t8;
+        var t11 = t2 | t7, t12 = t3 ^ t10, t14 = b ^ t7, g = t11 ^ t12, t15 = f & t12, h = t14 ^ t15;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb5(a, b, c, d) {
+        var t1 = ~c, t2 = b & t1, t3 = d ^ t2, t4 = a & t3, t5 = b ^ t1, h = t4 ^ t5;
+        var t7 = b | h, t8 = a & t7, f = t3 ^ t8, t10 = a | d, t11 = t1 ^ t7;
+        var e = t10 ^ t11, t13 = a ^ c, t14 = b & t10, t15 = t4 | t13, g = t14 ^ t15;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb6(a, b, c, d) {
+        var t1 = ~a, t2 = a ^ d, t3 = b ^ t2, t4 = t1 | t2, t5 = c ^ t4, f = b ^ t5;
+        var t13 = ~t5, t7 = t2 | f, t8 = d ^ t7, t9 = t5 & t8, g = t3 ^ t9;
+        var t11 = t5 ^ t8, e = g ^ t11, t14 = t3 & t11, h = t13 ^ t14;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb6(a, b, c, d) {
+        var t1 = ~a, t2 = a ^ b, t3 = c ^ t2, t4 = c | t1, t5 = d ^ t4, t13 = d & t1, f = t3 ^ t5;
+        var t7 = t3 & t5, t8 = t2 ^ t7, t9 = b | t8, h = t5 ^ t9;
+        var t11 = b | h, e = t8 ^ t11, t14 = t3 ^ t11, g = t13 ^ t14;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentSb7(a, b, c, d) {
+        var t1 = ~c, t2 = b ^ c, t3 = b | t1, t4 = d ^ t3, t5 = a & t4;
+        var t7 = a ^ d, h = t2 ^ t5, t8 = b ^ t5, t9 = t2 | t8, t11 = d & t3;
+        var f = t7 ^ t9, t12 = t5 ^ f, t15 = t1 | t4, t13 = h & t12;
+        var g = t11 ^ t13, t16 = t12 ^ g, e = t15 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    function serpentIb7(a, b, c, d) {
+        var t1 = a & b, t2 = a | b, t3 = c | t1, t4 = d & t2, h = t3 ^ t4;
+        var t6 = ~d, t7 = b ^ t4, t8 = h ^ t6, t11 = c ^ t7, t9 = t7 | t8;
+        var f = a ^ t9, t12 = d | f, e = t11 ^ t12, t14 = a & h, t15 = t3 ^ f, t16 = e ^ t14;
+        var g = t15 ^ t16;
+        return [e >>> 0, f >>> 0, g >>> 0, h >>> 0];
+    }
+    var STEGHIDE_SERPENT_SBOXES = [serpentSb0, serpentSb1, serpentSb2, serpentSb3,
+        serpentSb4, serpentSb5, serpentSb6, serpentSb7];
+    var STEGHIDE_SERPENT_INV = [serpentIb0, serpentIb1, serpentIb2, serpentIb3,
+        serpentIb4, serpentIb5, serpentIb6, serpentIb7];
+    var STEGHIDE_SERPENT_SCHEDULE_ORDER = [3, 2, 1, 0, 7, 6, 5, 4];
+
+    function serpentRotl(x, n) { return ((x << n) | (x >>> (32 - n))) >>> 0; }
+    function serpentRotr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+    function serpentKxor(lKey, r, s) {
+        s[0] = (s[0] ^ lKey[4 * r + 8]) >>> 0;
+        s[1] = (s[1] ^ lKey[4 * r + 9]) >>> 0;
+        s[2] = (s[2] ^ lKey[4 * r + 10]) >>> 0;
+        s[3] = (s[3] ^ lKey[4 * r + 11]) >>> 0;
+    }
+    function serpentRot(s) {
+        var a = serpentRotl(s[0], 13), b = s[1], c = serpentRotl(s[2], 3), d = s[3];
+        d = (d ^ c ^ (a << 3)) >>> 0;
+        b = (b ^ a ^ c) >>> 0;
+        d = serpentRotl(d, 7);
+        b = serpentRotl(b, 1);
+        a = (a ^ b ^ d) >>> 0;
+        c = (c ^ d ^ (b << 7)) >>> 0;
+        s[0] = serpentRotl(a, 5);
+        s[2] = serpentRotl(c, 22);
+        s[1] = b;
+        s[3] = d;
+    }
+    function serpentIrot(s) {
+        var a = s[0], b = s[1], c = serpentRotr(s[2], 22), d = s[3];
+        a = serpentRotr(a, 5);
+        c = (c ^ d ^ (b << 7)) >>> 0;
+        a = (a ^ b ^ d) >>> 0;
+        d = serpentRotr(d, 7);
+        b = serpentRotr(b, 1);
+        d = (d ^ c ^ (a << 3)) >>> 0;
+        b = (b ^ a ^ c) >>> 0;
+        c = serpentRotr(c, 3);
+        a = serpentRotr(a, 13);
+        s[0] = a; s[1] = b; s[2] = c; s[3] = d;
+    }
+    function steghideSerpentSchedule(key) {
+        var lKey = new Uint32Array(140);
+        var keyBits = key.length * 8;
+        var i;
+        for (i = 0; i < key.length / 4; i++) lKey[i] = readLE32(key, i * 4);
+        if (keyBits < 256) {
+            for (i = key.length / 4; i < 8; i++) lKey[i] = 0;
+            i = keyBits >>> 5;
+            var bit = (1 << (keyBits & 31)) >>> 0;
+            lKey[i] = ((lKey[i] & (bit - 1)) | bit) >>> 0;
+        }
+        for (i = 0; i < 132; i++) {
+            var w = (lKey[i] ^ lKey[i + 3] ^ lKey[i + 5] ^ lKey[i + 7] ^ 0x9e3779b9 ^ i) >>> 0;
+            lKey[i + 8] = ((w << 11) | (w >>> 21)) >>> 0;
+        }
+        for (i = 0; i < 33; i++) {
+            var at = 4 * i + 8;
+            var out = STEGHIDE_SERPENT_SBOXES[STEGHIDE_SERPENT_SCHEDULE_ORDER[i & 7]](
+                lKey[at], lKey[at + 1], lKey[at + 2], lKey[at + 3]);
+            lKey[at] = out[0];
+            lKey[at + 1] = out[1];
+            lKey[at + 2] = out[2];
+            lKey[at + 3] = out[3];
+        }
+        return lKey;
+    }
+    function steghideSerpentDecrypt(ciphertext, key, iv, mode) {
+        var k = steghideSerpentSchedule(key);
+        return steghideBlockModeDecrypt(ciphertext, iv, mode, 16,
+            function (block) {
+                var s = [readLE32(block, 0), readLE32(block, 4), readLE32(block, 8), readLE32(block, 12)];
+                serpentKxor(k, 0, s);
+                for (var r = 0; r < 32; r++) {
+                    s = STEGHIDE_SERPENT_SBOXES[r & 7](s[0], s[1], s[2], s[3]);
+                    if (r < 31) serpentRot(s);
+                    serpentKxor(k, r + 1, s);
+                }
+                var out = new Uint8Array(16);
+                for (var i = 0; i < 4; i++) writeLE32(out, i * 4, s[i]);
+                return out;
+            },
+            function (block) {
+                var s = [readLE32(block, 0), readLE32(block, 4), readLE32(block, 8), readLE32(block, 12)];
+                serpentKxor(k, 32, s);
+                for (var r = 31; r >= 0; r--) {
+                    s = STEGHIDE_SERPENT_INV[r & 7](s[0], s[1], s[2], s[3]);
+                    serpentKxor(k, r, s);
+                    if (r > 0) serpentIrot(s);
+                }
+                var out = new Uint8Array(16);
+                for (var i = 0; i < 4; i++) writeLE32(out, i * 4, s[i]);
+                return out;
+            });
+    }
+
+    /* WAKE: 32-byte key, byte-oriented stream cipher. libmcrypt's table
+     * expansion and its little-endian state words are reproduced exactly.
+     */
+    var STEGHIDE_WAKE_TT = new Uint32Array([
+        0x726a8f3b, 0xe69a3b5c, 0xd3c71fe5, 0xab3c73d2,
+        0x4d3a8eb3, 0x0396d6e8, 0x3d4c2f7a, 0x9ee27cf3
+    ]);
+    function steghideWakeState(key) {
+        var t = new Uint32Array(257);
+        var k = new Uint32Array(4);
+        var i;
+        for (i = 0; i < 4; i++) {
+            k[i] = readLE32(key, i * 4);
+            t[i] = k[i];
+        }
+        for (i = 4; i < 256; i++) {
+            var x = (t[i - 4] + t[i - 1]) >>> 0;
+            t[i] = ((x >>> 3) ^ STEGHIDE_WAKE_TT[x & 7]) >>> 0;
+        }
+        for (i = 0; i < 23; i++) t[i] = (t[i] + t[i + 89]) >>> 0;
+        var x2 = t[33];
+        var z = (t[59] | 0x01000001) & 0xff7fffff;
+        for (i = 0; i < 256; i++) {
+            x2 = ((x2 & 0xff7fffff) + z) >>> 0;
+            t[i] = ((t[i] & 0x00ffffff) ^ x2) >>> 0;
+        }
+        t[256] = t[0];
+        x2 &= 0xff;
+        for (i = 0; i < 256; i++) {
+            x2 = ((t[i ^ x2] ^ x2) & 0xff) >>> 0;
+            t[i] = t[x2];
+            t[x2] = t[i + 1];
+        }
+        return {t: t, r: [k[0], k[1], k[2], k[3]], counter: 0, tmp: 0};
+    }
+    function steghideWakeCrypt(state, input, decrypt) {
+        var t = state.t, r = state.r, i;
+        var out = new Uint8Array(input.length);
+        function m(x, y) {
+            var sum = (x + y) >>> 0;
+            return (((sum >>> 8) & 0x00ffffff) ^ t[sum & 0xff]) >>> 0;
+        }
+        for (i = 0; i < input.length; i++) {
+            var byte = input[i];
+            var keyByte = (r[3] >>> (8 * state.counter)) & 0xff;
+            if (!decrypt) {
+                out[i] = byte ^ keyByte;
+                state.tmp = (state.tmp & ~(0xff << (8 * state.counter))) | (out[i] << (8 * state.counter));
+            } else {
+                state.tmp = (state.tmp & ~(0xff << (8 * state.counter))) | (byte << (8 * state.counter));
+                out[i] = byte ^ keyByte;
+            }
+            state.counter++;
+            if (state.counter === 4) {
+                state.counter = 0;
+                state.tmp = state.tmp >>> 0;
+                r[0] = m(r[0], state.tmp);
+                r[1] = m(r[1], r[0]);
+                r[2] = m(r[2], r[1]);
+                r[3] = m(r[3], r[2]);
+                state.tmp = 0;
+            }
+        }
+        return out;
+    }
+    function steghideWakeDecrypt(ciphertext, key) {
+        return steghideWakeCrypt(steghideWakeState(key), ciphertext, true);
+    }
+
+    /* Enigma: 13-byte key, byte-oriented stream cipher. libmcrypt's cbuf is a
+     * signed char array, so the key bytes sign-extend in the rotor seeding.
+     */
+    function steghideEnigmaState(key) {
+        var cbuf = new Uint8Array(13);
+        cbuf.set(key.subarray(0, 13));
+        function signed(b) { return (b << 24) >> 24; }
+        var t1 = new Uint8Array(256), t2 = new Uint8Array(256);
+        var t3 = new Uint8Array(256), deck = new Uint8Array(256);
+        var i, k, ic, temp;
+        for (i = 0; i < 256; i++) { t1[i] = i; t2[i] = 0; t3[i] = 0; deck[i] = i; }
+        var seed = 123;
+        for (i = 0; i < 13; i++) seed = (Math.imul(seed, signed(cbuf[i])) + i) | 0;
+        for (i = 0; i < 256; i++) {
+            seed = (Math.imul(5, seed) + signed(cbuf[i % 13])) | 0;
+            var random = (seed % 65521) >>> 0;
+            k = 255 - i;
+            ic = (random & 0xff) % (k + 1);
+            random >>>= 8;
+            temp = t1[k]; t1[k] = t1[ic]; t1[ic] = temp;
+            if (t3[k] !== 0) continue;
+            // libmcrypt divides by k here; k can only be zero if the pairing
+            // never touched 0, which would trap the C build. Stop instead of
+            // hanging on a passphrase that no vendor carrier can contain.
+            if (k === 0) break;
+            ic = (random & 0xff) % k;
+            while (t3[ic] !== 0) ic = (ic + 1) % k;
+            t3[k] = ic;
+            t3[ic] = k;
+        }
+        for (i = 0; i < 256; i++) t2[t1[i] & 0xff] = i;
+        return {t1: t1, t2: t2, t3: t3, n1: 0, n2: 0, nr1: 0, nr2: 0};
+    }
+    function steghideEnigmaDecrypt(ciphertext, key) {
+        var st = steghideEnigmaState(key);
+        var t1 = st.t1, t2 = st.t2, t3 = st.t3;
+        var out = new Uint8Array(ciphertext.length);
+        for (var n = 0; n < ciphertext.length; n++) {
+            var i = ciphertext[n];
+            st.nr1 = st.n1;
+            i = t1[(i + st.nr1) & 0xff];
+            i = t3[(i + st.nr2) & 0xff];
+            i = t2[(i - st.nr2) & 0xff];
+            out[n] = (i - st.nr1) & 0xff;
+            st.n1++;
+            if (st.n1 === 256) {
+                st.n1 = 0;
+                st.n2++;
+                if (st.n2 === 256) st.n2 = 0;
+                st.nr2 = st.n2;
+            }
+        }
+        return out;
+    }
+
     // libmcrypt names the Rijndael modules by block size: rijndael-128 has a
     // 16-byte block, rijndael-192 a 24-byte block and rijndael-256 a 32-byte
     // block. All three report a 32-byte key, so none of them is AES-192/256.
-    var STEGHIDE_BLOCK_SIZES = {1: 16, 2: 16, 3: 24, 4: 32};
+    // The other sizes come from the libmcrypt module entry points. RC2 and
+    // Arcfour use their full 128- and 256-byte maximum keys, not 16/32.
+    var STEGHIDE_KEY_SIZES = {
+        1: 32, 2: 32, 3: 32, 4: 32, 5: 32, 6: 128, 7: 16, 8: 32,
+        11: 32, 12: 32, 13: 32, 15: 16, 16: 56, 17: 8, 18: 24,
+        19: 13, 20: 256, 22: 32
+    };
+    var STEGHIDE_BLOCK_SIZES = {
+        1: 16, 2: 16, 3: 24, 4: 32, 5: 16, 6: 8, 7: 8, 8: 16,
+        11: 16, 12: 16, 13: 8, 15: 8, 16: 8, 17: 8, 18: 8
+    };
+    var STEGHIDE_STREAM_ALGORITHMS = {19: true, 20: true, 22: true};
 
     // Port of libmcrypt 2.5.8's mode modules. `mode` is steghide's 3-bit mode
     // index: 0 ecb, 1 cbc, 2 ofb, 3 cfb, 4 nofb, 5 ncfb, 6 ctr. CFB and OFB are
@@ -2958,11 +4151,17 @@ var CF_STEGO = (function () {
         var algorithmName = STEGHIDE_ALGORITHMS[algorithm];
         var modeName = STEGHIDE_MODES[mode];
         var blockSize = STEGHIDE_BLOCK_SIZES[algorithm] || 0;
-        if (algorithm !== 0 && !blockSize) {
+        var keySize = STEGHIDE_KEY_SIZES[algorithm] || 0;
+        var isStream = !!STEGHIDE_STREAM_ALGORITHMS[algorithm];
+        if (algorithm !== 0 && !keySize) {
             fail("This steghide carrier uses " + algorithmName + "." + modeName +
-                "; this decoder supports none, twofish and the three Rijndael ciphers (rijndael-128, rijndael-192 and rijndael-256).");
+                "; this decoder supports every libmcrypt cipher except safer-sk64, safer-sk128, threeway and panama.");
         }
-        if (blockSize && mode === 7) {
+        if (isStream && mode !== 7) {
+            fail("This steghide carrier uses " + algorithmName + "." + modeName +
+                "; " + algorithmName + " is a stream cipher and only supports the stream mode.");
+        }
+        if (!isStream && blockSize && mode === 7) {
             fail("This steghide carrier uses " + algorithmName + ".stream; libmcrypt does not allow the stream mode with a block cipher.");
         }
         var plainBits = steghideReadBits(readBit, 32);
@@ -2972,9 +4171,15 @@ var CF_STEGO = (function () {
         // Encryption pads the plaintext to a whole block and prefixes the IV
         // unless the mode is ECB. The block size comes from the cipher name.
         var encryptedBits = plainBits;
-        if (algorithm !== 0) {
+        if (algorithm !== 0 && !isStream) {
             var blockBits = blockSize * 8;
             encryptedBits = (mode === 0 ? 0 : blockBits) + Math.ceil(plainBits / blockBits) * blockBits;
+        } else if (algorithm !== 0 && isStream) {
+            // steghide pads the plaintext to a whole byte before a stream
+            // cipher, and byte-substitution ciphers (Enigma) need those padding
+            // bits in the final ciphertext byte even though they are truncated
+            // from the plaintext afterwards.
+            encryptedBits = Math.ceil(plainBits / 8) * 8;
         }
         var encryptedBytes = Math.ceil(encryptedBits / 8);
         if (encryptedBytes > MAX_OUTPUT) {
@@ -2988,17 +4193,36 @@ var CF_STEGO = (function () {
         var plain = encrypted;
         var plainLength = plainBits;
         if (algorithm !== 0) {
-            var key = steghideKey(passphrase, 32);
-            var iv = null;
-            var cipherText = encrypted;
-            if (mode !== 0) {
-                if (encrypted.length < blockSize) fail("The steghide ciphertext is too short to contain an IV.");
-                iv = encrypted.subarray(0, blockSize);
-                cipherText = encrypted.subarray(blockSize);
+            var key = steghideKey(passphrase, keySize);
+            if (isStream) {
+                if (algorithm === 19) plain = steghideEnigmaDecrypt(encrypted, key);
+                else if (algorithm === 20) plain = steghideArcfourDecrypt(encrypted, key);
+                else if (algorithm === 22) plain = steghideWakeDecrypt(encrypted, key);
+                else fail("The steghide header names an unsupported stream cipher index " + algorithm + ".");
+            } else {
+                var iv = null;
+                var cipherText = encrypted;
+                if (mode !== 0) {
+                    if (encrypted.length < blockSize) fail("The steghide ciphertext is too short to contain an IV.");
+                    iv = encrypted.subarray(0, blockSize);
+                    cipherText = encrypted.subarray(blockSize);
+                }
+                if (algorithm === 1) plain = steghideTwofishDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 2 || algorithm === 3 || algorithm === 4) {
+                    plain = steghideRijndaelDecrypt(cipherText, key, iv, mode, blockSize);
+                } else if (algorithm === 5) plain = steghideSaferPlusDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 6) plain = steghideRc2Decrypt(cipherText, key, iv, mode);
+                else if (algorithm === 7) plain = steghideXteaDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 8) plain = steghideSerpentDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 11) plain = steghideCast256Decrypt(cipherText, key, iv, mode);
+                else if (algorithm === 12) plain = steghideLoki97Decrypt(cipherText, key, iv, mode);
+                else if (algorithm === 13) plain = steghideGostDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 15) plain = steghideCast128Decrypt(cipherText, key, iv, mode);
+                else if (algorithm === 16) plain = steghideBlowfishDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 17) plain = steghideDesDecrypt(cipherText, key, iv, mode);
+                else if (algorithm === 18) plain = steghideTripleDesDecrypt(cipherText, key, iv, mode);
+                else fail("The steghide header names an unsupported cipher index " + algorithm + ".");
             }
-            plain = algorithm === 1 ?
-                steghideTwofishDecrypt(cipherText, key, iv, mode) :
-                steghideRijndaelDecrypt(cipherText, key, iv, mode, blockSize);
         }
 
         var pos = 0;
@@ -4919,6 +6143,7 @@ var CF_STEGO = (function () {
         toBytes: toBytes,
         md5: md5,
         desDecryptBlock: desDecryptBlock,
+        desEncryptBlock: desEncryptBlock,
         desSubkeys: desSubkeys,
         pbeDecrypt: pbeDecrypt,
         javaRandom: javaRandom,
@@ -4963,6 +6188,20 @@ var CF_STEGO = (function () {
         steghideRijndaelDecrypt: steghideRijndaelDecrypt,
         steghideTwofishDecrypt: steghideTwofishDecrypt,
         steghideTwofishSchedule: steghideTwofishSchedule,
+        steghideBlowfishDecrypt: steghideBlowfishDecrypt,
+        steghideCast128Decrypt: steghideCast128Decrypt,
+        steghideDesDecrypt: steghideDesDecrypt,
+        steghideTripleDesDecrypt: steghideTripleDesDecrypt,
+        steghideRc2Decrypt: steghideRc2Decrypt,
+        steghideArcfourDecrypt: steghideArcfourDecrypt,
+        steghideCast256Decrypt: steghideCast256Decrypt,
+        steghideGostDecrypt: steghideGostDecrypt,
+        steghideLoki97Decrypt: steghideLoki97Decrypt,
+        steghideSaferPlusDecrypt: steghideSaferPlusDecrypt,
+        steghideSerpentDecrypt: steghideSerpentDecrypt,
+        steghideXteaDecrypt: steghideXteaDecrypt,
+        steghideWakeDecrypt: steghideWakeDecrypt,
+        steghideEnigmaDecrypt: steghideEnigmaDecrypt,
         aesExpandKeySize: aesExpandKeySize,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,

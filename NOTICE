@@ -65,5 +65,12 @@ distributed under GPL-3.0-or-later and keeps this notice with it.
 The Twofish implementation follows libmcrypt 2.5.8's Twofish module, itself
 derived from Dr Brian Gladman's implementation; the algorithm was designed by
 Bruce Schneier, John Kelsey, Doug Whiting, David Wagner, Chris Hall and Niels
-Ferguson. CipherFlow's JavaScript version is a reimplementation, not vendored
-source.
+Ferguson. CipherFlow's JavaScript versions are reimplementations, not vendored
+source. The Tier 2 ciphers (Blowfish, CAST-128, DES/3DES, RC2 and Arcfour) also
+follow libmcrypt 2.5.8 and the public-domain implementations its modules are
+based on, including Steve Reid's CAST-128 and the public-domain RC2 reference;
+their tables are in dev/stego/tier2-tables.js. The Tier 3 ciphers (CAST-256,
+GOST, LOKI97, SAFER+, Serpent, xTEA, WAKE and Enigma) follow the same
+libmcrypt 2.5.8 modules, largely Dr Brian Gladman's implementations; the
+CAST-256 and SAFER+ tables are in dev/stego/tier3-tables.js. CipherFlow ships
+JavaScript reimplementations, not compiled libmcrypt code.

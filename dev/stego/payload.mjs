@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "snow-huffman.js", "jpeg-coeff.js", "runtime.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "runtime.js"];
 
 export function allOps() {
     return ops;
@@ -37,6 +37,7 @@ export function renderModule(options = {}) {
 self.CipherFlowStegoTest = {
     md5: CF_STEGO.md5,
     desDecryptBlock: CF_STEGO.desDecryptBlock,
+    desEncryptBlock: CF_STEGO.desEncryptBlock,
     desSubkeys: CF_STEGO.desSubkeys,
     pbeDecrypt: CF_STEGO.pbeDecrypt,
     javaRandom: CF_STEGO.javaRandom,
@@ -73,6 +74,20 @@ self.CipherFlowStegoTest = {
     steghideRijndaelDecrypt: CF_STEGO.steghideRijndaelDecrypt,
     steghideTwofishDecrypt: CF_STEGO.steghideTwofishDecrypt,
     steghideTwofishSchedule: CF_STEGO.steghideTwofishSchedule,
+    steghideBlowfishDecrypt: CF_STEGO.steghideBlowfishDecrypt,
+    steghideCast128Decrypt: CF_STEGO.steghideCast128Decrypt,
+    steghideDesDecrypt: CF_STEGO.steghideDesDecrypt,
+    steghideTripleDesDecrypt: CF_STEGO.steghideTripleDesDecrypt,
+    steghideRc2Decrypt: CF_STEGO.steghideRc2Decrypt,
+    steghideArcfourDecrypt: CF_STEGO.steghideArcfourDecrypt,
+    steghideCast256Decrypt: CF_STEGO.steghideCast256Decrypt,
+    steghideGostDecrypt: CF_STEGO.steghideGostDecrypt,
+    steghideLoki97Decrypt: CF_STEGO.steghideLoki97Decrypt,
+    steghideSaferPlusDecrypt: CF_STEGO.steghideSaferPlusDecrypt,
+    steghideSerpentDecrypt: CF_STEGO.steghideSerpentDecrypt,
+    steghideXteaDecrypt: CF_STEGO.steghideXteaDecrypt,
+    steghideWakeDecrypt: CF_STEGO.steghideWakeDecrypt,
+    steghideEnigmaDecrypt: CF_STEGO.steghideEnigmaDecrypt,
     silentEyeReadBmp: CF_STEGO.silentEyeReadBmp,
     silentEyeBmpFromBytes: CF_STEGO.silentEyeBmpFromBytes,
     silentEyeWavFromBytes: CF_STEGO.silentEyeWavFromBytes,

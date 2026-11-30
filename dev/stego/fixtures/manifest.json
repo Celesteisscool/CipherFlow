@@ -1762,6 +1762,54 @@
       "command": "dotnet dsharness --cover cover24-stereo.wav --out deepsound-24bit-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin (the vendor Coder.EncodeFilesToWav); mac deepsound-24bit-aes.wav deepsound-dsc2-24bit-aes.ape -c2000 (Monkey's Audio 3.99 build from fernandotcl/monkeys-audio; format 3990, the format DeepSound's bundled MACDll 4.10 writes)",
       "verified": "the vendor DecodeFilesFromWav and this node both return the byte-identical 256-byte file with deepsound-pass, and mac -d returns the vendor carrier's exact PCM",
       "also": "Combines 24-bit PCM with DSC2 AES-256-ECB entries through the APE path, including its 32-bit predictor arithmetic."
+    },
+    {
+      "id": "stegify-lsb",
+      "operation": "Stegify/CloackedPixel/LSBSteg Extract",
+      "values": [
+        "Stegify",
+        ""
+      ],
+      "carrier": "stegify.png",
+      "payload": "stegify-cloacked-lsbsteg.payload.bin",
+      "mime": "image/png",
+      "tool": "Stegify v1.2 (Dimitar Petrov; MIT)",
+      "cover": "procedurally generated 640x480 RGB PNG (smooth gradient, solid rectangle/ellipse, vertical rules); cover not committed",
+      "command": "stegify encode --carrier cover.png --data stegify-cloacked-lsbsteg.payload.bin --result stegify.png",
+      "verified": "stegify decode --carrier stegify.png --result verify.bin (byte-for-byte match with stegify-cloacked-lsbsteg.payload.bin)",
+      "preview": "hex"
+    },
+    {
+      "id": "cloacked-pixel-lsb",
+      "operation": "Stegify/CloackedPixel/LSBSteg Extract",
+      "values": [
+        "Cloacked Pixel",
+        "cipherflow"
+      ],
+      "carrier": "cloacked-pixel.png",
+      "payload": "stegify-cloacked-lsbsteg.payload.bin",
+      "mime": "image/png",
+      "tool": "Cloacked Pixel (livz; upstream is Python 2, no licence stated in the repository)",
+      "cover": "procedurally generated 640x480 RGB PNG (smooth gradient, solid rectangle/ellipse, vertical rules); cover not committed",
+      "command": "Python 3 compatibility copy of the upstream lsb.py embed/crypt.py AES-CBC code (syntax and bytes-only changes; same SHA-256(password) key, 16-byte IV, PKCS#7-to-32 padding and RGB LSB order): embed cover.png stegify-cloacked-lsbsteg.payload.bin cipherflow",
+      "verified": "the same compatibility copy extracts the carrier back to the 256-byte payload; the op also rejects a wrong password",
+      "preview": "hex"
+    },
+    {
+      "id": "lsbsteg-lsb",
+      "operation": "Stegify/CloackedPixel/LSBSteg Extract",
+      "values": [
+        "LSBSteg",
+        ""
+      ],
+      "carrier": "lsbsteg.png",
+      "payload": "stegify-cloacked-lsbsteg.payload.bin",
+      "mime": "image/png",
+      "tool": "LSBSteg (Robin David, MIT; upstream LSBSteg.py, Python 3.14 + OpenCV 5.1)",
+      "cover": "procedurally generated 640x480 RGB PNG (smooth gradient, solid rectangle/ellipse, vertical rules); cover not committed",
+      "command": "from LSBSteg import LSBSteg; cv2.imwrite(\"lsbsteg.png\", LSBSteg(cv2.imread(\"cover.png\")).encode_binary(open(\"stegify-cloacked-lsbsteg.payload.bin\",\"rb\").read())) (the upstream CLI drops the output extension for non-lossy outputs)",
+      "verified": "LSBSteg(cv2.imread(\"lsbsteg.png\")).decode_binary() (byte-for-byte match with stegify-cloacked-lsbsteg.payload.bin)",
+      "preview": "hex"
     }
   ]
 }

@@ -8507,6 +8507,207 @@ var CF_STEGO = (function () {
         return toByteArray(out);
     }
 
+    /* --------------------------------------- STEGIFY / CLOACKED / LSBSTEG
+     * Three simple RGB LSB families, selected by the operation's Tool option.
+     *
+     * Stegify v1.2 (Dimitar Petrov, MIT) walks pixels x-then-y (not scanline
+     * order), stores two bits per R/G/B channel, and starts the data at pixel 5.
+     * The first five pixels hold 15 two-bit quarters of a little-endian quarter
+     * count; the sixteenth quarter is not stored because the count is below 2^30.
+     * There is no magic, length in bytes, password or checksum.
+     *
+     * Cloacked Pixel (livz, Python 2) stores its RGB LSBs in scanline order. The
+     * first four bytes are a native little-endian encrypted length, followed by
+     * IV + AES-256-CBC ciphertext (key = SHA-256(password), PKCS#7 padded to 32
+     * bytes even though AES blocks are 16). Encryption is mandatory.
+     *
+     * LSBSteg (Robin David, MIT) stores a 64-bit big-endian length and then the
+     * file's bytes, MSB first, in scanline order. It reads OpenCV's BGR channel
+     * order and, when one bit plane is exhausted, wraps to the next bit plane.
+     */
+    function lsbImageRgba(image) {
+        if (!image || !image.width || !image.height || !image.data) {
+            fail("The input did not decode as an image with pixels.");
+        }
+        return image;
+    }
+
+    function lsbQuartersToByte(quarters, at) {
+        return ((quarters[at] << 6) | (quarters[at + 1] << 4) |
+            (quarters[at + 2] << 2) | quarters[at + 3]) & 0xff;
+    }
+
+    async function stegifyExtract(input) {
+        var image = lsbImageRgba(await decodeImage(toBytes(input), {
+            premultiplyAlpha: "none", colorSpaceConversion: "none"
+        }));
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var x;
+        var y;
+        var quarters = [];
+
+        for (x = 0; x < width && quarters.length < 15; x++) {
+            for (y = 0; y < height && quarters.length < 15; y++) {
+                var headerAt = (y * width + x) * 4;
+                quarters.push(data[headerAt] & 3, data[headerAt + 1] & 3, data[headerAt + 2] & 3);
+            }
+        }
+        if (quarters.length < 15) fail("This image is too small for Stegify's five-pixel header.");
+        // Stegify writes 15 quarters; the missing fourth quarter of the high byte
+        // is always zero because the count cannot reach 2^30 in a useful image.
+        quarters.push(0);
+        var count = (lsbQuartersToByte(quarters, 0) |
+            (lsbQuartersToByte(quarters, 4) << 8) |
+            (lsbQuartersToByte(quarters, 8) << 16) |
+            (lsbQuartersToByte(quarters, 12) << 24)) >>> 0;
+        var capacity = Math.max(0, width * height - 5) * 3;
+        if (!count) fail("This image has no Stegify payload (its quarter count is zero).");
+        if (count > capacity) {
+            fail("This image is not a Stegify carrier: its header asks for " + count +
+                " quarters, but only " + capacity + " are available after the header.");
+        }
+
+        var payloadQuarters = [];
+        var pixelIndex = 0;
+        for (x = 0; x < width && payloadQuarters.length < count; x++) {
+            for (y = 0; y < height && payloadQuarters.length < count; y++) {
+                if (pixelIndex++ < 5) continue;
+                var at = (y * width + x) * 4;
+                payloadQuarters.push(data[at] & 3, data[at + 1] & 3, data[at + 2] & 3);
+            }
+        }
+        payloadQuarters.length = count;
+        while (payloadQuarters.length % 4) payloadQuarters.push(0);
+        var out = new Uint8Array(payloadQuarters.length / 4);
+        for (var i = 0; i < out.length; i++) out[i] = lsbQuartersToByte(payloadQuarters, i * 4);
+        return toByteArray(out);
+    }
+
+    async function cloackedPixelExtract(input, password) {
+        var image = lsbImageRgba(await decodeImage(toBytes(input), {
+            premultiplyAlpha: "none", colorSpaceConversion: "none"
+        }));
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var x = 0;
+        var y = 0;
+        var channel = 0;
+
+        function readBit() {
+            var bit = data[(y * width + x) * 4 + channel] & 1;
+            channel++;
+            if (channel === 3) {
+                channel = 0;
+                x++;
+                if (x === width) {
+                    x = 0;
+                    y++;
+                    if (y === height) fail("This image ended before the Cloacked Pixel payload was complete.");
+                }
+            }
+            return bit;
+        }
+
+        function readByte() {
+            var value = 0;
+            for (var bit = 0; bit < 8; bit++) value = (value << 1) | readBit();
+            return value;
+        }
+
+        var length = readByte() | (readByte() << 8) | (readByte() << 16) | (readByte() << 24);
+        if (length < 0) fail("This Cloacked Pixel carrier has a negative encrypted length.");
+        var capacity = Math.floor(width * height * 3 / 8) - 4;
+        if (length > capacity) {
+            fail("This image is not a Cloacked Pixel carrier: its header asks for " + length +
+                " encrypted bytes, but only " + Math.max(0, capacity) + " fit.");
+        }
+        if (length < 32) fail("This Cloacked Pixel carrier is too short for its IV and one AES block.");
+        if (length > MAX_OUTPUT) fail("The Cloacked Pixel payload is larger than this page will decode.");
+
+        var encrypted = new Uint8Array(length);
+        for (var i = 0; i < length; i++) encrypted[i] = readByte();
+        var key = await sha256(utf8Encode(password));
+        var plain;
+        try {
+            plain = aes256CbcDecrypt(encrypted.subarray(16), key, encrypted.subarray(0, 16));
+        } catch (err) {
+            fail("Could not decrypt the Cloacked Pixel payload. Check the password.");
+        }
+        var pad = plain[plain.length - 1];
+        if (!pad || pad > 32 || pad > plain.length) {
+            fail("Could not decrypt the Cloacked Pixel payload. Check the password.");
+        }
+        for (var p = 0; p < pad; p++) {
+            if (plain[plain.length - 1 - p] !== pad) {
+                fail("Could not decrypt the Cloacked Pixel payload. Check the password.");
+            }
+        }
+        return toByteArray(plain.subarray(0, plain.length - pad));
+    }
+
+    async function lsbstegExtract(input) {
+        var image = lsbImageRgba(await decodeImage(toBytes(input), {
+            premultiplyAlpha: "none", colorSpaceConversion: "none"
+        }));
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var x = 0;
+        var y = 0;
+        var channel = 0;
+        var plane = 0;
+        var channels = [2, 1, 0]; // OpenCV BGR order; RGBA stores RGB
+
+        function readBit() {
+            var bit = (data[(y * width + x) * 4 + channels[channel]] >> plane) & 1;
+            channel++;
+            if (channel === 3) {
+                channel = 0;
+                x++;
+                if (x === width) {
+                    x = 0;
+                    y++;
+                    if (y === height) {
+                        y = 0;
+                        if (plane === 7) fail("This image ended before the LSBSteg payload was complete.");
+                        plane++;
+                    }
+                }
+            }
+            return bit;
+        }
+
+        var length = 0;
+        for (var bit = 0; bit < 64; bit++) {
+            length = length * 2 + readBit();
+            if (length > MAX_OUTPUT) fail("The LSBSteg payload is larger than this page will decode.");
+        }
+        var capacity = Math.floor(width * height * 3 * 8 / 8) - 8;
+        if (length > capacity) {
+            fail("This image is not an LSBSteg carrier: its header asks for " + length +
+                " bytes, but only " + Math.max(0, capacity) + " fit.");
+        }
+
+        var out = new Uint8Array(length);
+        for (var i = 0; i < length; i++) {
+            var value = 0;
+            for (var b = 0; b < 8; b++) value = (value << 1) | readBit();
+            out[i] = value;
+        }
+        return toByteArray(out);
+    }
+
+    async function extractLsbFamily(input, tool, password) {
+        var selected = String(tool || "Stegify");
+        if (selected === "Stegify") return stegifyExtract(input);
+        if (selected === "Cloacked Pixel") return cloackedPixelExtract(input, password == null ? "" : password);
+        if (selected === "LSBSteg") return lsbstegExtract(input);
+        fail("Choose Stegify, Cloacked Pixel or LSBSteg as the tool.");
+    }
+
     /* ------------------------------------------------------------- SILENTEYE
      * SilentEye 0.4.x hides a Data blob in the low bits of BMP or WAV samples, or
      * in the mean luminance of JPEG blocks. The BMP/WAV carrier opens with a
@@ -9791,6 +9992,7 @@ var CF_STEGO = (function () {
         silentEyeJpegStegoTable: silentEyeJpegStegoTable,
         silentEyeJpegFromRgba: silentEyeJpegFromRgba,
         extractWavSteg: wavstegExtract,
+        extractLsbFamily: extractLsbFamily,
         extractDeepSound: deepsoundExtract,
         deepSoundParseWav: deepsoundParseWav,
         deepSoundParseCarrier: deepsoundParseCarrier,
@@ -9971,6 +10173,17 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: async function (input, args) {
             return CF_STEGO.extractSteghide(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
+        name: "Stegify/CloackedPixel/LSBSteg Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in an RGB image by one of three simple LSB tools; choose the tool with the Tool option. Stegify v1.2 writes a 30-bit quarter count into the first five pixels (two bits per R, G and B), then two bits per channel in x-then-y order, with no password or signature. Cloacked Pixel writes a native little-endian encrypted length in scanline RGB order, then a 16-byte IV and AES-256-CBC ciphertext; the key is SHA-256 of the password, the padding is PKCS#7 to 32 bytes, and the password is required. LSBSteg writes a 64-bit big-endian length followed by the file's bytes, MSB first, in OpenCV's BGR channel order; it uses the next bit plane when one is exhausted and has no password. Use the carrier the tool wrote, not a re-saved or re-encoded copy.",
+        args: [{"name":"Tool","type":"option","value":["Stegify","Cloacked Pixel","LSBSteg"],"defaultIndex":0},{"name":"Password (Cloacked Pixel only)","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractLsbFamily(input, args[0], args[1]);
         }
     }
 ];

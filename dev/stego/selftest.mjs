@@ -646,6 +646,41 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await throws("WavSteg rejects non-PCM WAV samples", () => runOp("WavSteg Extract", nonPcm, [2, 8]));
 }
 
+/* --------------------------------- Stegify / Cloacked Pixel / LSBSteg */
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", dir), "utf8"));
+    const fixtures = (manifest.fixtures || []).filter(f => f.operation === "Stegify/CloackedPixel/LSBSteg Extract");
+    check("the LSB-family fixtures cover Stegify, Cloacked Pixel and LSBSteg",
+        ["Stegify", "Cloacked Pixel", "LSBSteg"].every(tool => fixtures.some(f => f.values[0] === tool)),
+        JSON.stringify(fixtures.map(f => f.id)));
+
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, dir));
+            const expected = fs.readFileSync(new URL(fixture.payload, dir));
+            bytes(`${fixture.id} · ${fixture.tool}`,
+                await runOp(fixture.operation, carrier, fixture.values), expected);
+            if (fixture.values[0] === "Cloacked Pixel") {
+                await wrongSecret(`${fixture.id} does not reveal the payload with a wrong password`,
+                    () => runOp(fixture.operation, carrier, ["Cloacked Pixel", "wrong-" + fixture.id]), expected);
+            }
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const ordinary = PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6});
+    await throws("Stegify rejects an ordinary PNG",
+        () => runOp("Stegify/CloackedPixel/LSBSteg Extract", ordinary, ["Stegify", ""]));
+    await throws("LSBSteg rejects an ordinary PNG",
+        () => runOp("Stegify/CloackedPixel/LSBSteg Extract", ordinary, ["LSBSteg", ""]));
+    await throws("Cloacked Pixel rejects an ordinary PNG",
+        () => runOp("Stegify/CloackedPixel/LSBSteg Extract", ordinary, ["Cloacked Pixel", "cipherflow"]));
+    await throws("the LSB-family node rejects an unknown tool",
+        () => runOp("Stegify/CloackedPixel/LSBSteg Extract", ordinary, ["Nope", ""]));
+}
+
 /* ------------------------------------------------------- vendor JPHide fixtures */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);

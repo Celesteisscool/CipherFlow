@@ -195,5 +195,19 @@ export const ops = [
         run: async function (input, args) {
             return CF_STEGO.extractSteghide(input, args[0] == null ? "" : args[0]);
         }
+    },
+    {
+        name: "Stegify/CloackedPixel/LSBSteg Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in an RGB image by one of three simple LSB tools; choose the tool with the Tool option. Stegify v1.2 writes a 30-bit quarter count into the first five pixels (two bits per R, G and B), then two bits per channel in x-then-y order, with no password or signature. Cloacked Pixel writes a native little-endian encrypted length in scanline RGB order, then a 16-byte IV and AES-256-CBC ciphertext; the key is SHA-256 of the password, the padding is PKCS#7 to 32 bytes, and the password is required. LSBSteg writes a 64-bit big-endian length followed by the file's bytes, MSB first, in OpenCV's BGR channel order; it uses the next bit plane when one is exhausted and has no password. Use the carrier the tool wrote, not a re-saved or re-encoded copy.",
+        args: [
+            {name: "Tool", type: "option", value: ["Stegify", "Cloacked Pixel", "LSBSteg"], defaultIndex: 0},
+            {name: "Password (Cloacked Pixel only)", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractLsbFamily(input, args[0], args[1]);
+        }
     }
 ];

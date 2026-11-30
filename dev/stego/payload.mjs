@@ -109,6 +109,7 @@ self.CipherFlowStegoTest = {
     snowExtract: CF_STEGO.snowExtract,
     wavStegParse: CF_STEGO.wavStegParse,
     wavStegFromWav: CF_STEGO.wavStegFromWav,
+    extractLsbFamily: CF_STEGO.extractLsbFamily,
     extractDeepSound: CF_STEGO.extractDeepSound,
     deepSoundParseWav: CF_STEGO.deepSoundParseWav,
     deepSoundParseCarrier: CF_STEGO.deepSoundParseCarrier,

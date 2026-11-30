@@ -714,6 +714,14 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         phase5.every(id => steghideFixtures.some(f => f.id === id)),
         JSON.stringify(steghideFixtures.map(f => f.id)));
 
+    const phase6 = [
+        "steghide-threeway-cbc", "steghide-safer-sk64-cbc",
+        "steghide-safer-sk128-cbc", "steghide-panama-stream"
+    ];
+    check("Steghide fixtures cover the four remaining libmcrypt modules",
+        phase6.every(id => steghideFixtures.some(f => f.id === id)),
+        JSON.stringify(steghideFixtures.map(f => f.id)));
+
     const pass = "steghide-pass";
     const first = crypto.createHash("md5").update(pass, "utf8").digest();
     const second = crypto.createHash("md5").update(Buffer.concat([Buffer.from(pass, "utf8"), first])).digest();
@@ -798,6 +806,27 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     bytes("Steghide Enigma matches libmcrypt's stream vector",
         Buffer.from(T.steghideEnigmaDecrypt(
             Buffer.from("f3edda7da20f8975884600f014d32c7a08e59d7b", "hex"), enigmaKey)),
+        Buffer.from(Array.from({length: 20}, (_, i) => i)));
+
+    // The four modules Debian's libmcrypt build drops (configure looks for
+    // threeway.c/safer-sk64.c/safer-sk128.c, but the sources are 3-way.c,
+    // safer64.c and safer128.c). Vectors are libmcrypt 2.5.8's own self-tests.
+    bytes("Steghide Threeway matches libmcrypt's block vector",
+        Buffer.from(T.steghideThreewayDecrypt(
+            Buffer.from("46823287358d68f6e034ca62", "hex"), libmcryptKey(12), null, 0)),
+        Buffer.from("000102030405060708090a0b", "hex"));
+    bytes("Steghide SAFER-SK64 matches libmcrypt's block vector",
+        Buffer.from(T.steghideSaferSk64Decrypt(
+            Buffer.from("e490eebffd908f34", "hex"), libmcryptKey(8), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide SAFER-SK128 matches libmcrypt's block vector",
+        Buffer.from(T.steghideSaferSk128Decrypt(
+            Buffer.from("35ed856e2cf90947", "hex"), libmcryptKey(16), null, 0)),
+        libmcryptBlock);
+    bytes("Steghide Panama matches libmcrypt's stream vector",
+        Buffer.from(T.steghidePanamaDecrypt(
+            Buffer.from("d76e3c2243feadd2c99edfcb95c64c852ba6c59f", "hex"),
+            libmcryptKey(32), null)),
         Buffer.from(Array.from({length: 20}, (_, i) => i)));
 
     for (const fixture of steghideFixtures) {

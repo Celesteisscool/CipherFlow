@@ -1367,6 +1367,66 @@
       "command": "steghide embed -cf /tmp/steghide-phase4/cover.jpg -ef steghide.payload.txt -sf steghide-enigma-stream.jpg -e enigma stream -p steghide-pass",
       "verified": "steghide 0.6.0 extract -sf steghide-enigma-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
       "also": "Enigma: 13-byte key and a byte-substitution stream; the stream's last byte is byte-padded, so the decoder reads the full rounded ciphertext."
+    },
+    {
+      "id": "steghide-threeway-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-threeway-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15) with libmcrypt 2.5.8 built from the upstream tarball with every module",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide embed -cf /tmp/steghide-phase0/work/cover.jpg -ef dev/stego/fixtures/steghide.payload.txt -sf steghide-threeway-cbc.jpg -e threeway cbc -p steghide-pass",
+      "verified": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide 0.6.0 extract -sf steghide-threeway-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Three-way: 12-byte block and key, 11 rounds. Debian's libmcrypt omits it because configure probes for threeway.c while the source is 3-way.c."
+    },
+    {
+      "id": "steghide-safer-sk64-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-safer-sk64-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15) with libmcrypt 2.5.8 built from the upstream tarball with every module",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide embed -cf /tmp/steghide-phase0/work/cover.jpg -ef dev/stego/fixtures/steghide.payload.txt -sf steghide-safer-sk64-cbc.jpg -e safer-sk64 cbc -p steghide-pass",
+      "verified": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide 0.6.0 extract -sf steghide-safer-sk64-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "SAFER-SK64: 8-byte block and key, 8 rounds with the strengthened key schedule. Debian's libmcrypt omits it because configure probes for safer-sk64.c while the source is safer64.c."
+    },
+    {
+      "id": "steghide-safer-sk128-cbc",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-safer-sk128-cbc.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15) with libmcrypt 2.5.8 built from the upstream tarball with every module",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide embed -cf /tmp/steghide-phase0/work/cover.jpg -ef dev/stego/fixtures/steghide.payload.txt -sf steghide-safer-sk128-cbc.jpg -e safer-sk128 cbc -p steghide-pass",
+      "verified": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide 0.6.0 extract -sf steghide-safer-sk128-cbc.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "SAFER-SK128: 8-byte block, 16-byte key. libmcrypt's module uses the SK64 round constant, so it runs eight rounds rather than the ten in the SAFER specification. Debian's libmcrypt omits it because configure probes for safer-sk128.c while the source is safer128.c."
+    },
+    {
+      "id": "steghide-panama-stream",
+      "operation": "Steghide Extract",
+      "values": [
+        "steghide-pass"
+      ],
+      "carrier": "steghide-panama-stream.jpg",
+      "payload": "steghide.payload.txt",
+      "mime": "image/jpeg",
+      "tool": "steghide 0.5.1 (Debian 0.5.1-15) with libmcrypt 2.5.8 built from the upstream tarball with every module",
+      "cover": "dev/stego/fixtures/stegpy-gallery.png (CC0 green tree python; see imageLicenses), converted with magick -quality 88 -strip",
+      "command": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide embed -cf /tmp/steghide-phase0/work/cover.jpg -ef dev/stego/fixtures/steghide.payload.txt -sf steghide-panama-stream.jpg -e panama stream -p steghide-pass",
+      "verified": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide 0.6.0 extract -sf steghide-panama-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
+      "also": "Panama: 32-byte key stream with the 17-word state and 32-stage LFSR. libmcrypt reports a 32-byte IV for it, and steghide writes that IV before the ciphertext even in stream mode."
     }
   ]
 }

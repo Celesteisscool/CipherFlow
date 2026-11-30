@@ -4,7 +4,8 @@
   "description": "Node-based CyberChef editor that runs locally in the browser.",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "test:stego-browser": "node dev/stego/browser-test.mjs"
+    "test:stego-browser": "node dev/stego/browser-test.mjs",
+    "test:stego-live": "node dev/stego/live-test.mjs"
   },
   "keywords": [],
   "author": "",

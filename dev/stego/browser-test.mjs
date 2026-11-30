@@ -128,9 +128,9 @@ async function diagnostics(page) {
     return `status: ${status || "(none)"}; nodes: ${JSON.stringify(nodes)}${errors.length ? `\nerrors: ${errors.join(" | ")}` : ""}`;
 }
 
-async function testFixture(page, fixture) {
-    const carrier = fs.readFileSync(fixturePath(fixture, "carrier"));
-    const payload = fs.readFileSync(fixturePath(fixture, "payload"));
+export async function testFixture(page, fixture, carrier = null, payload = null) {
+    carrier = carrier || fs.readFileSync(fixturePath(fixture, "carrier"));
+    payload = payload || fs.readFileSync(fixturePath(fixture, "payload"));
     const payloadText = fixture.binary ? null : payload.toString("utf8");
     const graph = makeGraph(fixture, carrier);
     const title = `Result · ${fixture.id}`;
@@ -271,7 +271,10 @@ async function main() {
     console.log(`\nall ${fixtures.length} browser checks passed`);
 }
 
-main().catch(err => {
-    console.error(`FAIL  ${err.message || err}`);
-    process.exit(1);
-});
+const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (IS_MAIN) {
+    main().catch(err => {
+        console.error(`FAIL  ${err.message || err}`);
+        process.exit(1);
+    });
+}

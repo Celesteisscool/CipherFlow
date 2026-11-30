@@ -681,7 +681,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             fixtures.some(f => f.id === "deepsound-dsc2-normal-flac") &&
             fixtures.some(f => f.id === "deepsound-dsc2-aes-flac") &&
             fixtures.some(f => f.id === "deepsound-dsc2-normal-ape") &&
-            fixtures.some(f => f.id === "deepsound-dsc2-aes-ape"),
+            fixtures.some(f => f.id === "deepsound-dsc2-aes-ape") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-24bit-flac") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-24bit-ape"),
         JSON.stringify(fixtures.map(f => f.id)));
 
     for (const fixture of fixtures) {
@@ -727,6 +729,16 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await throws(`DeepSound rejects a truncated ${name} carrier`,
             () => runOp("DeepSound Extract", raw.subarray(0, 120), ["", ""]));
     }
+
+    // The 24-bit FLAC and APE fixtures are transcoded from the same vendor
+    // 24-bit WAV carrier, so their decoded PCM must be byte-identical.
+    const flac24 = T.deepSoundParseCarrier(fs.readFileSync(new URL("deepsound-dsc2-24bit.flac", fixtureDir)));
+    const ape24 = T.deepSoundParseCarrier(fs.readFileSync(new URL("deepsound-dsc2-24bit.ape", fixtureDir)));
+    check("DeepSound's 24-bit FLAC and APE decoders agree on the carrier PCM",
+        flac24.kind === "FLAC" && ape24.kind === "APE" &&
+            flac24.bytes.length === 44100 * 2 * 3 &&
+            Buffer.from(flac24.bytes).equals(Buffer.from(ape24.bytes)),
+        `flac=${flac24.bytes.length} ape=${ape24.bytes.length}`);
 }
 
 /* ----------------------------------------------------------------- Steghide */

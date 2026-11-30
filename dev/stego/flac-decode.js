@@ -177,8 +177,8 @@ function cfFlacDecode(bytes) {
             for (i = 0; i < blockSize; i++) samples[i] = reader.readSigned(bits);
         } else if (type >= 8 && type <= 12) {
             var fixedOrder = type - 8;
-            var fixedResidual = readResidual(reader, blockSize, fixedOrder);
             for (i = 0; i < fixedOrder; i++) samples[i] = reader.readSigned(bits);
+            var fixedResidual = readResidual(reader, blockSize, fixedOrder);
             for (i = fixedOrder; i < blockSize; i++) {
                 var predicted;
                 if (fixedOrder === 0) predicted = 0;

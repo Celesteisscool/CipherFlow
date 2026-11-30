@@ -1602,6 +1602,86 @@
       "command": "DS_ASM=/tmp/ds20bin/Steganography.dll dotnet dsharness --cover cover.wav --out deepsound-dscf-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin",
       "verified": "the 2.0 vendor Coder.AnalyzeWav and DecodeFilesFromWav read the 256-byte file back with the password",
       "also": "DSCF encryption: the ASCII password is zero-padded to the 32-byte AES key and the header carries SHA-1 of that buffer."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "mime": "audio/flac",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "cover": "the committed vendor WAV carrier deepsound-dsc2-normal.wav",
+      "id": "deepsound-dsc2-normal-flac",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-normal.flac",
+      "payload": "deepsound.payload.txt",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by FLAC 1.5.0",
+      "command": "flac -5 -o deepsound-dsc2-normal.flac deepsound-dsc2-normal.wav (flac 1.5.0; DeepSound's bundled flac.exe is 1.2.1 and passes the same -5 setting)",
+      "verified": "flac -d returns a WAV whose data chunk is byte-for-byte the vendor carrier's PCM, and this node extracts deepsound.payload.txt from the FLAC",
+      "also": "Exercises the in-worker FLAC decoder: STREAMINFO, FIXED and LPC subframes, Rice residuals and the low-nibble header scan over decoded PCM."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "mime": "audio/flac",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "cover": "the committed vendor WAV carrier deepsound-dsc2-aes.wav",
+      "id": "deepsound-dsc2-aes-flac",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-aes.flac",
+      "payload": "deepsound.payload.bin",
+      "binary": true,
+      "preview": "hex",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by FLAC 1.5.0",
+      "command": "flac -5 -o deepsound-dsc2-aes.flac deepsound-dsc2-aes.wav (flac 1.5.0; DeepSound's bundled flac.exe is 1.2.1 and passes the same -5 setting)",
+      "verified": "flac -d returns a WAV whose data chunk is byte-for-byte the vendor carrier's PCM, and this node extracts the 256-byte file with the password",
+      "also": "AES-256-ECB entries and the DSC2 key check are container-independent; this confirms the FLAC path feeds the same decoded PCM."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "mime": "audio/x-ape",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "cover": "the committed vendor WAV carrier deepsound-dsc2-normal.wav",
+      "id": "deepsound-dsc2-normal-ape",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-normal.ape",
+      "payload": "deepsound.payload.txt",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by Monkey's Audio (format 3990)",
+      "command": "mac deepsound-dsc2-normal.wav deepsound-dsc2-normal.ape -c2000 (Monkey's Audio 3.99 build from fernandotcl/monkeys-audio; format 3990, the format DeepSound's bundled MACDll 4.10 writes)",
+      "verified": "mac -d returns a WAV whose data chunk is byte-for-byte the vendor carrier's PCM, and this node extracts deepsound.payload.txt from the APE",
+      "also": "Exercises the in-worker APE decoder: arithmetic range coder, adaptive Rice model, NN filter stages, linear predictor and mid/side decorrelation over decoded PCM."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "mime": "audio/x-ape",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "cover": "the committed vendor WAV carrier deepsound-dsc2-aes.wav",
+      "id": "deepsound-dsc2-aes-ape",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-aes.ape",
+      "payload": "deepsound.payload.bin",
+      "binary": true,
+      "preview": "hex",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by Monkey's Audio (format 3990)",
+      "command": "mac deepsound-dsc2-aes.wav deepsound-dsc2-aes.ape -c2000 (Monkey's Audio 3.99 build from fernandotcl/monkeys-audio; format 3990, the format DeepSound's bundled MACDll 4.10 writes)",
+      "verified": "mac -d returns a WAV whose data chunk is byte-for-byte the vendor carrier's PCM, and this node extracts the 256-byte file with the password",
+      "also": "Confirms the APE path feeds the same decoded PCM into DeepSound's AES-256-ECB entry decoder."
     }
   ]
 }

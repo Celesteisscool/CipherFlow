@@ -670,14 +670,18 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
     const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "DeepSound Extract");
 
-    check("DeepSound fixtures cover DSCF and DSC2, every quality mode, AES and multi-file",
+    check("DeepSound fixtures cover DSCF and DSC2, every quality mode, AES, multi-file, FLAC and APE",
         fixtures.some(f => f.id === "deepsound-dscf") &&
             fixtures.some(f => f.id === "deepsound-dscf-aes") &&
             fixtures.some(f => f.id === "deepsound-dsc2-low") &&
             fixtures.some(f => f.id === "deepsound-dsc2-high") &&
             fixtures.some(f => f.id === "deepsound-dsc2-aes") &&
             fixtures.some(f => f.id === "deepsound-dsc2-unicode") &&
-            fixtures.some(f => f.id === "deepsound-dsc2-multi-beta"),
+            fixtures.some(f => f.id === "deepsound-dsc2-multi-beta") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-normal-flac") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-aes-flac") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-normal-ape") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-aes-ape"),
         JSON.stringify(fixtures.map(f => f.id)));
 
     for (const fixture of fixtures) {
@@ -700,10 +704,29 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const multi = fs.readFileSync(new URL("deepsound-dsc2-multi.wav", fixtureDir));
     await throws("DeepSound multi-file carrier needs a file selector",
         () => runOp("DeepSound Extract", multi, ["", ""]));
-    await throws("DeepSound rejects a non-WAV carrier",
-        () => runOp("DeepSound Extract", Buffer.from("not a WAV file"), ["", ""]));
+    await throws("DeepSound rejects an unknown carrier",
+        () => runOp("DeepSound Extract", Buffer.from("not a WAV, FLAC or APE file"), ["", ""]));
     await throws("DeepSound rejects a WAV with no hidden header",
         () => runOp("DeepSound Extract", fs.readFileSync(new URL("wavsteg-16-mono.wav", fixtureDir)), ["", ""]));
+
+    // The FLAC and APE paths are only useful if they reproduce the vendor WAV's
+    // PCM exactly, so compare the decoded data chunk before extracting.
+    const vendorWav = fs.readFileSync(new URL("deepsound-dsc2-normal.wav", fixtureDir));
+    const vendorParsed = T.deepSoundParseWav(vendorWav);
+    const vendorPcm = Buffer.from(vendorParsed.bytes.subarray(
+        vendorParsed.dataOffset, vendorParsed.dataOffset + vendorParsed.dataSize));
+    for (const [name, file, kind] of [
+        ["FLAC", "deepsound-dsc2-normal.flac", "FLAC"],
+        ["APE", "deepsound-dsc2-normal.ape", "APE"]
+    ]) {
+        const raw = fs.readFileSync(new URL(file, fixtureDir));
+        const parsed = T.deepSoundParseCarrier(raw);
+        check(`DeepSound decodes the ${name} carrier to the vendor WAV's PCM`,
+            parsed.kind === kind && Buffer.from(parsed.bytes).equals(vendorPcm),
+            `kind=${parsed.kind} bytes=${parsed.bytes.length} expected=${vendorPcm.length}`);
+        await throws(`DeepSound rejects a truncated ${name} carrier`,
+            () => runOp("DeepSound Extract", raw.subarray(0, 120), ["", ""]));
+    }
 }
 
 /* ----------------------------------------------------------------- Steghide */

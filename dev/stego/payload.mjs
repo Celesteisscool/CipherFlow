@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "runtime.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js"];
 
 export function allOps() {
     return ops;
@@ -111,7 +111,10 @@ self.CipherFlowStegoTest = {
     wavStegFromWav: CF_STEGO.wavStegFromWav,
     extractDeepSound: CF_STEGO.extractDeepSound,
     deepSoundParseWav: CF_STEGO.deepSoundParseWav,
+    deepSoundParseCarrier: CF_STEGO.deepSoundParseCarrier,
     deepSoundFindHeader: CF_STEGO.deepSoundFindHeader,
+    flacDecode: CF_STEGO.flacDecode,
+    apeDecode: CF_STEGO.apeDecode,
     snowIceKey: CF_STEGO.snowIceKey,
     snowIceEncryptBlock: CF_STEGO.snowIceEncryptBlock,
     lzo1xDecompress: CF_STEGO.lzo1xDecompress,

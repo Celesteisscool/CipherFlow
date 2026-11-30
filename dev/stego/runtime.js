@@ -33,6 +33,9 @@
  *   SilentEye  BMP/WAV low-bit and JPEG luminance-interval plug-ins: 32-bit
  *              header, Data blob, optional qCompress, and the passphrase-seeded
  *              stego table the JPEG plug-in uses.
+ *   DeepSound  WAV, FLAC and APE carriers from DeepSound 2.0 through 2.3; the
+ *              FLAC and APE containers are decoded to their lossless PCM in
+ *              flac-decode.js and ape-decode.js before the low-nibble scan.
  *   Steghide   JPEG non-zero DCT coefficients, passphrase-seeded lazy selector,
  *              24-bit header, all three Rijndael block sizes and the seven
  *              block-cipher modes, zlib, mhash CRC32 and filename.
@@ -6586,7 +6589,53 @@ var CF_STEGO = (function () {
         }
         if (dataOffset < 0) fail("The WAV has no data chunk.");
         if (dataSize < 104) fail("The WAV data chunk is too small to hold a DeepSound header.");
-        return {bytes: bytes, dataOffset: dataOffset, dataSize: dataSize};
+        return {bytes: bytes, dataOffset: dataOffset, dataSize: dataSize, kind: "WAV"};
+    }
+
+    // DeepSound stores its header in the PCM bytes, not in the container, so a
+    // FLAC or APE carrier is decoded back to PCM first. The vendor itself does
+    // the same: flac.exe -d, or its APEReader, writes a temporary WAV and the
+    // coder scans the data chunk of that WAV.
+    function deepsoundParseCarrier(input) {
+        var bytes = toBytes(input);
+        var at = 0;
+        if (bytes.length >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+            var tagSize = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) |
+                ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
+            at = 10 + tagSize + ((bytes[5] & 0x10) ? 10 : 0);
+            if (at > bytes.length) at = 0;
+        }
+        var magic = at + 4 <= bytes.length ? wavFourCC(bytes, at) : "";
+        if (magic === "RIFF" || magic === "fLaC" || magic === "MAC ") {
+            if (magic === "fLaC") return deepsoundDecodeFlac(bytes);
+            if (magic === "MAC ") return deepsoundDecodeApe(bytes);
+        }
+        if (bytes.length >= 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") {
+            return deepsoundParseWav(bytes);
+        }
+        fail("DeepSound Extract reads the carrier formats DeepSound itself can write: PCM WAV, FLAC and Monkey's Audio APE. Attach the carrier DeepSound wrote, not the original cover.");
+    }
+
+    function deepsoundDecodeFlac(bytes) {
+        var pcm;
+        try {
+            pcm = cfFlacDecode(bytes);
+        } catch (err) {
+            fail(String(err && err.message ? err.message : err));
+        }
+        if (pcm.length < 104) fail("This FLAC carrier is too short to hold a DeepSound header.");
+        return {bytes: pcm, dataOffset: 0, dataSize: pcm.length, kind: "FLAC"};
+    }
+
+    function deepsoundDecodeApe(bytes) {
+        var pcm;
+        try {
+            pcm = cfApeDecode(bytes);
+        } catch (err) {
+            fail(String(err && err.message ? err.message : err));
+        }
+        if (pcm.length < 104) fail("This APE carrier is too short to hold a DeepSound header.");
+        return {bytes: pcm, dataOffset: 0, dataSize: pcm.length, kind: "APE"};
     }
 
     function deepsoundDecodeNormal(bytes, offset, count) {
@@ -6692,15 +6741,15 @@ var CF_STEGO = (function () {
     }
 
     async function deepsoundExtract(input, passwordArg, fileArg) {
-        var wav = deepsoundParseWav(input);
-        var bytes = wav.bytes;
-        var start = wav.dataOffset;
-        var end = start + wav.dataSize;
+        var carrier = deepsoundParseCarrier(input);
+        var bytes = carrier.bytes;
+        var start = carrier.dataOffset;
+        var end = start + carrier.dataSize;
         var found = deepsoundFindHeader(bytes, start, end, "DSC2") ||
             deepsoundFindHeader(bytes, start, end, "DSCF");
         if (!found) {
             fail("No DeepSound header was found in the first " + DEEPSOUND_SCAN_LIMIT +
-                " data bytes. Attach the WAV DeepSound wrote (or a lossless PCM conversion of it), not the original cover.");
+                " PCM bytes of this " + carrier.kind + " carrier. Attach the file DeepSound wrote, not the original cover.");
         }
 
         var header = found.header;
@@ -6877,7 +6926,10 @@ var CF_STEGO = (function () {
         extractWavSteg: wavstegExtract,
         extractDeepSound: deepsoundExtract,
         deepSoundParseWav: deepsoundParseWav,
+        deepSoundParseCarrier: deepsoundParseCarrier,
         deepSoundFindHeader: deepsoundFindHeader,
+        flacDecode: cfFlacDecode,
+        apeDecode: cfApeDecode,
         extractStegpy: stegpyExtract,
         stegpyExtract: stegpyExtract,
         stegpyFromJpeg: stegpyFromJpeg,

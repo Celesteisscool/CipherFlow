@@ -81,6 +81,17 @@ var CF_STEGO = (function () {
         return Array.from(bytes);
     }
 
+    // Formats that store the original file name can hand back a List<File>, so
+    // the node shows and saves the recovered file instead of an anonymous blob.
+    function toNamedFile(bytes, name, fallback) {
+        var label = String(name == null ? "" : name).replace(/\0/g, "").trim();
+        // stegpy can store the path it was given; a download should keep only the
+        // final component, while Windows separators are stripped too.
+        label = label.replace(/^.*[\\/]/, "");
+        label = label.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").slice(0, 160).trim();
+        return [new File([bytes], label || fallback || "extracted.bin")];
+    }
+
     function utf8Encode(text) {
         return new TextEncoder().encode(String(text));
     }
@@ -972,7 +983,8 @@ var CF_STEGO = (function () {
                 fail("This share fills its image, so the file may continue in later shares. Zip every image in the set and pass the archive.");
             }
         }
-        return toByteArray(stegoshareAssemble(shares).data);
+        var assembled = stegoshareAssemble(shares);
+        return toNamedFile(assembled.data, assembled.fileName, "stegoshare-extracted.bin");
     }
 
     /* --------------------------------------------------------------- Blowfish
@@ -4660,12 +4672,15 @@ var CF_STEGO = (function () {
         var checksum = plainBit();
         var expectedCrc = checksum ? plainBitsValue(32) : 0;
         var nameLength = 0;
+        var nameBytes = [];
         while (true) {
             var ch = plainBitsValue(8);
             if (ch === 0) break;
             nameLength++;
+            nameBytes.push(ch);
             if (nameLength > 4096) fail("The steghide file name is unreasonably long.");
         }
+        var fileName = nameBytes.length ? utf8Decode(new Uint8Array(nameBytes)) : "";
 
         var remaining = plainLength - pos;
         if (remaining < 0 || remaining % 8 !== 0) {
@@ -4678,7 +4693,7 @@ var CF_STEGO = (function () {
         if (checksum && steghideCrc32(data) !== expectedCrc) {
             fail("The steghide CRC32 checksum failed; the payload is probably corrupt.");
         }
-        return data;
+        return {data: data, fileName: fileName};
     }
 
     async function steghideFromJpeg(input, passphrase) {
@@ -4713,7 +4728,8 @@ var CF_STEGO = (function () {
     }
 
     async function steghideExtract(input, passphrase) {
-        return toByteArray(await steghideFromCarrier(input, passphrase));
+        var result = await steghideFromCarrier(input, passphrase);
+        return toNamedFile(result.data, result.fileName, "steghide-extracted.bin");
     }
 
     /* ------------------------------------------------------------- AES-256
@@ -5232,7 +5248,7 @@ var CF_STEGO = (function () {
             var inodeIndex = stegfsNormalize(readU64LE(digest, 0), config.totalBlocks);
             var ivHash = await sha256(concatBytes(passBytes, nameBytes, pathBytes, new Uint8Array([copy])));
             var found = await stegfsTryCopy(bytes, config, key, macKey, pathHash, root, ivHash.subarray(0, 16), inodeIndex, copy);
-            if (found) return toByteArray(found);
+            if (found) return toNamedFile(found, file.name, "stegfs-extracted.bin");
             var first = digest[0];
             digest.copyWithin(0, 1);
             digest[digest.length - 1] = first;
@@ -6442,7 +6458,7 @@ var CF_STEGO = (function () {
                     var plain = await silentEyeAesDecrypt(encrypted, pass, keys[ki]);
                     if (!plain) continue;
                     var parsed = silentEyeParseData(plain);
-                    if (parsed) return toByteArray(parsed.data);
+                    if (parsed) return toNamedFile(parsed.data, parsed.name ? utf8Decode(parsed.name) : "", "silenteye-message.txt");
                 }
             }
             fail("This carrier does not decrypt to a SilentEye message with that passphrase and these options. Check the passphrase, the 1-6 bit count, header position, distribution, colours/channels and AES variant.");
@@ -6450,7 +6466,7 @@ var CF_STEGO = (function () {
 
         for (var i = 0; i < candidates.length; i++) {
             var direct = silentEyeParseData(candidates[i]);
-            if (direct) return toByteArray(direct.data);
+            if (direct) return toNamedFile(direct.data, direct.name ? utf8Decode(direct.name) : "", "silenteye-message.txt");
         }
         if (carrier === "JPEG") {
             fail("This JPEG does not contain a SilentEye message with these options. Check the luminance interval, header position and passphrase; re-saving or re-compressing the image also destroys the payload.");
@@ -6587,7 +6603,10 @@ var CF_STEGO = (function () {
         if (start + length > data.length) {
             fail("The stegpy header claims " + length + " bytes, but this carrier ended before they were recovered.");
         }
-        return data.subarray(start, start + length);
+        return {
+            data: data.subarray(start, start + length),
+            fileName: nameLength ? utf8Decode(data.subarray(11, start)) : ""
+        };
     }
 
     async function stegpyDecodeFixed(values, bits, password) {
@@ -6703,14 +6722,16 @@ var CF_STEGO = (function () {
 
         if (carrier === "JPEG") {
             if (!isJpeg) fail("Stegpy Extract was set to JPEG, but this file is not a JPEG.");
-            return toByteArray(await stegpyFromJpeg(bytes, pass));
+            var jpegResult = await stegpyFromJpeg(bytes, pass);
+            return toNamedFile(jpegResult.data, jpegResult.fileName, "stegpy-extracted.bin");
         }
         if (carrier === "WAV") {
             if (!isWav) fail("Stegpy Extract was set to WAV, but this file is not a RIFF/WAVE file.");
             if (bytes.length <= 10000) {
                 fail("This WAV is too short for stegpy's layout: it leaves the first 10,000 bytes alone and writes the message after them.");
             }
-            return toByteArray(await stegpyDecodeLsb(bytes.subarray(10000), pass));
+            var wavResult = await stegpyDecodeLsb(bytes.subarray(10000), pass);
+            return toNamedFile(wavResult.data, wavResult.fileName, "stegpy-extracted.bin");
         }
         if (carrier === "PNG" && !isPng) fail("Stegpy Extract was set to PNG, but this file is not a PNG.");
         if (carrier === "BMP" && !isBmp) fail("Stegpy Extract was set to BMP, but this file is not a BMP.");
@@ -6723,13 +6744,14 @@ var CF_STEGO = (function () {
             values[v + 1] = image.data[p * 4 + 1];
             values[v + 2] = image.data[p * 4 + 2];
         }
-        return toByteArray(await stegpyDecodeLsb(values, pass));
+        var imageResult = await stegpyDecodeLsb(values, pass);
+        return toNamedFile(imageResult.data, imageResult.fileName, "stegpy-extracted.bin");
     }
 
     async function openStegoExtract(input, plugin, password) {
         var image = await decodeImage(toBytes(input));
         var result = await openStegoFromRgba(image.data, image.width, image.height, password, plugin);
-        return toByteArray(result.data);
+        return toNamedFile(result.data, result.fileName, "openstego-extracted.bin");
     }
 
     /* -------------------------------------------------------------- DeepSound
@@ -7026,7 +7048,7 @@ var CF_STEGO = (function () {
         } else {
             chosen = files[0];
         }
-        return toByteArray(chosen.data);
+        return toNamedFile(chosen.data, chosen.name, "deepsound-extracted.bin");
     }
 
     function jphideExtract(input, passphrase) {

@@ -2948,6 +2948,17 @@ var CF_STEGO = (function () {
         return Array.from(bytes);
     }
 
+    // Formats that store the original file name can hand back a List<File>, so
+    // the node shows and saves the recovered file instead of an anonymous blob.
+    function toNamedFile(bytes, name, fallback) {
+        var label = String(name == null ? "" : name).replace(/\0/g, "").trim();
+        // stegpy can store the path it was given; a download should keep only the
+        // final component, while Windows separators are stripped too.
+        label = label.replace(/^.*[\\/]/, "");
+        label = label.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").slice(0, 160).trim();
+        return [new File([bytes], label || fallback || "extracted.bin")];
+    }
+
     function utf8Encode(text) {
         return new TextEncoder().encode(String(text));
     }
@@ -3839,7 +3850,8 @@ var CF_STEGO = (function () {
                 fail("This share fills its image, so the file may continue in later shares. Zip every image in the set and pass the archive.");
             }
         }
-        return toByteArray(stegoshareAssemble(shares).data);
+        var assembled = stegoshareAssemble(shares);
+        return toNamedFile(assembled.data, assembled.fileName, "stegoshare-extracted.bin");
     }
 
     /* --------------------------------------------------------------- Blowfish
@@ -7527,12 +7539,15 @@ var CF_STEGO = (function () {
         var checksum = plainBit();
         var expectedCrc = checksum ? plainBitsValue(32) : 0;
         var nameLength = 0;
+        var nameBytes = [];
         while (true) {
             var ch = plainBitsValue(8);
             if (ch === 0) break;
             nameLength++;
+            nameBytes.push(ch);
             if (nameLength > 4096) fail("The steghide file name is unreasonably long.");
         }
+        var fileName = nameBytes.length ? utf8Decode(new Uint8Array(nameBytes)) : "";
 
         var remaining = plainLength - pos;
         if (remaining < 0 || remaining % 8 !== 0) {
@@ -7545,7 +7560,7 @@ var CF_STEGO = (function () {
         if (checksum && steghideCrc32(data) !== expectedCrc) {
             fail("The steghide CRC32 checksum failed; the payload is probably corrupt.");
         }
-        return data;
+        return {data: data, fileName: fileName};
     }
 
     async function steghideFromJpeg(input, passphrase) {
@@ -7580,7 +7595,8 @@ var CF_STEGO = (function () {
     }
 
     async function steghideExtract(input, passphrase) {
-        return toByteArray(await steghideFromCarrier(input, passphrase));
+        var result = await steghideFromCarrier(input, passphrase);
+        return toNamedFile(result.data, result.fileName, "steghide-extracted.bin");
     }
 
     /* ------------------------------------------------------------- AES-256
@@ -8099,7 +8115,7 @@ var CF_STEGO = (function () {
             var inodeIndex = stegfsNormalize(readU64LE(digest, 0), config.totalBlocks);
             var ivHash = await sha256(concatBytes(passBytes, nameBytes, pathBytes, new Uint8Array([copy])));
             var found = await stegfsTryCopy(bytes, config, key, macKey, pathHash, root, ivHash.subarray(0, 16), inodeIndex, copy);
-            if (found) return toByteArray(found);
+            if (found) return toNamedFile(found, file.name, "stegfs-extracted.bin");
             var first = digest[0];
             digest.copyWithin(0, 1);
             digest[digest.length - 1] = first;
@@ -9309,7 +9325,7 @@ var CF_STEGO = (function () {
                     var plain = await silentEyeAesDecrypt(encrypted, pass, keys[ki]);
                     if (!plain) continue;
                     var parsed = silentEyeParseData(plain);
-                    if (parsed) return toByteArray(parsed.data);
+                    if (parsed) return toNamedFile(parsed.data, parsed.name ? utf8Decode(parsed.name) : "", "silenteye-message.txt");
                 }
             }
             fail("This carrier does not decrypt to a SilentEye message with that passphrase and these options. Check the passphrase, the 1-6 bit count, header position, distribution, colours/channels and AES variant.");
@@ -9317,7 +9333,7 @@ var CF_STEGO = (function () {
 
         for (var i = 0; i < candidates.length; i++) {
             var direct = silentEyeParseData(candidates[i]);
-            if (direct) return toByteArray(direct.data);
+            if (direct) return toNamedFile(direct.data, direct.name ? utf8Decode(direct.name) : "", "silenteye-message.txt");
         }
         if (carrier === "JPEG") {
             fail("This JPEG does not contain a SilentEye message with these options. Check the luminance interval, header position and passphrase; re-saving or re-compressing the image also destroys the payload.");
@@ -9454,7 +9470,10 @@ var CF_STEGO = (function () {
         if (start + length > data.length) {
             fail("The stegpy header claims " + length + " bytes, but this carrier ended before they were recovered.");
         }
-        return data.subarray(start, start + length);
+        return {
+            data: data.subarray(start, start + length),
+            fileName: nameLength ? utf8Decode(data.subarray(11, start)) : ""
+        };
     }
 
     async function stegpyDecodeFixed(values, bits, password) {
@@ -9570,14 +9589,16 @@ var CF_STEGO = (function () {
 
         if (carrier === "JPEG") {
             if (!isJpeg) fail("Stegpy Extract was set to JPEG, but this file is not a JPEG.");
-            return toByteArray(await stegpyFromJpeg(bytes, pass));
+            var jpegResult = await stegpyFromJpeg(bytes, pass);
+            return toNamedFile(jpegResult.data, jpegResult.fileName, "stegpy-extracted.bin");
         }
         if (carrier === "WAV") {
             if (!isWav) fail("Stegpy Extract was set to WAV, but this file is not a RIFF/WAVE file.");
             if (bytes.length <= 10000) {
                 fail("This WAV is too short for stegpy's layout: it leaves the first 10,000 bytes alone and writes the message after them.");
             }
-            return toByteArray(await stegpyDecodeLsb(bytes.subarray(10000), pass));
+            var wavResult = await stegpyDecodeLsb(bytes.subarray(10000), pass);
+            return toNamedFile(wavResult.data, wavResult.fileName, "stegpy-extracted.bin");
         }
         if (carrier === "PNG" && !isPng) fail("Stegpy Extract was set to PNG, but this file is not a PNG.");
         if (carrier === "BMP" && !isBmp) fail("Stegpy Extract was set to BMP, but this file is not a BMP.");
@@ -9590,13 +9611,14 @@ var CF_STEGO = (function () {
             values[v + 1] = image.data[p * 4 + 1];
             values[v + 2] = image.data[p * 4 + 2];
         }
-        return toByteArray(await stegpyDecodeLsb(values, pass));
+        var imageResult = await stegpyDecodeLsb(values, pass);
+        return toNamedFile(imageResult.data, imageResult.fileName, "stegpy-extracted.bin");
     }
 
     async function openStegoExtract(input, plugin, password) {
         var image = await decodeImage(toBytes(input));
         var result = await openStegoFromRgba(image.data, image.width, image.height, password, plugin);
-        return toByteArray(result.data);
+        return toNamedFile(result.data, result.fileName, "openstego-extracted.bin");
     }
 
     /* -------------------------------------------------------------- DeepSound
@@ -9893,7 +9915,7 @@ var CF_STEGO = (function () {
         } else {
             chosen = files[0];
         }
-        return toByteArray(chosen.data);
+        return toNamedFile(chosen.data, chosen.name, "deepsound-extracted.bin");
     }
 
     function jphideExtract(input, passphrase) {
@@ -10024,10 +10046,10 @@ var CF_SPECS = [
     {
         name: "OpenStego Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OpenStego's RandomLSB or LSB plugin. Reads OpenStego's v1 or v2 header, then undoes the password-based DES or current AES-128/256 encryption and the GZIP compression when the image's header flags say they were used. The payload comes back as raw bytes, ready for a File Output or another operation.",
+        description: "Extracts a file hidden by OpenStego's RandomLSB or LSB plugin. Reads OpenStego's v1 or v2 header, then undoes the password-based DES or current AES-128/256 encryption and the GZIP compression when the image's header flags say they were used. The payload comes back as a file with the name stored in the header, ready to save or pass on.",
         args: [{"name":"Plugin","type":"option","value":["Auto","RandomLSB","LSB"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractOpenStego(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
         }
@@ -10068,10 +10090,10 @@ var CF_SPECS = [
     {
         name: "SilentEye Extract",
         group: "Steganography",
-        description: "Extracts a message or file hidden by SilentEye 0.4.x's BMP, WAV or JPEG plug-in. The BMP and WAV plug-ins read a 32-bit little-endian length from the low bits of the used colours or PCM channels, then read that many bytes of a Data blob either inline or spread over the carrier with the EQUI block walk. The blob normally starts with a 4-byte big-endian size and a zlib stream (Qt's qCompress), followed by a format byte: text (UTF-8, Latin-1 or ASCII) or a file name and its bytes. Give it the same bits per colour/channel (1-6), header position, distribution and colours/channels chosen in SilentEye; Auto uses the BMP plug-in's signature position and the WAV plug-in's ending position, with all three colours or both channels. A passphrase enables those plug-ins' encryption: AES-256 or AES-128 in CBC mode with PKCS#7 padding, the tool's fixed key, and an IV made from the first 16 hex digits of MD5(passphrase); compression is detected automatically. The BMP side reads 8-, 24- and 32-bit uncompressed bitmaps, and the WAV side reads 8- and 16-bit integer PCM (the vendor treats each 16-bit sample in the opposite byte order, so its low bits come from the last byte of the sample group). The JPEG plug-in works differently: it hides one bit in the mean luminance of each 8x8 pixel block, with MD5(passphrase) seeding the luminance-interval tables and the interval k (2-40) selecting their size. Its passphrase is a table seed, not encryption, and bits, distribution, colours and channels do not apply. Auto uses its signature header position, and the image must be the JPEG SilentEye wrote: re-saving or re-compressing it destroys the payload. None of these formats has authentication, so wrong settings or passphrase can produce garbage rather than a clean error.",
+        description: "Extracts a message or file hidden by SilentEye 0.4.x's BMP, WAV or JPEG plug-in. The BMP and WAV plug-ins read a 32-bit little-endian length from the low bits of the used colours or PCM channels, then read that many bytes of a Data blob either inline or spread over the carrier with the EQUI block walk. The blob normally starts with a 4-byte big-endian size and a zlib stream (Qt's qCompress), followed by a format byte: text (UTF-8, Latin-1 or ASCII) or a file name and its bytes. Give it the same bits per colour/channel (1-6), header position, distribution and colours/channels chosen in SilentEye; Auto uses the BMP plug-in's signature position and the WAV plug-in's ending position, with all three colours or both channels. A passphrase enables those plug-ins' encryption: AES-256 or AES-128 in CBC mode with PKCS#7 padding, the tool's fixed key, and an IV made from the first 16 hex digits of MD5(passphrase); compression is detected automatically. The recovered file keeps its stored name. The BMP side reads 8-, 24- and 32-bit uncompressed bitmaps, and the WAV side reads 8- and 16-bit integer PCM (the vendor treats each 16-bit sample in the opposite byte order, so its low bits come from the last byte of the sample group). The JPEG plug-in works differently: it hides one bit in the mean luminance of each 8x8 pixel block, with MD5(passphrase) seeding the luminance-interval tables and the interval k (2-40) selecting their size. Its passphrase is a table seed, not encryption, and bits, distribution, colours and channels do not apply. Auto uses its signature header position, and the image must be the JPEG SilentEye wrote: re-saving or re-compressing it destroys the payload. None of these formats has authentication, so wrong settings or passphrase can produce garbage rather than a clean error.",
         args: [{"name":"Carrier","type":"option","value":["Auto","BMP","WAV","JPEG"],"defaultIndex":0},{"name":"Bits per colour/channel (1-6, BMP/WAV)","type":"option","value":["1","2","3","4","5","6"],"defaultIndex":2},{"name":"Header position","type":"option","value":["Auto","Top / beginning","Bottom / ending","Signature (BMP/JPEG)"],"defaultIndex":0},{"name":"Distribution (BMP/WAV)","type":"option","value":["Equidistribution (EQUI)","Inline (INLINE)"],"defaultIndex":0},{"name":"Colours (BMP)","type":"option","value":["RGB","RG","RB","GB","R","G","B"],"defaultIndex":0},{"name":"Channels (WAV)","type":"option","value":["1","2"],"defaultIndex":1},{"name":"Passphrase (AES for BMP/WAV; table seed for JPEG)","type":"string","value":""},{"name":"Luminance interval k (JPEG, 2-40)","type":"number","value":5}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             var positionArg = String(args[2] == null ? "Auto" : args[2]);
             var positions = {
@@ -10090,10 +10112,10 @@ var CF_SPECS = [
     {
         name: "Stegpy Extract",
         group: "Steganography",
-        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). PNG, BMP and WebP carriers use each pixel's red, green and blue bytes; WAV uses every byte after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote.",
+        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). PNG, BMP and WebP carriers use each pixel's red, green and blue bytes; WAV uses every byte after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote. The recovered file keeps the name stored in the stegv3 header.",
         args: [{"name":"Carrier","type":"option","value":["Auto","PNG","BMP","WebP","WAV","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.stegpyExtract(input, args[0], args[1] == null ? "" : args[1]);
         }
@@ -10112,10 +10134,10 @@ var CF_SPECS = [
     {
         name: "StegFS Extract",
         group: "Steganography",
-        description: "Extracts one hidden file from a StegFS volume image. StegFS is a FUSE steganographic filesystem that stores each file's encrypted blocks in the free space of a volume; there is no visible directory listing. Attach the volume image, then give the file's path inside it (for example /notes.txt or /docs/notes.txt) and the password used when it was stored. The node derives the inode locations from the path and name, tries each of the volume's copies, decrypts the AES-256-CBC blocks and verifies their SHA-256 checksums. It reads the released 2015.08 format and the current 202X.XX format, with the default AES-256 (RIJNDAEL256), CBC and SHA-256 settings. Volumes made with a different cipher, mode or hash are reported, not guessed. The result is the file's raw bytes, ready for a File Output or another operation.",
+        description: "Extracts one hidden file from a StegFS volume image. StegFS is a FUSE steganographic filesystem that stores each file's encrypted blocks in the free space of a volume; there is no visible directory listing. Attach the volume image, then give the file's path inside it (for example /notes.txt or /docs/notes.txt) and the password used when it was stored. The node derives the inode locations from the path and name, tries each of the volume's copies, decrypts the AES-256-CBC blocks and verifies their SHA-256 checksums. It reads the released 2015.08 format and the current 202X.XX format, with the default AES-256 (RIJNDAEL256), CBC and SHA-256 settings. Volumes made with a different cipher, mode or hash are reported, not guessed. The recovered file keeps the name from its path.",
         args: [{"name":"Path","type":"string","value":"/"},{"name":"Password","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractStegFS(input, args[0], args[1]);
         }
@@ -10134,10 +10156,10 @@ var CF_SPECS = [
     {
         name: "StegoShare Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by StegoShare 1.01, which spreads one file over a set of PNG images. To prepare the input, use the PNGs StegoShare wrote, not the original covers: attach the single PNG when the file fit in one image; when the tool wrote several, put every one of them in one ordinary ZIP (not ZIP64 — folders, names and stored or deflated compression do not matter) and attach the ZIP, because a File node carries one file. Do not resize, re-encode or convert the images, and do not leave any out. The operation reads each image's 16-bit index, 32-bit length and low-bit payload (three blue, two green and three red LSBs), undoes the MD5(password) XOR keyed by untouched pixel bits, drops the 256-byte file-name block from the first image and joins the shares in index order. Leave the password empty (or type Empty) for a carrier hidden without one. A missing trailing image cannot be detected, because the format has no end marker.",
+        description: "Extracts a file hidden by StegoShare 1.01, which spreads one file over a set of PNG images. To prepare the input, use the PNGs StegoShare wrote, not the original covers: attach the single PNG when the file fit in one image; when the tool wrote several, put every one of them in one ordinary ZIP (not ZIP64 — folders, names and stored or deflated compression do not matter) and attach the ZIP, because a File node carries one file. Do not resize, re-encode or convert the images, and do not leave any out. The operation reads each image's 16-bit index, 32-bit length and low-bit payload (three blue, two green and three red LSBs), undoes the MD5(password) XOR keyed by untouched pixel bits, drops the 256-byte file-name block from the first image and joins the shares in index order. Leave the password empty (or type Empty) for a carrier hidden without one. A missing trailing image cannot be detected, because the format has no end marker. The recovered file keeps the name stored in the first image.",
         args: [{"name":"Password","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: function (input, args) {
             return CF_STEGO.extractStegoShare(input, args[0] == null ? "" : args[0]);
         }
@@ -10156,10 +10178,10 @@ var CF_SPECS = [
     {
         name: "DeepSound Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by DeepSound 2.0 through 2.3 in a WAV, FLAC or Monkey's Audio APE carrier. DeepSound writes its 26-byte header into the low nibbles of the raw PCM bytes, not the sample values, and scans the first 352,800 PCM bytes one byte at a time so a losslessly converted carrier still works. WAV carriers are read directly; FLAC and APE carriers are decoded losslessly in the worker (their PCM is what DeepSound hid the data in). It reads both header versions: DSCF (2.0) derives its AES-256 key by zero-padding the ASCII password to 32 bytes, while DSC2 (2.1+) uses SHA-256 of the UTF-16LE password and checks it with SHA-1 of the key encrypted under AES-256-CBC with itself. The header's mode selects 2, 4 or 8 carrier bytes per hidden byte, and encrypted file entries use AES-256 ECB without padding. Each entry is a DSSF 32-byte record (a 15-character name, up to a five-character extension and a big-endian uint32 size), the file bytes, then padding ending in another DSSF marker. A carrier can hold several files; leave File blank when it holds one, otherwise give a stored name (names are truncated to 15+5 characters) or a 1-based index, because a CyberChef node returns one file's bytes. MP3 is not a DeepSound output format. Use the carrier as DeepSound wrote it, or a lossless conversion of it.",
+        description: "Extracts a file hidden by DeepSound 2.0 through 2.3 in a WAV, FLAC or Monkey's Audio APE carrier. DeepSound writes its 26-byte header into the low nibbles of the raw PCM bytes, not the sample values, and scans the first 352,800 PCM bytes one byte at a time so a losslessly converted carrier still works. WAV carriers are read directly; FLAC and APE carriers are decoded losslessly in the worker (their PCM is what DeepSound hid the data in). It reads both header versions: DSCF (2.0) derives its AES-256 key by zero-padding the ASCII password to 32 bytes, while DSC2 (2.1+) uses SHA-256 of the UTF-16LE password and checks it with SHA-1 of the key encrypted under AES-256-CBC with itself. The header's mode selects 2, 4 or 8 carrier bytes per hidden byte, and encrypted file entries use AES-256 ECB without padding. Each entry is a DSSF 32-byte record (a 15-character name, up to a five-character extension and a big-endian uint32 size), the file bytes, then padding ending in another DSSF marker. A carrier can hold several files; leave File blank when it holds one, otherwise give a stored name (names are truncated to 15+5 characters) or a 1-based index, and the node shows the file under its stored name. MP3 is not a DeepSound output format. Use the carrier as DeepSound wrote it, or a lossless conversion of it.",
         args: [{"name":"Password","type":"string","value":""},{"name":"File (name or 1-based index; blank = only file)","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractDeepSound(input, args[0] == null ? "" : args[0], args[1] == null ? "" : args[1]);
         }
@@ -10170,7 +10192,7 @@ var CF_SPECS = [
         description: "Extracts a file hidden by steghide 0.5.1 or 0.6.0 in a JPEG, BMP, WAV or AU carrier. The carrier type is detected from its signature. JPEG carriers use the non-zero quantised DCT coefficients (three coefficient parities per vertex); BMP carriers use 1-, 4-, 8- or 24-bit uncompressed pixels (the 24-bit path pairs the red/green/blue parities, the 8-bit palette reads three indices per vertex, and 1/4-bit palettes read two); WAV carriers use 8- or 16-bit PCM samples; AU carriers use mu-law, 8-bit or 16-bit PCM. The decoder rebuilds steghide's passphrase-seeded lazy Fisher-Yates permutation over those samples, reads its 24-bit header, and decrypts with the key size libmcrypt reports for that cipher (32 bytes for the Rijndael modules and Twofish, 8 to 256 bytes for the rest). The module names in the header follow libmcrypt: rijndael-128 has a 16-byte block, rijndael-192 a 24-byte block and rijndael-256 a 32-byte block, so the default rijndael-128.cbc payload is AES-256-CBC rather than AES-192/256. Supports -e none; twofish, blowfish, cast-128, cast-256, des, tripledes, rc2, xtea, serpent, safer-sk64, safer-sk128, threeway, loki97, gost and saferplus in ECB, CBC, CFB, OFB, NCFB, NOFB and CTR; all three Rijndael block sizes; and arcfour, panama, wake and enigma in stream mode. It then undoes the optional zlib compression and checks the CRC32 when present. libmcrypt's safer-sk64 (8-byte key), safer-sk128 (16-byte key) and threeway (12-byte block and key) modules are included even though Debian's libmcrypt package drops them because its configure script probes for file names the upstream sources do not use; panama is a 32-byte-key stream cipher whose 32-byte IV steghide writes before the ciphertext. Use the carrier exactly as steghide wrote it, not a re-saved or re-encoded copy, and note that BMP covers must be uncompressed and WAV covers plain PCM (FormatTag 1).",
         args: [{"name":"Passphrase","type":"string","value":""}],
         inputType: "ArrayBuffer",
-        outputType: "byteArray",
+        outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractSteghide(input, args[0] == null ? "" : args[0]);
         }

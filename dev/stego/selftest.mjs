@@ -126,12 +126,32 @@ async function runOp(name, input, args) {
         }
         return raw;
     }
+    if (spec && spec.outputType === "List<File>") {
+        if (!Array.isArray(raw) || !raw.length || typeof raw[0].arrayBuffer !== "function") {
+            throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a List<File>`);
+        }
+        return Buffer.from(await raw[0].arrayBuffer());
+    }
     // CyberChef's byteArray dish accepts a Uint8Array (or a plain array), not an
     // ArrayBuffer. Catch the boundary here as well as in the browser.
     if (!(raw instanceof Uint8Array) && !Array.isArray(raw)) {
         throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a byteArray`);
     }
     return toBuffer(raw);
+}
+
+async function runOpFile(name, input, args) {
+    const cls = registry[name];
+    if (!cls) throw new Error(`${name} was not registered`);
+    const spec = specs.get(name);
+    const dish = spec && spec.inputType === "string"
+        ? (typeof input === "string" ? input : Buffer.from(input).toString("utf8"))
+        : arrayBuffer(Buffer.from(input));
+    const raw = await new cls().run(dish, args);
+    if (!Array.isArray(raw) || raw.length !== 1 || !raw[0] || typeof raw[0].arrayBuffer !== "function") {
+        throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a one-file List<File>`);
+    }
+    return {name: raw[0].name, bytes: Buffer.from(await raw[0].arrayBuffer())};
 }
 
 /* ---------------------------------------------------------------- primitives */
@@ -1087,6 +1107,31 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("Stegpy Extract", fs.readFileSync(new URL("stegpy.wav", fixtureDir)), ["PNG", ""]));
     await throws("stegpy rejects a truncated WAV",
         () => runOp("Stegpy Extract", Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"), ["WAV", ""]));
+}
+
+/* ---------------------------------------------------- stored filenames */
+// Formats that carry the original name must expose it, not just the bytes:
+// the app turns this into the file row and the save-as name.
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const cases = [
+        ["OpenStego", "OpenStego Extract", "openstego-randomlsb.png", ["RandomLSB", "browser-random-pass"], "openstego-randomlsb.payload.txt"],
+        ["StegoShare", "StegoShare Extract", "stegoshare-set.zip", ["vendor-set-pass"], "stegoshare-set.payload.txt"],
+        ["StegFS", "StegFS Extract", "stegfs-gallery.img", ["/gallery.txt", "gallery-pass"], "gallery.txt"],
+        ["SilentEye", "SilentEye Extract", "silenteye-wav.wav", ["WAV", "3", "Bottom / ending", "Equidistribution (EQUI)", "RGB", "2", ""], "se-file.payload.bin"],
+        ["stegpy", "Stegpy Extract", "stegpy.wav", ["WAV", ""], "stegpy.payload.txt"],
+        ["DeepSound", "DeepSound Extract", "deepsound-dsc2-multi.wav", ["", "deepsound-alpha.txt"], "deepsound-alpha.txt"],
+        ["Steghide", "Steghide Extract", "steghide-jpeg.jpg", ["steghide-pass"], "steghide.payload.txt"]
+    ];
+    for (const [label, op, file, args, expected] of cases) {
+        try {
+            const got = await runOpFile(op, fs.readFileSync(new URL(file, dir)), args);
+            check(`${label} keeps the stored filename`, got.name === expected,
+                `${JSON.stringify(got.name)} !== ${JSON.stringify(expected)}`);
+        } catch (err) {
+            report(`${label} filename`, String(err && err.message ? err.message : err));
+        }
+    }
 }
 
 console.log(failures ? `\n${failures} problem(s) across ${executed} executed check(s)` : `\nall ${executed} checks passed`);

@@ -170,6 +170,20 @@ export const ops = [
         }
     },
     {
+        name: "DeepSound Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in a WAV by DeepSound 2.0 through 2.3. DeepSound writes its 26-byte header into the low nibbles of the raw PCM bytes, not the sample values, and scans the first 352,800 data bytes one byte at a time so a losslessly converted carrier still works. It reads both header versions: DSCF (2.0) derives its AES-256 key by zero-padding the ASCII password to 32 bytes, while DSC2 (2.1+) uses SHA-256 of the UTF-16LE password and checks it with SHA-1 of the key encrypted under AES-256-CBC with itself. The header's mode selects 2, 4 or 8 carrier bytes per hidden byte, and encrypted file entries use AES-256 ECB without padding. Each entry is a DSSF 32-byte record (a 15-character name, up to a five-character extension and a big-endian uint32 size), the file bytes, then padding ending in another DSSF marker. A carrier can hold several files; leave File blank when it holds one, otherwise give a stored name (names are truncated to 15+5 characters) or a 1-based index, because a CyberChef node returns one file's bytes. Only PCM WAV carriers are read: FLAC and APE output from DeepSound needs a decoder this worker does not have, and MP3 is not a DeepSound output format. Use the carrier as DeepSound wrote it, or a lossless WAV conversion of it.",
+        args: [
+            {name: "Password", type: "string", value: ""},
+            {name: "File (name or 1-based index; blank = only file)", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractDeepSound(input, args[0] == null ? "" : args[0], args[1] == null ? "" : args[1]);
+        }
+    },
+    {
         name: "Steghide Extract",
         group: "Steganography",
         description: "Extracts a file hidden by steghide 0.5.1 or 0.6.0 in a JPEG, BMP, WAV or AU carrier. The carrier type is detected from its signature. JPEG carriers use the non-zero quantised DCT coefficients (three coefficient parities per vertex); BMP carriers use 1-, 4-, 8- or 24-bit uncompressed pixels (the 24-bit path pairs the red/green/blue parities, the 8-bit palette reads three indices per vertex, and 1/4-bit palettes read two); WAV carriers use 8- or 16-bit PCM samples; AU carriers use mu-law, 8-bit or 16-bit PCM. The decoder rebuilds steghide's passphrase-seeded lazy Fisher-Yates permutation over those samples, reads its 24-bit header, and decrypts with the key size libmcrypt reports for that cipher (32 bytes for the Rijndael modules and Twofish, 8 to 256 bytes for the rest). The module names in the header follow libmcrypt: rijndael-128 has a 16-byte block, rijndael-192 a 24-byte block and rijndael-256 a 32-byte block, so the default rijndael-128.cbc payload is AES-256-CBC rather than AES-192/256. Supports -e none; twofish, blowfish, cast-128, cast-256, des, tripledes, rc2, xtea, serpent, safer-sk64, safer-sk128, threeway, loki97, gost and saferplus in ECB, CBC, CFB, OFB, NCFB, NOFB and CTR; all three Rijndael block sizes; and arcfour, panama, wake and enigma in stream mode. It then undoes the optional zlib compression and checks the CRC32 when present. libmcrypt's safer-sk64 (8-byte key), safer-sk128 (16-byte key) and threeway (12-byte block and key) modules are included even though Debian's libmcrypt package drops them because its configure script probes for file names the upstream sources do not use; panama is a 32-byte-key stream cipher whose 32-byte IV steghide writes before the ciphertext. Use the carrier exactly as steghide wrote it, not a re-saved or re-encoded copy, and note that BMP covers must be uncompressed and WAV covers plain PCM (FormatTag 1).",

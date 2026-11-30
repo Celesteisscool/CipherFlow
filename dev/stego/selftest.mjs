@@ -664,6 +664,48 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
 }
 
+/* ---------------------------------------------------------------- DeepSound */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "DeepSound Extract");
+
+    check("DeepSound fixtures cover DSCF and DSC2, every quality mode, AES and multi-file",
+        fixtures.some(f => f.id === "deepsound-dscf") &&
+            fixtures.some(f => f.id === "deepsound-dscf-aes") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-low") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-high") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-aes") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-unicode") &&
+            fixtures.some(f => f.id === "deepsound-dsc2-multi-beta"),
+        JSON.stringify(fixtures.map(f => f.id)));
+
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · DeepSound vendor carrier`,
+                await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · DeepSound vendor carrier`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    for (const fixture of fixtures.filter(f => f.values[0])) {
+        const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+        await throws(`${fixture.id} rejects a wrong password`,
+            () => runOp(fixture.operation, carrier, ["wrong-" + fixture.id, fixture.values[1]]));
+    }
+
+    const multi = fs.readFileSync(new URL("deepsound-dsc2-multi.wav", fixtureDir));
+    await throws("DeepSound multi-file carrier needs a file selector",
+        () => runOp("DeepSound Extract", multi, ["", ""]));
+    await throws("DeepSound rejects a non-WAV carrier",
+        () => runOp("DeepSound Extract", Buffer.from("not a WAV file"), ["", ""]));
+    await throws("DeepSound rejects a WAV with no hidden header",
+        () => runOp("DeepSound Extract", fs.readFileSync(new URL("wavsteg-16-mono.wav", fixtureDir)), ["", ""]));
+}
+
 /* ----------------------------------------------------------------- Steghide */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);

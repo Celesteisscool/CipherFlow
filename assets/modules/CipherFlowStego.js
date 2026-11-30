@@ -8500,6 +8500,257 @@ var CF_STEGO = (function () {
         return toByteArray(result.data);
     }
 
+    /* -------------------------------------------------------------- DeepSound
+     * DeepSound (Jospin) writes its header into the low nibbles of the raw PCM
+     * bytes of a WAV data chunk, never into sample values: byte i of the header
+     * uses carrier bytes 4i and 4i+2, high nibble first. That is the vendor's
+     * "normal" layout even when the payload mode is low or high. Header byte 4
+     * is the mode (2, 4 or 8 carrier bytes per payload byte), byte 5 is the
+     * encryption flag and bytes 6..25 are the SHA-1 password check. DeepSound
+     * 2.0 writes "DSCF" and derives the AES-256 key by zero-padding the ASCII
+     * password to 32 bytes; 2.1+ writes "DSC2" and uses SHA-256 of the UTF-16LE
+     * password, checking it with SHA-1 of the key encrypted under AES-256-CBC
+     * with itself. File entries are "DSSF" + a 15-character name + up to five
+     * extension characters + a big-endian uint32 length, the file bytes, then
+     * padding whose final four bytes are "DSSF". Entry ciphertext is AES-256
+     * ECB without padding. The vendor scans the first 352,800 data bytes one
+     * byte at a time, so a losslessly transcoded carrier still works.
+     */
+    var DEEPSOUND_SCAN_LIMIT = 352800;
+
+    function deepsoundAscii(bytes, offset, length) {
+        var text = "";
+        for (var i = 0; i < length; i++) {
+            var value = bytes[offset + i];
+            text += String.fromCharCode(value < 128 ? value : 63);
+        }
+        return text;
+    }
+
+    function deepsoundParseWav(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 12 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "WAVE") {
+            fail("DeepSound Extract needs a RIFF/WAVE file. Attach the WAV carrier DeepSound wrote, or a lossless PCM WAV conversion of it.");
+        }
+        var format = null;
+        var dataOffset = -1;
+        var dataSize = 0;
+        var at = 12;
+        while (at + 8 <= bytes.length) {
+            var id = wavFourCC(bytes, at);
+            var size = readLE32(bytes, at + 4);
+            var start = at + 8;
+            if (start + size > bytes.length) {
+                fail("The WAV file is truncated inside its \"" + id + "\" chunk.");
+            }
+            if (id === "fmt " && !format) {
+                if (size < 16) fail("The WAV fmt chunk is too short to describe its samples.");
+                format = readLE16(bytes, start);
+            } else if (id === "data" && dataOffset < 0) {
+                dataOffset = start;
+                dataSize = size;
+            }
+            at = start + size + (size & 1);
+        }
+        if (format == null) fail("The WAV has no fmt chunk.");
+        if (format !== 1) {
+            fail("DeepSound writes PCM (FormatTag 1) WAV carriers; this file uses audio format 0x" + format.toString(16) + ". Convert it to integer PCM without re-encoding the audio.");
+        }
+        if (dataOffset < 0) fail("The WAV has no data chunk.");
+        if (dataSize < 104) fail("The WAV data chunk is too small to hold a DeepSound header.");
+        return {bytes: bytes, dataOffset: dataOffset, dataSize: dataSize};
+    }
+
+    function deepsoundDecodeNormal(bytes, offset, count) {
+        var out = new Uint8Array(count);
+        for (var i = 0; i < count; i++) {
+            var at = offset + i * 4;
+            out[i] = ((bytes[at] & 0x0f) << 4) | (bytes[at + 2] & 0x0f);
+        }
+        return out;
+    }
+
+    function deepsoundMagic(bytes, offset, text) {
+        for (var i = 0; i < text.length; i++) {
+            if (bytes[offset + i] !== text.charCodeAt(i)) return false;
+        }
+        return true;
+    }
+
+    function deepsoundFindHeader(bytes, start, end, magic) {
+        var window = Math.min(end - start, DEEPSOUND_SCAN_LIMIT);
+        for (var i = 0; i + 104 <= window; i++) {
+            var header = deepsoundDecodeNormal(bytes, start + i, 26);
+            if (!deepsoundMagic(header, 0, magic)) continue;
+            var mode = header[4];
+            if ((mode !== 2 && mode !== 4 && mode !== 8) || (header[5] !== 0 && header[5] !== 1)) continue;
+            return {offset: start + i, header: header, magic: magic};
+        }
+        return null;
+    }
+
+    function deepsoundDecodeMode(bytes, offset, count, mode) {
+        var out = new Uint8Array(count);
+        if (mode === 2) {
+            for (var i = 0; i < count; i++) out[i] = bytes[offset + i * 2];
+        } else if (mode === 4) {
+            for (var j = 0; j < count; j++) {
+                var at = offset + j * 4;
+                out[j] = ((bytes[at] & 0x0f) << 4) | (bytes[at + 2] & 0x0f);
+            }
+        } else {
+            for (var k = 0; k < count; k++) {
+                var q = offset + k * 8;
+                out[k] = ((bytes[q] & 3) << 6) | ((bytes[q + 2] & 3) << 4) |
+                    ((bytes[q + 4] & 3) << 2) | (bytes[q + 6] & 3);
+            }
+        }
+        return out;
+    }
+
+    function deepsoundAesEcbDecrypt(ciphertext, key) {
+        if (!ciphertext.length || ciphertext.length % 16) {
+            fail("The DeepSound ciphertext is not a whole number of 16-byte AES blocks.");
+        }
+        var roundKeys = aesExpandKey(key);
+        var out = new Uint8Array(ciphertext.length);
+        for (var offset = 0; offset < ciphertext.length; offset += 16) {
+            out.set(aesDecryptBlock(ciphertext.subarray(offset, offset + 16), roundKeys), offset);
+        }
+        return out;
+    }
+
+    function deepsoundAesCbcPkcs7Encrypt(data, key) {
+        var pad = 16 - (data.length % 16);
+        var padded = new Uint8Array(data.length + pad);
+        padded.set(data);
+        padded.fill(pad, data.length);
+        var roundKeys = aesExpandKey(key);
+        var previous = key.subarray(0, 16);
+        var out = new Uint8Array(padded.length);
+        for (var offset = 0; offset < padded.length; offset += 16) {
+            var block = new Uint8Array(16);
+            for (var i = 0; i < 16; i++) block[i] = padded[offset + i] ^ previous[i];
+            previous = aesEncryptBlockRounds(block, roundKeys, 14);
+            out.set(previous, offset);
+        }
+        return out;
+    }
+
+    function deepsoundUtf16le(text) {
+        var out = new Uint8Array(text.length * 2);
+        for (var i = 0; i < text.length; i++) {
+            var code = text.charCodeAt(i);
+            out[i * 2] = code & 0xff;
+            out[i * 2 + 1] = code >>> 8;
+        }
+        return out;
+    }
+
+    async function deepsoundKey(magic, password) {
+        if (magic === "DSCF") {
+            if (password.length > 32) {
+                fail("DeepSound 2.0 (DSCF) passwords are at most 32 ASCII characters, the size of its AES-256 key buffer.");
+            }
+            var ascii = new Uint8Array(32);
+            for (var i = 0; i < password.length; i++) {
+                var code = password.charCodeAt(i);
+                ascii[i] = code < 128 ? code : 63;
+            }
+            return {key: ascii, check: f5Sha1(ascii)};
+        }
+        var key = await sha256(deepsoundUtf16le(password));
+        return {key: key, check: f5Sha1(deepsoundAesCbcPkcs7Encrypt(key, key))};
+    }
+
+    async function deepsoundExtract(input, passwordArg, fileArg) {
+        var wav = deepsoundParseWav(input);
+        var bytes = wav.bytes;
+        var start = wav.dataOffset;
+        var end = start + wav.dataSize;
+        var found = deepsoundFindHeader(bytes, start, end, "DSC2") ||
+            deepsoundFindHeader(bytes, start, end, "DSCF");
+        if (!found) {
+            fail("No DeepSound header was found in the first " + DEEPSOUND_SCAN_LIMIT +
+                " data bytes. Attach the WAV DeepSound wrote (or a lossless PCM conversion of it), not the original cover.");
+        }
+
+        var header = found.header;
+        var mode = header[4];
+        var encrypted = header[5] === 1;
+        var password = passwordArg == null ? "" : String(passwordArg);
+        var key = null;
+        if (encrypted) {
+            if (!password) {
+                fail("This DeepSound carrier is encrypted. Enter the password that was used when the files were hidden.");
+            }
+            var derived = await deepsoundKey(found.magic, password);
+            if (!equalBytes(derived.check, header.subarray(6, 26))) {
+                fail("Wrong password for this DeepSound carrier: the header's SHA-1 key check did not match.");
+            }
+            key = derived.key;
+        }
+
+        var position = found.offset + (encrypted ? 104 : 24);
+        var files = [];
+        while (position + 32 * mode <= end) {
+            var entryHeader = deepsoundDecodeMode(bytes, position, 32, mode);
+            if (encrypted) entryHeader = deepsoundAesEcbDecrypt(entryHeader, key);
+            if (!deepsoundMagic(entryHeader, 0, "DSSF")) break;
+
+            var name = deepsoundAscii(entryHeader, 4, 20).replace(/^\0+|\0+$/g, "").replace(/\?/g, "X");
+            var size = ((entryHeader[24] << 24) | (entryHeader[25] << 16) |
+                (entryHeader[26] << 8) | entryHeader[27]) >>> 0;
+            var padding = 16 - ((size + 4) % 16);
+            var total = 32 + size + padding + 4;
+            if (position + total * mode > end) {
+                fail("The DeepSound carrier ends inside the hidden file \"" + name + "\".");
+            }
+
+            var entry = deepsoundDecodeMode(bytes, position, total, mode);
+            if (encrypted) entry = deepsoundAesEcbDecrypt(entry, key);
+            if (!deepsoundMagic(entry, total - 4, "DSSF")) {
+                fail("The DeepSound file entry \"" + name + "\" does not end with its DSSF trailer; the carrier may be damaged or not a DeepSound 2.x file.");
+            }
+            files.push({name: name, data: entry.subarray(32, 32 + size)});
+            position += total * mode;
+            if (files.length > 4096) break;
+        }
+
+        if (!files.length) {
+            fail("The DeepSound header is present, but no DSSF file entry follows it. The carrier may be truncated or damaged.");
+        }
+
+        var names = files.map(function (file) { return file.name; }).join(", ");
+        var selector = fileArg == null ? "" : String(fileArg).trim();
+        var chosen = null;
+        if (selector) {
+            if (/^\d+$/.test(selector)) {
+                var index = parseInt(selector, 10);
+                if (index < 1 || index > files.length) {
+                    fail("DeepSound file " + index + " was requested, but this carrier holds " + files.length + ": " + names + ".");
+                }
+                chosen = files[index - 1];
+            } else {
+                var wanted = selector.toLowerCase();
+                for (var f = 0; f < files.length; f++) {
+                    if (files[f].name.toLowerCase() === wanted) {
+                        chosen = files[f];
+                        break;
+                    }
+                }
+                if (!chosen) {
+                    fail("No hidden file is named \"" + selector + "\" in this DeepSound carrier. It holds: " + names + ". Names are stored as up to 15 characters plus a five-character extension.");
+                }
+            }
+        } else if (files.length > 1) {
+            fail("This DeepSound carrier holds " + files.length + " files: " + names + ". Set the File argument to a name or a 1-based index to choose one.");
+        } else {
+            chosen = files[0];
+        }
+        return toByteArray(chosen.data);
+    }
+
     function jphideExtract(input, passphrase) {
         return toByteArray(jphideFromJpeg(input, passphrase));
     }
@@ -8596,6 +8847,9 @@ var CF_STEGO = (function () {
         silentEyeJpegStegoTable: silentEyeJpegStegoTable,
         silentEyeJpegFromRgba: silentEyeJpegFromRgba,
         extractWavSteg: wavstegExtract,
+        extractDeepSound: deepsoundExtract,
+        deepSoundParseWav: deepsoundParseWav,
+        deepSoundFindHeader: deepsoundFindHeader,
         extractStegpy: stegpyExtract,
         stegpyExtract: stegpyExtract,
         stegpyFromJpeg: stegpyFromJpeg,
@@ -8748,6 +9002,17 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: function (input, args) {
             return CF_STEGO.extractWavSteg(input, Number(args[0]), Number(args[1]));
+        }
+    },
+    {
+        name: "DeepSound Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden in a WAV by DeepSound 2.0 through 2.3. DeepSound writes its 26-byte header into the low nibbles of the raw PCM bytes, not the sample values, and scans the first 352,800 data bytes one byte at a time so a losslessly converted carrier still works. It reads both header versions: DSCF (2.0) derives its AES-256 key by zero-padding the ASCII password to 32 bytes, while DSC2 (2.1+) uses SHA-256 of the UTF-16LE password and checks it with SHA-1 of the key encrypted under AES-256-CBC with itself. The header's mode selects 2, 4 or 8 carrier bytes per hidden byte, and encrypted file entries use AES-256 ECB without padding. Each entry is a DSSF 32-byte record (a 15-character name, up to a five-character extension and a big-endian uint32 size), the file bytes, then padding ending in another DSSF marker. A carrier can hold several files; leave File blank when it holds one, otherwise give a stored name (names are truncated to 15+5 characters) or a 1-based index, because a CyberChef node returns one file's bytes. Only PCM WAV carriers are read: FLAC and APE output from DeepSound needs a decoder this worker does not have, and MP3 is not a DeepSound output format. Use the carrier as DeepSound wrote it, or a lossless WAV conversion of it.",
+        args: [{"name":"Password","type":"string","value":""},{"name":"File (name or 1-based index; blank = only file)","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractDeepSound(input, args[0] == null ? "" : args[0], args[1] == null ? "" : args[1]);
         }
     },
     {

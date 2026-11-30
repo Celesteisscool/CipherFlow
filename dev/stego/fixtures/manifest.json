@@ -1427,6 +1427,181 @@
       "command": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide embed -cf /tmp/steghide-phase0/work/cover.jpg -ef dev/stego/fixtures/steghide.payload.txt -sf steghide-panama-stream.jpg -e panama stream -p steghide-pass",
       "verified": "LD_LIBRARY_PATH=/tmp/mcrypt/lib:/tmp/steghide-phase0/libs/usr/lib/x86_64-linux-gnu steghide 0.6.0 extract -sf steghide-panama-stream.jpg -xf /tmp/verify.bin -p steghide-pass; cmp with steghide.payload.txt",
       "also": "Panama: 32-byte key stream with the 17-word state and 32-stage LFSR. libmcrypt reports a 32-byte IV for it, and steghide writes that IV before the ciphertext even in stream mode."
+    },
+    {
+      "id": "deepsound-dsc2-normal",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-normal.wav",
+      "payload": "deepsound.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-normal.wav --mode normal --file deepsound.payload.txt (a reflection harness calling the vendor Coder.EncodeFilesToWav; the x86 DLL had only its PE 32BITREQUIRED flag cleared so .NET 9 on x64 could load it, no code changed)",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read the file back byte-for-byte",
+      "also": "DSC2 header, Normal quality: 4 carrier bytes per hidden byte, unencrypted."
+    },
+    {
+      "id": "deepsound-dsc2-low",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-low.wav",
+      "payload": "deepsound.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-low.wav --mode low --file deepsound.payload.txt",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read the file back byte-for-byte",
+      "also": "DSC2 header, Low quality: 2 carrier bytes per hidden byte."
+    },
+    {
+      "id": "deepsound-dsc2-high",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-high.wav",
+      "payload": "deepsound.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-high.wav --mode high --file deepsound.payload.txt",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read the file back byte-for-byte",
+      "also": "DSC2 header, High quality: 8 carrier bytes per hidden byte."
+    },
+    {
+      "id": "deepsound-dsc2-aes",
+      "operation": "DeepSound Extract",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-aes.wav",
+      "payload": "deepsound.payload.bin",
+      "mime": "audio/wav",
+      "binary": true,
+      "preview": "hex",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read the 256-byte file back with the password",
+      "also": "DSC2, AES-256-ECB entries with the SHA-256(UTF-16LE password) key and the header's SHA-1 key check."
+    },
+    {
+      "id": "deepsound-dsc2-unicode",
+      "operation": "DeepSound Extract",
+      "values": [
+        "pässwörd",
+        ""
+      ],
+      "carrier": "deepsound-dsc2-unicode.wav",
+      "payload": "deepsound.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-unicode.wav --mode normal --password pässwörd --file deepsound.payload.txt",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read the file back with the non-ASCII password",
+      "also": "DSC2's Unicode password path: SHA-256 over UTF-16LE, not over the ASCII bytes used by 2.0."
+    },
+    {
+      "id": "deepsound-dsc2-multi-alpha",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        "deepsound-alpha.txt"
+      ],
+      "carrier": "deepsound-dsc2-multi.wav",
+      "payload": "deepsound-alpha.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-multi.wav --mode normal --file deepsound-alpha.txt --file deepsound-beta.txt",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read both files back byte-for-byte",
+      "also": "The same carrier holds deepsound-beta.txt; this entry selects the first file by its stored name."
+    },
+    {
+      "id": "deepsound-dsc2-multi-beta",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        "2"
+      ],
+      "carrier": "deepsound-dsc2-multi.wav",
+      "payload": "deepsound-beta.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "dotnet dsharness --cover cover.wav --out deepsound-dsc2-multi.wav --mode normal --file deepsound-alpha.txt --file deepsound-beta.txt",
+      "verified": "the same vendor Coder.AnalyzeWav and DecodeFilesFromWav read both files back byte-for-byte",
+      "also": "Selects the second DSSF entry by its 1-based index, exercising the multi-entry walk and trailer padding."
+    },
+    {
+      "id": "deepsound-dscf",
+      "operation": "DeepSound Extract",
+      "values": [
+        "",
+        ""
+      ],
+      "carrier": "deepsound-dscf.wav",
+      "payload": "deepsound.payload.txt",
+      "mime": "audio/wav",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.0.0.32372 (Steganography.dll from the oneplus-x/DeepSound-2.0 mirror of the vendor release)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "DS_ASM=/tmp/ds20bin/Steganography.dll dotnet dsharness --cover cover.wav --out deepsound-dscf.wav --mode normal --file deepsound.payload.txt",
+      "verified": "the 2.0 vendor Coder.AnalyzeWav and DecodeFilesFromWav read the file back byte-for-byte",
+      "also": "Legacy DSCF header written by DeepSound 2.0, unencrypted Normal mode. The x86 .NET Framework DLL needed only its PE 32BITREQUIRED flag cleared for the .NET 9 harness."
+    },
+    {
+      "id": "deepsound-dscf-aes",
+      "operation": "DeepSound Extract",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "carrier": "deepsound-dscf-aes.wav",
+      "payload": "deepsound.payload.bin",
+      "mime": "audio/wav",
+      "binary": true,
+      "preview": "hex",
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 44100,
+      "tool": "DeepSound 2.0.0.32372 (Steganography.dll from the oneplus-x/DeepSound-2.0 mirror of the vendor release)",
+      "cover": "procedurally generated 16-bit mono 44.1 kHz WAV (1 s, quiet 220 Hz and 330 Hz tones plus low-level noise); cover not committed",
+      "command": "DS_ASM=/tmp/ds20bin/Steganography.dll dotnet dsharness --cover cover.wav --out deepsound-dscf-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin",
+      "verified": "the 2.0 vendor Coder.AnalyzeWav and DecodeFilesFromWav read the 256-byte file back with the password",
+      "also": "DSCF encryption: the ASCII password is zero-padded to the 32-byte AES key and the header carries SHA-1 of that buffer."
     }
   ]
 }

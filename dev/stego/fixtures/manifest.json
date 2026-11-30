@@ -1720,6 +1720,48 @@
       "command": "dotnet dsharness --cover cover24-stereo.wav --out deepsound-24bit-stereo.wav --mode normal --file deepsound.payload.txt (the vendor Coder.EncodeFilesToWav); mac deepsound-24bit-stereo.wav deepsound-dsc2-24bit.ape -c2000 (Monkey's Audio 3.99 build from fernandotcl/monkeys-audio; format 3990, the format DeepSound's bundled MACDll 4.10 writes)",
       "verified": "mac -d returns a WAV whose data chunk is byte-for-byte the vendor carrier's PCM, and this node extracts deepsound.payload.txt from the APE",
       "also": "24-bit stereo PCM: exercises Monkey's Audio's 32-bit predictor and NN-filter arithmetic, which only overflows at this depth."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "payload": "deepsound.payload.bin",
+      "binary": true,
+      "preview": "hex",
+      "sampleBits": 24,
+      "channels": 2,
+      "frames": 44100,
+      "cover": "procedurally generated 24-bit stereo 44.1 kHz WAV with the vendor Coder.EncodeFilesToWav and deepsound-pass; the 24-bit AES carrier is not committed",
+      "id": "deepsound-dsc2-24bit-aes-flac",
+      "carrier": "deepsound-dsc2-24bit-aes.flac",
+      "mime": "audio/flac",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by FLAC 1.5.0",
+      "command": "dotnet dsharness --cover cover24-stereo.wav --out deepsound-24bit-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin (the vendor Coder.EncodeFilesToWav); flac -5 -o deepsound-dsc2-24bit-aes.flac deepsound-24bit-aes.wav (flac 1.5.0; DeepSound's bundled flac.exe is 1.2.1 and passes the same -5 setting)",
+      "verified": "the vendor DecodeFilesFromWav and this node both return the byte-identical 256-byte file with deepsound-pass, and flac -d returns the vendor carrier's exact PCM",
+      "also": "Combines the 24-bit PCM path with DSC2 AES-256-ECB entries; a wrong password fails the header's SHA-1 key check."
+    },
+    {
+      "operation": "DeepSound Extract",
+      "values": [
+        "deepsound-pass",
+        ""
+      ],
+      "payload": "deepsound.payload.bin",
+      "binary": true,
+      "preview": "hex",
+      "sampleBits": 24,
+      "channels": 2,
+      "frames": 44100,
+      "cover": "procedurally generated 24-bit stereo 44.1 kHz WAV with the vendor Coder.EncodeFilesToWav and deepsound-pass; the 24-bit AES carrier is not committed",
+      "id": "deepsound-dsc2-24bit-aes-ape",
+      "carrier": "deepsound-dsc2-24bit-aes.ape",
+      "mime": "audio/x-ape",
+      "tool": "DeepSound 2.3.2606.28 (Jpinsoft; Steganography.dll from the official GitHub repository) carrier transcoded by Monkey's Audio (format 3990)",
+      "command": "dotnet dsharness --cover cover24-stereo.wav --out deepsound-24bit-aes.wav --mode normal --password deepsound-pass --file deepsound.payload.bin (the vendor Coder.EncodeFilesToWav); mac deepsound-24bit-aes.wav deepsound-dsc2-24bit-aes.ape -c2000 (Monkey's Audio 3.99 build from fernandotcl/monkeys-audio; format 3990, the format DeepSound's bundled MACDll 4.10 writes)",
+      "verified": "the vendor DecodeFilesFromWav and this node both return the byte-identical 256-byte file with deepsound-pass, and mac -d returns the vendor carrier's exact PCM",
+      "also": "Combines 24-bit PCM with DSC2 AES-256-ECB entries through the APE path, including its 32-bit predictor arithmetic."
     }
   ]
 }

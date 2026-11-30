@@ -288,7 +288,7 @@ function cfFlacDecode(bytes) {
             var channelBits = bps;
             if (assignment === 8 && channel === 1) channelBits++;
             else if (assignment === 9 && channel === 0) channelBits++;
-            else if (assignment === 10) channelBits++;
+            else if (assignment === 10 && channel === 1) channelBits++;
             subframes[channel] = readSubframe(reader, blockSize, channelBits);
         }
         reader.align();

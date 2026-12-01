@@ -1,0 +1,60 @@
+{
+  "tool": "HStego 0.6.1",
+  "commit": "bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a",
+  "source": "https://github.com/daniellerch/hstego",
+  "license": "MIT",
+  "password": "phase3-password",
+  "notes": "Covers were generated procedurally with ImageMagick 7 and embedded by the pinned HStego 0.6.1 CLI. The vendor extractor read every carrier back byte-for-byte. gray-alpha-text.png was discarded because HStego 0.6.1 cannot extract 8-bit grayscale+alpha PNGs.",
+  "covers": {
+    "gray-text.png": "magick -seed 301 -size 256x256 plasma:fractal -colorspace Gray -alpha off -depth 8 -strip cover-gray.png",
+    "rgb-binary.png": "magick -seed 302 -size 256x256 plasma:fractal -depth 8 -strip cover-color.png",
+    "rgba-text.png": "magick -seed 302 -size 256x256 plasma:fractal -depth 8 -strip -alpha on -channel A -evaluate set 100% +channel PNG32:cover-rgba.png",
+    "gray-text.pgm": "magick -seed 303 -size 256x256 plasma:fractal -colorspace Gray -depth 8 -strip cover-gray.pgm"
+  },
+  "fixtures": [
+    {
+      "carrier": "gray-text.png",
+      "payload": "text.txt",
+      "width": 256,
+      "height": 256,
+      "color_type": 0,
+      "carrier_sha256": "06932d4cbc5f009e188da8481e23decc6e759aea4fe81e0cba47e3906d4eea1e",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true,
+      "vendor_command": "hstego.py extract gray-text.png out.bin phase3-password"
+    },
+    {
+      "carrier": "rgb-binary.png",
+      "payload": "binary.bin",
+      "width": 256,
+      "height": 256,
+      "color_type": 2,
+      "carrier_sha256": "4630e63339d1557b65f04f377fa33ec3829f450644877ec30c793f0dccf4993a",
+      "payload_sha256": "94eb5de4943613fd048dc93393ab06877405faa39c11f53e9386083339833e7e",
+      "verified": true,
+      "vendor_command": "hstego.py extract rgb-binary.png out.bin phase3-password"
+    },
+    {
+      "carrier": "rgba-text.png",
+      "payload": "text.txt",
+      "width": 256,
+      "height": 256,
+      "color_type": 6,
+      "carrier_sha256": "c3b0cca2e0a1163ca7948aed2d042ea1e0001453edf3dd03bf34697a2eba5a66",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true,
+      "vendor_command": "hstego.py extract rgba-text.png out.bin phase3-password"
+    },
+    {
+      "carrier": "gray-text.pgm",
+      "payload": "text.txt",
+      "width": 256,
+      "height": 256,
+      "format": "P5",
+      "carrier_sha256": "26ee96d1285ee03be43ebf4ff5d53048a72f25d5271ce565278804d1148c8b85",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true,
+      "vendor_command": "hstego.py extract gray-text.pgm out.bin phase3-password"
+    }
+  ]
+}

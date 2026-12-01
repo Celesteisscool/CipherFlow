@@ -261,5 +261,33 @@ export const ops = [
         run: async function (input, args) {
             return CF_STEGO.extractLsbFamily(input, args[0], args[1]);
         }
+    },
+    {
+        name: "StegoSuite Extract",
+        group: "Steganography",
+        description: "Extracts the payload hidden by StegoSuite 0.9.4 in a BMP, PNG, GIF or JPEG carrier. The payload layer is shared by every carrier: packed blocks (a text message and/or files) are compressed into a zlib-wrapped DEFLATE stream, encrypted with AES-256-CTR under a PBKDF2-HMAC-SHA1 key (65,536 rounds, 16-byte salt prepended), and prefixed with a three-byte big-endian total length. BMP and PNG carriers put three payload bits in each point's red, green and blue LSBs, using the carrier pixels and the same password-seeded point shuffle as the vendor tool. GIF carriers are read through GIFShuffle, which encodes the payload in the palette permutation; StegoSuite's sorted-colour-table fallback writes into pixel data and is not read here. JPEG carriers use StegoSuite's F5 variant: the password's char-code sum seeds a Java Random stream, which drives the coefficient permutation and the XOR pad. Enter the same password used when hiding; every carrier is encrypted even when the password was left blank. Text messages are returned as message.txt and file blocks keep their stored names. Use the carrier exactly as StegoSuite wrote it, not a re-saved or lossy copy.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "BMP", "PNG", "GIF", "JPEG"], defaultIndex: 0},
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            return CF_STEGO.extractStegoSuite(input, args[0], args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "HStego Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG and PGM carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy. HStego can also write TIFF carriers, but the browser worker has no TIFF decoder, so this operation accepts only PNG, PGM and JPEG.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "PNG", "PGM", "JPEG"], defaultIndex: 0},
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            return CF_STEGO.extractHStego(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
     }
 ];

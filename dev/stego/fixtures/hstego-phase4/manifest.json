@@ -1,0 +1,91 @@
+{
+  "tool": "HStego 0.6.1",
+  "commit": "bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a",
+  "source": "https://github.com/daniellerch/hstego",
+  "license": "MIT",
+  "password": "phase4-password",
+  "notes": "Covers were generated procedurally with ImageMagick 7 at quality 90. The pinned HStego 0.6.1 CLI embedded every carrier and read it back byte-for-byte. gray-progressive.jpg is a lossless jpegtran -progressive copy of gray-baseline.jpg, verified with the vendor extractor afterwards. rgb-420-odd.jpg covers non-MCU-aligned component block counts (509x513, 4:2:0).",
+  "covers": {
+    "gray-baseline.jpg": "magick -seed 401 -size 512x512 plasma:fractal -colorspace Gray -quality 90 -strip cover-gray.jpg",
+    "rgb-420.jpg": "magick -seed 402 -size 512x512 plasma:fractal -quality 90 -strip -sampling-factor 2x2 cover-420.jpg",
+    "rgb-444.jpg": "magick -seed 403 -size 512x512 plasma:fractal -quality 90 -strip -sampling-factor 1x1 cover-444.jpg",
+    "gray-cover.jpg": "magick -seed 401 -size 512x512 plasma:fractal -colorspace Gray -quality 90 -strip cover-gray.jpg (unmodified cover, no HStego payload)",
+    "rgb-420-odd.jpg": "magick -seed 406 -size 509x513 plasma:fractal -quality 90 -strip -sampling-factor 2x2 cover-420-odd.jpg"
+  },
+  "fixtures": [
+    {
+      "carrier": "gray-baseline.jpg",
+      "payload": "text.txt",
+      "sampling": "1x1",
+      "sof": "baseline",
+      "channels": 1,
+      "color_type": null,
+      "width": 512,
+      "height": 512,
+      "carrier_sha256": "9562bf979b3977ac06856c0ef48221b42a00260558a675a428a451430689f44a",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true
+    },
+    {
+      "carrier": "rgb-420.jpg",
+      "payload": "binary.bin",
+      "sampling": "2x2,1x1,1x1",
+      "sof": "baseline",
+      "channels": 3,
+      "color_type": 2,
+      "width": 512,
+      "height": 512,
+      "carrier_sha256": "2dea26ca92117ac20a063586e9e540e9b4180dae9005ec507ab4b6e843f291ca",
+      "payload_sha256": "94eb5de4943613fd048dc93393ab06877405faa39c11f53e9386083339833e7e",
+      "verified": true
+    },
+    {
+      "carrier": "rgb-444.jpg",
+      "payload": "text.txt",
+      "sampling": "1x1,1x1,1x1",
+      "sof": "baseline",
+      "channels": 3,
+      "color_type": 2,
+      "width": 512,
+      "height": 512,
+      "carrier_sha256": "3c212a4473d55ed7f70231cacceeed9f1cb2516b7d5e2783efc5cda976409887",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true
+    },
+    {
+      "carrier": "gray-progressive.jpg",
+      "payload": "text.txt",
+      "sampling": "1x1",
+      "sof": "progressive",
+      "channels": 1,
+      "color_type": null,
+      "width": 512,
+      "height": 512,
+      "carrier_sha256": "039557b23c464e00f5194f9d063dfd17aacf18f43adc20201c8ae583cbe7fd85",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true
+    },
+    {
+      "carrier": "rgb-420-odd.jpg",
+      "payload": "text.txt",
+      "width": 509,
+      "height": 513,
+      "sampling": "2x2,1x1,1x1",
+      "sof": "baseline",
+      "channels": 3,
+      "carrier_sha256": "c2d80c3cbfa24c5a94abedafd7b21f6b4ddf78ca7fb457391e03df125f8d6200",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true
+    }
+  ],
+  "negative_fixtures": {
+    "gray-cover.jpg": {
+      "note": "ordinary 512x512 grayscale JPEG, no HStego payload",
+      "sha256": "882c43b6ff931e761714be01444ca78989b74c49769728ff40198d25adae455f"
+    },
+    "cmyk.jpg": {
+      "note": "magick -seed 405 -size 64x64 plasma:fractal -colorspace CMYK -quality 90 -strip cmyk.jpg (four-component JPEG; HStego carriers are grayscale or three-component)",
+      "sha256": "b03f0a000c9c80a6884c7c62972fda3b8533fba8a2ec66675e189cc844bb1b9c"
+    }
+  }
+}

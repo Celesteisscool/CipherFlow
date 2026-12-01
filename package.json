@@ -1,10 +1,13 @@
 {
   "name": "cipherflow",
-  "version": "1.0.3.4",
+  "version": "1.0.3.5",
   "description": "Node-based CyberChef editor that runs locally in the browser.",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:stego-browser": "node dev/stego/browser-test.mjs",
+    "test:stego-hstego": "node dev/stego/hstego-selftest.mjs",
+    "test:stego-hstego-spatial": "node dev/stego/hstego-spatial-selftest.mjs",
+    "test:stego-hstego-jpeg": "node dev/stego/hstego-jpeg-selftest.mjs",
     "test:stego-live": "node dev/stego/live-test.mjs"
   },
   "keywords": [],

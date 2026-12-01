@@ -21,7 +21,8 @@
  * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
  * Rijndael block sizes, every Tier 2 and Tier 3 cipher and every block-cipher
  * mode, plus 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU
- * carriers.
+ * carriers, and over BMP, PNG, GIF and JPEG carriers made by a headless harness
+ * built from StegoSuite 0.9.4's source.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -113,6 +114,57 @@ function toBuffer(value) {
 }
 
 const specs = new Map(allOps().map(spec => [spec.name, spec]));
+
+/* ------------------------------------------------ fixture manifest schema */
+// The browser test reads preview modes and expected-error fixtures directly
+// from this manifest. Reject malformed entries here, before a browser run can
+// misread a binary payload as an image or try to decode a negative fixture.
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", dir), "utf8"));
+    const fixtures = Array.isArray(manifest.fixtures) ? manifest.fixtures : [];
+    const seen = new Set();
+    const problems = [];
+    for (const fixture of fixtures) {
+        const label = fixture.id || "(missing id)";
+        if (!fixture.id) problems.push(`${label}: missing id`);
+        else if (seen.has(fixture.id)) problems.push(`${label}: duplicate id`);
+        seen.add(fixture.id);
+        if (!fixture.operation || !specs.has(fixture.operation)) {
+            problems.push(`${label}: unknown operation ${JSON.stringify(fixture.operation)}`);
+        }
+        if (!Array.isArray(fixture.values)) problems.push(`${label}: values is not an array`);
+        if (!fixture.carrier || !fs.existsSync(new URL(fixture.carrier, dir))) {
+            problems.push(`${label}: carrier ${JSON.stringify(fixture.carrier)} is missing`);
+        }
+        if (fixture.preview !== undefined && fixture.preview !== "hex") {
+            problems.push(`${label}: unsupported preview mode ${JSON.stringify(fixture.preview)}`);
+        }
+        if (fixture.binary !== undefined && typeof fixture.binary !== "boolean") {
+            problems.push(`${label}: binary must be a boolean`);
+        }
+        if (fixture.expectedError !== undefined) {
+            if (typeof fixture.expectedError !== "string" || !fixture.expectedError.trim()) {
+                problems.push(`${label}: expectedError must be a non-empty string`);
+            }
+            if (fixture.payload && !fs.existsSync(new URL(fixture.payload, dir))) {
+                problems.push(`${label}: payload ${JSON.stringify(fixture.payload)} is missing`);
+            }
+        } else if (!fixture.payload || !fs.existsSync(new URL(fixture.payload, dir))) {
+            problems.push(`${label}: payload ${JSON.stringify(fixture.payload)} is missing (use expectedError for a negative fixture)`);
+        }
+        if (fixture.preview === "hex" && !fixture.payload) {
+            problems.push(`${label}: a hex preview needs a payload`);
+        }
+        if (fixture.protected && fixture.expectedError === undefined) {
+            problems.push(`${label}: a protected fixture must declare expectedError`);
+        }
+    }
+    check("fixture manifest IDs are unique", seen.size === fixtures.length,
+        `${seen.size} unique IDs for ${fixtures.length} fixtures`);
+    check("fixture manifest preview and expected-error fields are valid", problems.length === 0,
+        problems.join("; "));
+}
 
 async function runOp(name, input, args) {
     const cls = registry[name];
@@ -1326,6 +1378,65 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("Stegpy Extract", fs.readFileSync(new URL("stegpy.wav", fixtureDir)), ["PNG", ""]));
     await throws("stegpy rejects a truncated WAV",
         () => runOp("Stegpy Extract", Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"), ["WAV", ""]));
+}
+
+/* --------------------------------------------------------------- StegoSuite */
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", dir), "utf8"));
+    const fixtures = (manifest.fixtures || []).filter(f => f.operation === "StegoSuite Extract");
+    check("StegoSuite has fixtures for all four carrier formats",
+        fixtures.length === 4 && ["bmp", "png", "gif", "jpeg"].every(kind => fixtures.some(f => f.id === `stegosuite-${kind}`)),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, dir));
+            const expected = fs.readFileSync(new URL(fixture.payload, dir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            bytes(`${fixture.id} auto-detects its carrier`, await runOp(fixture.operation, carrier, ["Auto", "a password"]), expected);
+            await wrongSecret(`${fixture.id} does not reveal the payload with a wrong password`,
+                () => runOp(fixture.operation, carrier, [fixture.values[0], "wrong-a-password"]), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const png = fs.readFileSync(new URL("stegosuite.png", dir));
+    const payload = fs.readFileSync(new URL("stegosuite.payload.txt", dir));
+    const raw = await new registry["StegoSuite Extract"]().run(arrayBuffer(png), ["PNG", "a password"]);
+    check("StegoSuite returns the message and the stored file",
+        Array.isArray(raw) && raw.length === 2 &&
+            raw[0].name === "message.txt" && raw[1].name === "file.txt",
+        JSON.stringify(raw.map(f => f && f.name)));
+    bytes("StegoSuite message.txt content", await raw[0].arrayBuffer(), payload);
+    bytes("StegoSuite file.txt content", await raw[1].arrayBuffer(), Buffer.from("The content of the file"));
+    await throws("StegoSuite rejects an ordinary PNG",
+        () => runOp("StegoSuite Extract", PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6}), ["PNG", "a password"]));
+    await throws("StegoSuite rejects a text file as a BMP",
+        () => runOp("StegoSuite Extract", Buffer.from("not a carrier"), ["BMP", "a password"]));
+}
+
+/* ------------------------------------------------------------------ HStego */
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const cases = [
+        ["PNG", "hstego-phase3/gray-text.png", "hstego-phase3/text.txt", "phase3-password"],
+        ["PGM", "hstego-phase3/gray-text.pgm", "hstego-phase3/text.txt", "phase3-password"],
+        ["JPEG", "hstego-phase4/gray-baseline.jpg", "hstego-phase4/text.txt", "phase4-password"]
+    ];
+    for (const [kind, carrier, payload, password] of cases) {
+        try {
+            const got = await runOpFile("HStego Extract", fs.readFileSync(new URL(carrier, dir)), ["Auto", password]);
+            bytes(`${kind} HStego carrier extracts with Auto`, got.bytes, fs.readFileSync(new URL(payload, dir)));
+            check(`HStego ${kind} output keeps the fixed filename`, got.name === "hstego.payload.bin", JSON.stringify(got.name));
+        } catch (err) {
+            report(`${kind} HStego carrier`, String(err && err.message ? err.message : err));
+        }
+    }
+    await throws("HStego Extract rejects TIFF carriers",
+        () => runOp("HStego Extract", Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0]), ["Auto", ""]));
+    await throws("HStego Extract rejects a mismatched carrier option",
+        () => runOp("HStego Extract", fs.readFileSync(new URL("hstego-phase3/gray-text.png", dir)), ["JPEG", "phase3-password"]));
 }
 
 /* ---------------------------------------------------- stored filenames */

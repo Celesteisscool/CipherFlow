@@ -98,7 +98,9 @@ const STEGO_LAB_FIXTURES = {
     "StegCloak Extract": "stegcloak-integrity",
     "DeepSound Extract": "deepsound-dsc2-normal",
     "Steghide Extract": "steghide-jpeg",
-    "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb"
+    "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb",
+    "StegoSuite Extract": "stegosuite-png",
+    "HStego Extract": "hstego-png"
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
 // It is not always the fixture's payload filename (SilentEye's is the message
@@ -111,7 +113,9 @@ const STEGO_LAB_NAMES = {
     "StegoShare Extract": "stegoshare-set.payload.txt",
     "DeepSound Extract": "deepsound.paylo.txt",
     "Steghide Extract": "steghide.payload.txt",
-    "wbStego4open Extract": "wbstego.txt"
+    "wbStego4open Extract": "wbstego.txt",
+    "StegoSuite Extract": "message.txt",
+    "HStego Extract": "hstego.payload.bin"
 };
 const stegoLabChecks = new Map();
 {

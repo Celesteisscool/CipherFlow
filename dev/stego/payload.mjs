@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js"];
 
 export function allOps() {
     return ops;
@@ -35,6 +35,8 @@ export function renderModule(options = {}) {
     const internals = options.exposeInternals ? `
 // Self-test hook: never present unless dev/stego/selftest.mjs asks for it.
 self.CipherFlowStegoTest = {
+    hstego: CF_HSTEGO,
+    jpegCoefficients: cfDecodeJpegCoefficients,
     md5: CF_STEGO.md5,
     desDecryptBlock: CF_STEGO.desDecryptBlock,
     desEncryptBlock: CF_STEGO.desEncryptBlock,
@@ -47,6 +49,22 @@ self.CipherFlowStegoTest = {
     extractStegFS: CF_STEGO.extractStegFS,
     outguessFromJpeg: CF_STEGO.outguessFromJpeg,
     aes256CbcDecrypt: CF_STEGO.aes256CbcDecrypt,
+    stegosuiteSeed: CF_STEGO.stegosuiteSeed,
+    stegosuitePasswordRandom: CF_STEGO.stegosuitePasswordRandom,
+    stegosuiteBmpRgba: CF_STEGO.stegosuiteBmpRgba,
+    stegosuiteHomogeneousPoints: CF_STEGO.stegosuiteHomogeneousPoints,
+    stegosuitePointOrder: CF_STEGO.stegosuitePointOrder,
+    stegosuiteReadBitstream: CF_STEGO.stegosuiteReadBitstream,
+    stegosuiteSortColors: CF_STEGO.stegosuiteSortColors,
+    stegosuiteCiede2000: CF_STEGO.stegosuiteCiede2000,
+    stegosuiteGifColors: CF_STEGO.stegosuiteGifColors,
+    stegosuiteGifShuffle: CF_STEGO.stegosuiteGifShuffle,
+    stegosuiteF5Random: CF_STEGO.stegosuiteF5Random,
+    stegosuiteF5Permutation: CF_STEGO.stegosuiteF5Permutation,
+    stegosuiteF5FromCoefficients: CF_STEGO.stegosuiteF5FromCoefficients,
+    stegosuiteF5FromJpeg: CF_STEGO.stegosuiteF5FromJpeg,
+    stegosuiteDecodePayload: CF_STEGO.stegosuiteDecodePayload,
+    extractStegoSuite: CF_STEGO.extractStegoSuite,
     stegoshareKey: CF_STEGO.stegoshareKey,
     stegoshareReadImage: CF_STEGO.stegoshareReadImage,
     stegoshareAssemble: CF_STEGO.stegoshareAssemble,

@@ -14,8 +14,8 @@ those files are cached the app works offline.
 
 ## What's in it
 
-- **715 operations.** CyberChef 11.5.0's catalogue, plus 195 operations recreated in the style
-  of dCode and CacheSleuth and 16 extractors for real steganography tools' carriers. Every
+- **719 operations.** CyberChef 11.5.0's catalogue, plus 195 operations recreated in the style
+  of dCode and CacheSleuth and 20 extractors for real steganography tools' carriers. Every
   operation argument gets its own port, so a key, IV, password, number or dropdown can be typed
   in or wired from another node.
 - **Bundles and functions.** A bundle carries a list on one wire; operations downstream run once
@@ -31,8 +31,9 @@ those files are cached the app works offline.
 - **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
   Levels inspect containers and media. The Steganography category reads carriers written by
   OpenStego, JPHide / JPSeek, JSteg, F5, SilentEye, stegpy, SNOW, StegFS, OutGuess, StegoShare,
-  WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, steghide and Stegify /
-  Cloacked Pixel / LSBSteg, keeping the recovered file's name where the carrier stores one.
+  WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, steghide, StegoSuite,
+  HStego and Stegify / Cloacked Pixel / LSBSteg, keeping the recovered file's name where the
+  carrier stores one.
 - **A verification lab.** Known-answer vectors from CyberChef's own test suite, live probes,
   graph-wiring checks, and a real vendor carrier for every steganography extractor, run from
   the flask button.
@@ -122,6 +123,9 @@ There is no general test suite (`npm test` is a stub). The checks that exist:
 node dev/chess.test.mjs                 # perft, FEN round-trips, replay, illegal moves
 node dev/dcode/selftest.mjs [filter]    # known answers + encode/decode roundtrips
 node dev/stego/selftest.mjs             # extractor fixtures, roundtrips, file names
+node dev/stego/hstego-selftest.mjs      # HStego HS2 primitives and header vectors
+node dev/stego/hstego-spatial-selftest.mjs
+node dev/stego/hstego-jpeg-selftest.mjs
 node dev/symbols/verify-source.mjs [slug ...] [--dcode]
 node dev/stego/browser-test.mjs         # Playwright: real nodes against tool carriers
 node dev/stego/live-test.mjs            # the same against the deployed site

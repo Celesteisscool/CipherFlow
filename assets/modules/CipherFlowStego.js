@@ -7804,6 +7804,10 @@ var CF_STEGO = (function () {
         return aesDecryptBlockRounds(block, roundKeys, 14);
     }
 
+    function aesEncryptBlock(block, roundKeys) {
+        return aesEncryptBlockRounds(block, roundKeys, 14);
+    }
+
     // Raw CBC: no padding is added, removed or checked. The caller keeps the
     // returned next Iv when a file's data blocks continue one cipher stream.
     function aes256CbcDecrypt(ciphertext, key, iv) {
@@ -7888,6 +7892,15 @@ var CF_STEGO = (function () {
 
     async function sha512(bytes) {
         return new Uint8Array(await webCryptoSubtle().digest("SHA-512", bytes));
+    }
+
+    async function pbkdf2Sha1(seed, salt, iterations, length) {
+        var subtle = webCryptoSubtle();
+        var material = await subtle.importKey("raw", seed, "PBKDF2", false, ["deriveBits"]);
+        return new Uint8Array(await subtle.deriveBits(
+            {name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-1"},
+            material, length * 8
+        ));
     }
 
     async function pbkdf2Sha256(seed, salt, iterations, length) {
@@ -10690,8 +10703,593 @@ var CF_STEGO = (function () {
         return wavStegFromWav(input, lsb, byteCount);
     }
 
+    /* ------------------------------------------------------------- STEGOSUITE
+     * StegoSuite 0.9.4 uses one payload layer for every carrier. The payload is
+     * the packed block stream, raw-deflated, then AES-256-CTR encrypted with a
+     * PBKDF2-HMAC-SHA1 key (65,536 rounds) and a 16-byte salt prepended. The
+     * three-byte big-endian header is the total payload size including itself.
+     * BMP and PNG carriers spread three payload bits per point (red, green and
+     * blue LSBs) over a password-shuffled point list with StegoSuite's
+     * homogeneous-area filter. GIFShuffle carries the payload in the palette
+     * permutation. JPEG uses StegoSuite's F5 variant, whose random stream is
+     * seeded by the sum of the password's char codes rather than by a digest.
+     */
+
+    function stegosuiteSeed(password) {
+        var hash = md5(utf8Encode(password == null ? "" : String(password)));
+        var seed = 0n;
+        for (var i = 0; i < 8; i++) seed = (seed << 8n) | BigInt(hash[i]);
+        return seed;
+    }
+
+    function stegosuitePasswordRandom(password) {
+        return javaRandom(stegosuiteSeed(password));
+    }
+
+    function stegosuiteShuffle(list, random) {
+        // java.util.Collections.shuffle(List, Random).
+        for (var i = list.length; i > 1; i--) {
+            var j = random.nextInt(i);
+            var swap = list[i - 1];
+            list[i - 1] = list[j];
+            list[j] = swap;
+        }
+        return list;
+    }
+
+    function stegosuiteBigIntBytes(value) {
+        // java.math.BigInteger.toByteArray() for a positive value.
+        if (value === 0n) return new Uint8Array([0]);
+        var hex = value.toString(16);
+        if (hex.length % 2) hex = "0" + hex;
+        var out = new Uint8Array(hex.length / 2);
+        for (var i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+        if (out[0] & 0x80) {
+            var signed = new Uint8Array(out.length + 1);
+            signed.set(out, 1);
+            return signed;
+        }
+        return out;
+    }
+
+    function stegosuiteBmpRgba(input) {
+        // ImageIO reads the BMP, and the Windows BMP plug-in is uncompressed RGB.
+        // Keep the same pixels the browser decoder returns; the Node self-test has
+        // no BMP decoder, so this small fallback covers the vendor carrier.
+        var image = silentEyeReadBmp(input);
+        var rgba = new Uint8Array(image.width * image.height * 4);
+        for (var i = 0; i < image.width * image.height; i++) {
+            rgba[i * 4] = image.pixels[i * 3];
+            rgba[i * 4 + 1] = image.pixels[i * 3 + 1];
+            rgba[i * 4 + 2] = image.pixels[i * 3 + 2];
+            rgba[i * 4 + 3] = 255;
+        }
+        return {width: image.width, height: image.height, data: rgba};
+    }
+
+    function stegosuiteHomogeneousPoints(width, height, rgba) {
+        // BMPPointFilterHomogeneous/PNGPointFilterHomogeneous. The vendor tests
+        // only the four diagonal neighbours because the guard is `dX != x &&
+        // dY != y`; reproduce that, including the 3x3 points it marks filtered.
+        var filtered = new Uint8Array(width * height);
+        if (width < 3 || height < 3) return filtered;
+        var normalized = new Int32Array(width * height);
+        for (var i = 0; i < width * height; i++) {
+            var argb = ((rgba[i * 4 + 3] << 24) | (rgba[i * 4] << 16) |
+                (rgba[i * 4 + 1] << 8) | rgba[i * 4 + 2]);
+            normalized[i] = argb & ~0x010101;
+        }
+        for (var x = 1; x < width - 1; x++) {
+            for (var y = 1; y < height - 1; y++) {
+                var reference = normalized[y * width + x];
+                if (normalized[(y - 1) * width + x - 1] !== reference ||
+                    normalized[(y - 1) * width + x + 1] !== reference ||
+                    normalized[(y + 1) * width + x - 1] !== reference ||
+                    normalized[(y + 1) * width + x + 1] !== reference) continue;
+                for (var dX = x - 1; dX <= x + 1; dX++) {
+                    for (var dY = y - 1; dY <= y + 1; dY++) {
+                        filtered[dY * width + dX] = 1;
+                    }
+                }
+            }
+        }
+        return filtered;
+    }
+
+    function stegosuitePointOrder(width, height, filtered, password) {
+        var count = 0;
+        for (var i = 0; i < width * height; i++) if (!filtered[i]) count++;
+        var points = new Int32Array(count);
+        var at = 0;
+        for (var y = 0; y < height; y++) {
+            for (var x = 0; x < width; x++) {
+                var index = y * width + x;
+                if (!filtered[index]) points[at++] = index;
+            }
+        }
+        return stegosuiteShuffle(points, stegosuitePasswordRandom(password));
+    }
+
+    function stegosuiteReadBitstream(nextBit) {
+        var header = 0;
+        var headerBits = 0;
+        var data = null;
+        var at = 0;
+        var current = 0;
+        var count = 0;
+        for (;;) {
+            var bit = nextBit();
+            if (headerBits < 24) {
+                header = (header << 1) | bit;
+                headerBits++;
+                if (headerBits === 24) {
+                    if (header < 3) fail("This carrier's StegoSuite length header is too short; it may not be a StegoSuite carrier, or the password may be wrong.");
+                    if (header - 3 > MAX_OUTPUT) fail("The StegoSuite payload is larger than this page will decode.");
+                    data = new Uint8Array(header - 3);
+                    if (!data.length) return data;
+                }
+            } else {
+                current = (current << 1) | bit;
+                if (++count === 8) {
+                    data[at++] = current;
+                    current = 0;
+                    count = 0;
+                    if (at === data.length) return data;
+                }
+            }
+        }
+    }
+
+    async function stegosuiteImagePixels(input, kind) {
+        var options = {premultiplyAlpha: "none", colorSpaceConversion: "none"};
+        if (kind === "BMP") {
+            try {
+                return await decodeImage(toBytes(input), options);
+            } catch (err) {
+                return stegosuiteBmpRgba(input);
+            }
+        }
+        return decodeImage(toBytes(input), options);
+    }
+
+    async function stegosuiteLsbExtract(input, password, kind) {
+        var image = await stegosuiteImagePixels(input, kind);
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var filtered = stegosuiteHomogeneousPoints(width, height, data);
+        var points = stegosuitePointOrder(width, height, filtered, password);
+        var pointAt = 0;
+        var channel = 0;
+        var payload = stegosuiteReadBitstream(function () {
+            while (pointAt < points.length) {
+                var point = points[pointAt];
+                var bit = (data[point * 4 + channel] & 1);
+                if (++channel === 3) {
+                    channel = 0;
+                    pointAt++;
+                }
+                return bit;
+            }
+            fail("This image ran out of StegoSuite points before the payload was complete; it may not be a StegoSuite carrier, or the password may be wrong.");
+        });
+        return stegosuiteDecodePayload(payload, password);
+    }
+
+    function stegosuiteGifColors(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 13 || bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46) {
+            fail("StegoSuite's GIF carrier needs a GIF87a or GIF89a file.");
+        }
+        var packed = bytes[10];
+        if (!(packed & 0x80)) {
+            fail("This GIF has no global colour table; StegoSuite writes a global palette for its palette carrier.");
+        }
+        var size = 2 << (packed & 0x07);
+        if (13 + size * 3 > bytes.length) fail("This GIF's colour table is truncated.");
+        var colors = [];
+        var seen = new Set();
+        for (var i = 0; i < size; i++) {
+            var at = 13 + i * 3;
+            var key = (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
+            if (!seen.has(key)) {
+                seen.add(key);
+                colors.push(key);
+            }
+        }
+        if (colors.length < 2) fail("This GIF has fewer than two distinct palette colours, so it cannot be a GIFShuffle carrier.");
+        return colors;
+    }
+
+    function stegosuiteRgbToLab(r, g, b) {
+        var rr = r / 255.0, gg = g / 255.0, bb = b / 255.0;
+        var X = 0.950470, Y = 1.0, Z = 1.088830;
+        rr = rr <= 0.04045 ? rr / 12.92 : Math.pow((rr + 0.055) / 1.055, 2.4);
+        gg = gg <= 0.04045 ? gg / 12.92 : Math.pow((gg + 0.055) / 1.055, 2.4);
+        bb = bb <= 0.04045 ? bb / 12.92 : Math.pow((bb + 0.055) / 1.055, 2.4);
+        var x = ((0.4124564 * rr) + (0.3575761 * gg) + (0.1804375 * bb)) / X;
+        var y = ((0.2126729 * rr) + (0.7151522 * gg) + (0.0721750 * bb)) / Y;
+        var z = ((0.0193339 * rr) + (0.1191920 * gg) + (0.9503041 * bb)) / Z;
+        x = x > 0.008856 ? Math.pow(x, 1.0 / 3) : (7.787037 * x) + (4.0 / 29);
+        y = y > 0.008856 ? Math.pow(y, 1.0 / 3) : (7.787037 * y) + (4.0 / 29);
+        z = z > 0.008856 ? Math.pow(z, 1.0 / 3) : (7.787037 * z) + (4.0 / 29);
+        return [(116 * y) - 16, 500 * (x - y), 200 * (y - z)];
+    }
+
+    function stegosuiteCiede2000(lab1, lab2) {
+        var pi = Math.PI;
+        var L1 = lab1[0], a1 = lab1[1], b1 = lab1[2];
+        var L2 = lab2[0], a2 = lab2[1], b2 = lab2[2];
+        var Cab1 = Math.sqrt((a1 * a1) + (b1 * b1));
+        var Cab2 = Math.sqrt((a2 * a2) + (b2 * b2));
+        var Cab = 0.5 * (Cab1 + Cab2);
+        var G = 0.5 * (1 - Math.sqrt(Math.pow(Cab, 7) / (Math.pow(Cab, 7) + Math.pow(25, 7))));
+        var ap1 = (1 + G) * a1, ap2 = (1 + G) * a2;
+        var Cp1 = Math.sqrt((ap1 * ap1) + (b1 * b1));
+        var Cp2 = Math.sqrt((ap2 * ap2) + (b2 * b2));
+        var Cpp = Cp1 * Cp2;
+        var hp1 = Math.atan2(b1, ap1);
+        if (hp1 < 0) hp1 += 2 * pi;
+        var hp2 = Math.atan2(b2, ap2);
+        if (hp2 < 0) hp2 += 2 * pi;
+        var dL = L2 - L1, dC = Cp2 - Cp1, dhp = hp2 - hp1;
+        if (dhp > pi) dhp -= 2 * pi;
+        if (dhp < -pi) dhp += 2 * pi;
+        if (Cpp === 0) dhp = 0;
+        var dH = 2 * Math.sqrt(Cpp) * Math.sin(dhp / 2);
+        var Lp = 0.5 * (L1 + L2), Cp = 0.5 * (Cp1 + Cp2);
+        var hp = 0.5 * (hp1 + hp2);
+        if (Math.abs(hp1 - hp2) > pi) hp -= pi;
+        if (hp < 0) hp += 2 * pi;
+        if (Cpp === 0) hp = hp1 + hp2;
+        var Lpm502 = (Lp - 50) * (Lp - 50);
+        var Sl = 1 + ((0.015 * Lpm502) / Math.sqrt(20 + Lpm502));
+        var Sc = 1 + (0.045 * Cp);
+        var T = ((1 - (0.17 * Math.cos(hp - (pi / 6)))) + (0.24 * Math.cos(2 * hp)) +
+            (0.32 * Math.cos((3 * hp) + (pi / 30)))) - (0.20 * Math.cos((4 * hp) - ((63 * pi) / 180)));
+        var Sh = 1 + (0.015 * Cp * T);
+        var ex = (((180 / pi) * hp) - 275) / 25;
+        var delthetarad = ((30 * pi) / 180) * Math.exp(-1 * (ex * ex));
+        var Rc = 2 * Math.sqrt(Math.pow(Cp, 7) / (Math.pow(Cp, 7) + Math.pow(25, 7)));
+        var RT = -1 * Math.sin(2 * delthetarad) * Rc;
+        dL = dL / Sl;
+        dC = dC / Sc;
+        dH = dH / Sh;
+        return Math.sqrt((dL * dL) + (dC * dC) + (dH * dH) + (RT * dC * dH));
+    }
+
+    function stegosuiteSortColors(colors) {
+        // ColorUtils.sortColors(distinct(colors), CIEDE_2000): for every possible
+        // starting colour, walk to the nearest unvisited colour and keep the path
+        // with the smallest total distance. Pair distances are cached because the
+        // same pairs recur in every start's greedy walk.
+        var n = colors.length;
+        if (n < 2) return colors.slice();
+        var labs = new Array(n);
+        for (var i = 0; i < n; i++) {
+            var color = colors[i];
+            labs[i] = stegosuiteRgbToLab((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+        }
+        var distances = new Float64Array(n * n);
+        for (i = 0; i < distances.length; i++) distances[i] = NaN;
+        function distance(a, b) {
+            var index = a * n + b;
+            var value = distances[index];
+            if (value !== value) {
+                value = stegosuiteCiede2000(labs[a], labs[b]);
+                distances[index] = value;
+                distances[b * n + a] = value;
+            }
+            return value;
+        }
+        var best = null;
+        var bestSum = Infinity;
+        for (var base = 0; base < n; base++) {
+            var remaining = new Int32Array(n - 1);
+            var at = 0;
+            for (i = 0; i < n; i++) if (i !== base) remaining[at++] = i;
+            var sorted = new Int32Array(n);
+            sorted[0] = base;
+            var last = base;
+            var sum = 0;
+            var remainingCount = remaining.length;
+            for (var step = 1; step < n; step++) {
+                var bestIndex = 0;
+                var bestDistance = Infinity;
+                for (i = 0; i < remainingCount; i++) {
+                    var currentDistance = distance(last, remaining[i]);
+                    if (currentDistance < bestDistance) {
+                        bestDistance = currentDistance;
+                        bestIndex = i;
+                    }
+                }
+                sum += bestDistance;
+                last = remaining[bestIndex];
+                sorted[step] = last;
+                for (i = bestIndex; i + 1 < remainingCount; i++) remaining[i] = remaining[i + 1];
+                remainingCount--;
+            }
+            if (sum < bestSum) {
+                bestSum = sum;
+                best = sorted;
+            }
+        }
+        var out = new Array(n);
+        for (i = 0; i < n; i++) out[i] = colors[best[i]];
+        return out;
+    }
+
+    function stegosuiteGifShuffle(input, password) {
+        var table = stegosuiteGifColors(input);
+        var randomTable = stegosuiteShuffle(stegosuiteSortColors(table), stegosuitePasswordRandom(password));
+        var n = table.length;
+        var positions = new Map();
+        for (var i = 0; i < n; i++) positions.set(table[i], i);
+        var number = 0n;
+        for (i = 0; i < n - 1; i++) {
+            var color = randomTable[i];
+            var pos = positions.get(color);
+            number = number * BigInt(n - i) + BigInt(pos);
+            for (var j = i + 1; j < n; j++) {
+                var other = randomTable[j];
+                var otherPos = positions.get(other);
+                if (otherPos > pos) positions.set(other, otherPos - 1);
+            }
+        }
+        var bytes = stegosuiteBigIntBytes(number);
+        if (!bytes.length || bytes[0] !== 1) {
+            fail("The GIF palette does not decode to a StegoSuite payload; the password may be wrong, or this may be a sorted-colour-table carrier rather than GIFShuffle.");
+        }
+        var payload = bytes.subarray(1);
+        if (payload.length < 3) fail("The GIF palette payload is too short to contain a StegoSuite length header.");
+        var total = (payload[0] << 16) | (payload[1] << 8) | payload[2];
+        if (total < 3 || total > payload.length || total - 3 > MAX_OUTPUT) {
+            fail("The GIF palette payload's StegoSuite length header is invalid; the password may be wrong.");
+        }
+        return stegosuiteDecodePayload(payload.subarray(3, total), password);
+    }
+
+    function stegosuiteF5Random(password) {
+        var sum = 0;
+        var text = password == null ? "" : String(password);
+        for (var i = 0; i < text.length; i++) sum += text.charCodeAt(i);
+        var random = javaRandom(BigInt(sum));
+        function nextByte() {
+            var byte = random.next(32) & 0xff;
+            return byte > 127 ? byte - 256 : byte;
+        }
+        function nextValue(maxValue) {
+            var value = nextByte() | (nextByte() << 8) | (nextByte() << 16) | (nextByte() << 24);
+            var result = value % maxValue;
+            if (result < 0) result += maxValue;
+            return result;
+        }
+        return {nextByte: nextByte, nextValue: nextValue};
+    }
+
+    function stegosuiteF5Permutation(size, random) {
+        var shuffled = new Int32Array(size);
+        for (var i = 0; i < size; i++) shuffled[i] = i;
+        var maxRandom = size;
+        for (i = 0; i < size; i++) {
+            var randomIndex = random.nextValue(maxRandom--);
+            var swap = shuffled[randomIndex];
+            shuffled[randomIndex] = shuffled[maxRandom];
+            shuffled[maxRandom] = swap;
+        }
+        return shuffled;
+    }
+
+    function stegosuiteF5FromCoefficients(coefficients, password) {
+        var size = coefficients.length;
+        if (!size) fail("StegoSuite's F5 carrier needs a JPEG with DCT coefficients.");
+        var random = stegosuiteF5Random(password);
+        var permutation = stegosuiteF5Permutation(size, random);
+        var header = 0, bits = 0, pos = 0;
+        while (bits < 32) {
+            if (pos >= size) fail("This JPEG ran out of coefficients before completing StegoSuite's F5 header; it may not be a StegoSuite carrier, or the password may be wrong.");
+            var index = permutation[pos++];
+            if ((index & 63) === 0) continue;
+            var value = coefficients[index] | 0;
+            if (value === 0) continue;
+            header |= (value > 0 ? value & 1 : 1 - (value & 1)) << bits;
+            bits++;
+        }
+        header ^= random.nextByte();
+        header ^= random.nextByte() << 8;
+        header ^= random.nextByte() << 16;
+        header ^= random.nextByte() << 24;
+        var k = (header >> 24) % 32;
+        if (k < 0) k += 32;
+        if (k > 7) fail("This JPEG does not contain a readable StegoSuite F5 header (matrix parameter " + k + "); it may not be a StegoSuite carrier, or the password may be wrong.");
+        var length = header & 0x007fffff;
+        if (length <= 0) fail("This JPEG has no StegoSuite F5 payload: the header's length field is zero.");
+        if (length > MAX_OUTPUT) fail("The StegoSuite F5 payload is larger than this page will decode.");
+        if (length > size) fail("The StegoSuite F5 header claims " + length + " bytes, more than this JPEG's coefficients can carry.");
+        var output = new Uint8Array(length);
+        var outAt = 0;
+        var current = 0;
+        var available = 0;
+        var n = k === 0 ? 0 : (1 << k) - 1;
+        function outputByte(value) {
+            current |= value << available;
+            if (++available === 8) {
+                current ^= random.nextByte() & 0xff;
+                output[outAt++] = current & 0xff;
+                current = 0;
+                available = 0;
+            }
+        }
+        if (n > 0) {
+            var startOfN = pos;
+            while (outAt < length) {
+                var hash = 0;
+                var code = 1;
+                while (code <= n) {
+                    if (startOfN >= size) fail("The JPEG ended before the whole StegoSuite F5 payload was recovered (the header claims " + length + " bytes).");
+                    var at = permutation[startOfN++];
+                    if ((at & 63) === 0) continue;
+                    var coefficient = coefficients[at] | 0;
+                    if (coefficient === 0) continue;
+                    if ((coefficient > 0 ? coefficient & 1 : 1 - (coefficient & 1)) === 1) hash ^= code;
+                    code++;
+                }
+                for (var j = 0; j < k && outAt < length; j++) outputByte((hash >> j) & 1);
+            }
+        } else {
+            while (outAt < length) {
+                if (pos >= size) fail("The JPEG ended before the whole StegoSuite F5 payload was recovered (the header claims " + length + " bytes).");
+                var index2 = permutation[pos++];
+                if ((index2 & 63) === 0) continue;
+                var value2 = coefficients[index2] | 0;
+                if (value2 === 0) continue;
+                outputByte(value2 > 0 ? value2 & 1 : 1 - (value2 & 1));
+            }
+        }
+        return output;
+    }
+
+    function stegosuiteF5FromJpeg(input, password) {
+        var bytes = toBytes(input);
+        if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+            fail("StegoSuite's F5 carrier needs a JPEG file (no SOI marker).");
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            fail("Could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
+        }
+        return stegosuiteF5FromCoefficients(f5Coefficients(decoded), password);
+    }
+
+    async function stegosuiteDecodePayload(payload, password) {
+        if (payload.length < 16) fail("The StegoSuite payload is too short to contain a salt and ciphertext.");
+        var salt = payload.subarray(0, 16);
+        var cipher = payload.subarray(16);
+        var key;
+        try {
+            key = await pbkdf2Sha1(utf8Encode(password == null ? "" : String(password)), salt, 65536, 32);
+        } catch (err) {
+            fail("Could not derive the StegoSuite key: " + (err && err.message ? err.message : err));
+        }
+        var plain;
+        try {
+            plain = stegcloakAesCtr(cipher, key, new Uint8Array(16));
+        } catch (err) {
+            fail("Could not decrypt the StegoSuite payload. Check the password.");
+        }
+        var packed;
+        try {
+            if (typeof DecompressionStream !== "function") fail("This browser cannot decompress the StegoSuite payload (DecompressionStream is missing).");
+            var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream("deflate"));
+            packed = new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch (err) {
+            fail("Could not decompress the StegoSuite payload. Check the password.");
+        }
+        var files = [];
+        var messageCount = 0;
+        var at = 0;
+        while (at < packed.length) {
+            if (at + 5 > packed.length) fail("The StegoSuite block stream is truncated.");
+            var type = packed[at];
+            var size = readBE32(packed, at + 1);
+            if (at + 5 + size > packed.length) fail("The StegoSuite block stream is truncated.");
+            var block = packed.subarray(at + 5, at + 5 + size);
+            at += 5 + size;
+            if (type === 2) {
+                var message = utf8Decode(block);
+                var name = messageCount === 0 ? "message.txt" : "message-" + (messageCount + 1) + ".txt";
+                messageCount++;
+                files = files.concat(toNamedFile(utf8Encode(message), name, "message.txt"));
+            } else if (type === 1) {
+                if (block.length < 4) fail("The StegoSuite file block is truncated.");
+                var nameLength = readBE32(block, 0);
+                if (4 + nameLength > block.length) fail("The StegoSuite file name is truncated.");
+                var fileName = utf8Decode(block.subarray(4, 4 + nameLength));
+                files = files.concat(toNamedFile(block.subarray(4 + nameLength), fileName, "file.bin"));
+            } else {
+                fail("The StegoSuite payload contains an unknown block type (" + type + ").");
+            }
+        }
+        if (!files.length) fail("The StegoSuite payload contains no message or files.");
+        return files;
+    }
+
+    async function stegosuiteExtract(input, carrier, password) {
+        var bytes = toBytes(input);
+        var kind = String(carrier == null ? "Auto" : carrier);
+        if (kind === "Auto") {
+            if (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) kind = "BMP";
+            else if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) kind = "PNG";
+            else if (bytes.length > 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) kind = "GIF";
+            else if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) kind = "JPEG";
+            else fail("Auto could not identify a BMP, PNG, GIF or JPEG StegoSuite carrier.");
+        }
+        if (kind === "BMP" || kind === "PNG") return stegosuiteLsbExtract(bytes, password, kind);
+        if (kind === "GIF") return stegosuiteGifShuffle(bytes, password);
+        if (kind === "JPEG") {
+            var payload = stegosuiteF5FromJpeg(bytes, password);
+            if (payload.length < 3) fail("The StegoSuite F5 payload is too short to contain a length header.");
+            var total = (payload[0] << 16) | (payload[1] << 8) | payload[2];
+            if (total < 3 || total > payload.length) fail("The StegoSuite F5 length header is invalid.");
+            return stegosuiteDecodePayload(payload.subarray(3, total), password);
+        }
+        fail("Choose Auto, BMP, PNG, GIF or JPEG as the StegoSuite carrier.");
+    }
+
+    // HStego 0.6.1 writes HS2 carriers as PNG, PGM or JPEG. TIFF is the fourth
+    // spatial format the vendor can write, but the worker has no TIFF decoder;
+    // Phase 5 decided not to add one just for this operation.
+    function hstegoCarrierKind(bytes) {
+        if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
+            bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d &&
+            bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "PNG";
+        if (bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x35 || bytes[1] === 0x32)) return "PGM";
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "JPEG";
+        if (bytes.length >= 4 &&
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) return "TIFF";
+        return "";
+    }
+
+    async function hstegoExtract(input, carrier, password) {
+        if (typeof CF_HSTEGO === "undefined" || !CF_HSTEGO ||
+            typeof CF_HSTEGO.extractSpatial !== "function" ||
+            typeof CF_HSTEGO.extractJpeg !== "function") {
+            fail("HStego 0.6.1: the HStego decoder is not loaded.");
+        }
+        var bytes = toBytes(input);
+        var selected = String(carrier == null ? "Auto" : carrier).trim().toUpperCase();
+        var detected = hstegoCarrierKind(bytes);
+        if (!selected || selected === "AUTO") {
+            if (detected === "TIFF") {
+                fail("HStego 0.6.1: TIFF carriers are not supported (the browser worker has no TIFF decoder); use a PNG, PGM or JPEG carrier.");
+            }
+            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM or JPEG carrier.");
+            selected = detected;
+        }
+        if (selected === "PNG" && detected !== "PNG") {
+            fail("HStego 0.6.1: the Carrier option is PNG, but this file is not a PNG image.");
+        }
+        if (selected === "PGM" && detected !== "PGM") {
+            fail("HStego 0.6.1: the Carrier option is PGM, but this file is not a PGM image.");
+        }
+        if (selected === "JPEG" && detected !== "JPEG") {
+            fail("HStego 0.6.1: the Carrier option is JPEG, but this file is not a JPEG image.");
+        }
+        if (selected !== "PNG" && selected !== "PGM" && selected !== "JPEG") {
+            fail("HStego 0.6.1: choose Auto, PNG, PGM or JPEG as the carrier.");
+        }
+        var result = selected === "JPEG"
+            ? await CF_HSTEGO.extractJpeg(bytes, password)
+            : await CF_HSTEGO.extractSpatial(bytes, password);
+        return toNamedFile(result.data, "hstego.payload.bin", "hstego.payload.bin");
+    }
+
     return {
         toBytes: toBytes,
+        extractHStego: hstegoExtract,
         md5: md5,
         desDecryptBlock: desDecryptBlock,
         desEncryptBlock: desEncryptBlock,
@@ -10758,6 +11356,7 @@ var CF_STEGO = (function () {
         steghideSaferSk128Decrypt: steghideSaferSk128Decrypt,
         steghidePanamaDecrypt: steghidePanamaDecrypt,
         aesExpandKeySize: aesExpandKeySize,
+        aesEncryptBlock: aesEncryptBlock,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,
         extractSilentEye: silentEyeExtract,
@@ -10804,7 +11403,1775 @@ var CF_STEGO = (function () {
         aesDecryptBlock: aesDecryptBlock,
         stegoshareKey: stegoshareKey,
         stegoshareReadImage: stegoshareReadImage,
-        stegoshareAssemble: stegoshareAssemble
+        stegoshareAssemble: stegoshareAssemble,
+        stegosuiteSeed: stegosuiteSeed,
+        stegosuitePasswordRandom: stegosuitePasswordRandom,
+        stegosuiteBmpRgba: stegosuiteBmpRgba,
+        stegosuiteHomogeneousPoints: stegosuiteHomogeneousPoints,
+        stegosuitePointOrder: stegosuitePointOrder,
+        stegosuiteReadBitstream: stegosuiteReadBitstream,
+        stegosuiteSortColors: stegosuiteSortColors,
+        stegosuiteCiede2000: stegosuiteCiede2000,
+        stegosuiteGifColors: stegosuiteGifColors,
+        stegosuiteGifShuffle: stegosuiteGifShuffle,
+        stegosuiteF5Random: stegosuiteF5Random,
+        stegosuiteF5Permutation: stegosuiteF5Permutation,
+        stegosuiteF5FromCoefficients: stegosuiteF5FromCoefficients,
+        stegosuiteF5FromJpeg: stegosuiteF5FromJpeg,
+        stegosuiteDecodePayload: stegosuiteDecodePayload,
+        extractStegoSuite: stegosuiteExtract
+    };
+})();
+
+/* HStego 0.6.1 STC parity-check matrix table --------------------------------
+ * Verbatim `u32 mats[]` from src/common.cpp at commit
+ * bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a (MIT, HStego by Daniel Lerch).
+ *
+ * Layout: 6 heights (7-12) x 20 width slots (1-20) x 20 columns. Each entry is
+ * a 12-bit column mask stored as three lowercase hex digits, in the same order
+ * as the C array. getMatrix() reads `width` entries starting at
+ * (height - 7) * 400 + (width - 1) * 20.
+ */
+var CF_HSTEGO_MATRIX_HEX =
+    "00000000000000000000000000000000000000000000000000000000000006d047000000000000000000000000000000" +
+    "00000000000000000000000006d04f05300000000000000000000000000000000000000000000000000005907f063045" +
+    "00000000000000000000000000000000000000000000000005f04b07904706d000000000000000000000000000000000" +
+    "00000000000004707507f04b05906d00000000000000000000000000000000000000000006f05307f06104d075059000" +
+    "00000000000000000000000000000000000007106f05705d06304907507b000000000000000000000000000000000000" +
+    "05906107305104d07505707f07b00000000000000000000000000000000005f06b06d04f07504307907b067051000000" +
+    "00000000000000000000000007504706d04f06507307b05104d05f05700000000000000000000000000007704905107d" +
+    "07b06706307f06d04505906b00000000000000000000000005707f07505106104306505d06906d04b07307b000000000" +
+    "00000000000005d06b07305f07905104b06306f05504f07706904100000000000000000007b05504f05707f04107305d" +
+    "06506f04907706906305b00000000000000007f06307906f04706d06707507104106905706504b05d07b000000000000" +
+    "05905d06f07506707f04d05f05506904304507107b06304b07700000000004106304d05506505b07d06707f06f04505d" +
+    "04b05f07707106907300000005b07504d06b06507f07305305507706907105d04706f07906104905100005f06f075053" +
+    "06104b05707f05505d06907304d06506305904707904307b000000000000000000000000000000000000000000000000" +
+    "0000000000000f709500000000000000000000000000000000000000000000000000000008f0bb0e9000000000000000" +
+    "0000000000000000000000000000000000000eb08d0a10cf000000000000000000000000000000000000000000000000" +
+    "0db0b90970ff0c50000000000000000000000000000000000000000000000fb09f0d90a70dd085000000000000000000" +
+    "0000000000000000000000000c908f0e70fb0bd0a909b00000000000000000000000000000000000000008f0f50b10fd" +
+    "0d90a309b0c50000000000000000000000000000000000000e90910db0b90e70d70ad0810f3000000000000000000000" +
+    "00000000000008b0c90b10a70d50fd0e30c70b909f0000000000000000000000000000000b70910df0c70f508b0bb09d" +
+    "0d90ed0a30000000000000000000000000000df0910890db0c50f30f70bd0870b50cf0eb000000000000000000000000" +
+    "0e50cd0ed0bb0870f10b70a30970f30d508909f0000000000000000000000cd0a50ef0d30e70f70850e30db0bd0f90b9" +
+    "0950810000000000000000000830d50ff0cf0e30dd0ad0b90c50930eb0f70d908f0e50000000000000000f708b09d0df" +
+    "0bb0930b10f90a50990a10e30ed0ff0cf0c50000000000000cd08b0ef0b70930bb0f90e10fd0a30ad0e90d109f0ff095" +
+    "0c50000000000b10ad0c30890d30f90bf0870af09b0e50d70cb0e10f70ed0dd0e300000009f0bd0c30a30ff0930db0f7" +
+    "0e709d08b0ad0b90c50cf0f50c10f10e90000eb0b30db0fd0f10830d50e70f70df0c90c10bf0f90910ed09b0a508d0ad" +
+    "0000000000000000000000000000000000000000000000000000000000001531e9000000000000000000000000000000" +
+    "0000000000000000000000001d51b917b0000000000000000000000000000000000000000000000000001731b71151df" +
+    "00000000000000000000000000000000000000000000000019d1e91bb147165000000000000000000000000000000000" +
+    "0000000000001fd1c516b1991a912f0000000000000000000000000000000000000000001791511bb1e71d31a512b000" +
+    "0000000000000000000000000000000000001f115d11718b16d1ab18f129000000000000000000000000000000000000" +
+    "1b317518b1fb1b914511712113f00000000000000000000000000000000012d17b1fd19b1251d31c71051571bf000000" +
+    "00000000000000000000000016f1211bd18d1eb11717513b1b31d91470000000000000000000000000001d117b13f113" +
+    "1251971751ab1bd1f115b1a10000000000000000000000001d919110b13716715b14d1b919517d1f11cf10d000000000" +
+    "0000000000001d311b19512f10d1511811b91ff1691c71631611370000000000000000001e913710311f1bd1d71a3159" +
+    "12118719519b1731c914b0000000000000001ed1ab1311351531bf17d14f1431a71c51c91bb139173161000000000000" +
+    "10f12d1e319117116f1b314913f1d91b91eb1451c718515513d00000000014d1371fd13f1871b91171d31071e7189195" +
+    "1d912f1611511c316d00000012d1dd1691bd1f916b17711510f1611511f71c916511f1431b31591f100011916919d11f" +
+    "1db1671e315f1511a91c51a712d13514b1f31fb1151771d7000000000000000000000000000000000000000000000000" +
+    "0000000000002073750000000000000000000000000000000000000000000000000000002433af30d000000000000000" +
+    "0000000000000000000000000000000000002ad2973b3325000000000000000000000000000000000000000000000000" +
+    "3bf2d92a726134b0000000000000000000000000000000000000000000003bf3cd3192eb23d293000000000000000000" +
+    "00000000000000000000000027722f3ff3252c53913d300000000000000000000000000000000000000025f3632db3f5" +
+    "2713cd33939d0000000000000000000000000000000000002e72d73533c132d25d20f233363000000000000000000000" +
+    "00000000000035f3993af20b28d3c92332552f126d0000000000000000000000000000002d92eb38534732f3a7309281" +
+    "3f325b3cd00000000000000000000000000024533f29336d30d3a13eb3fd28f2d93d7263000000000000000000000000" +
+    "3693f535b3772432b930139f2a72ab38f2f12dd0000000000000000000003df2ff34d3d139b26127930121533d35b2f7" +
+    "2af29100000000000000000030d2972db33d3533ad2593e52cf2a33b33ab29122528700000000000000026b36f2a9259" +
+    "3f731d2e13493473653a33152ff22333727b00000000000035723724f3fb2e93b130129f32331f39d2bd20528d3752db" +
+    "24500000000037728331126338929d2bf3f923f2fb2713652db35d34f3ad3a52410000003633df3fd2c52572e53a5399" +
+    "26b3153bd3173c920d24f2fb2912ab33d0003f13eb3852cb2833233253cf29b26b2393012ad2ff35529f37138b3bb20b" +
+    "0000000000000000000000000000000000000000000000000000000000006775d5000000000000000000000000000000" +
+    "0000000000000000000000007435c945f0000000000000000000000000000000000000000000000000005736c97b54eb" +
+    "00000000000000000000000000000000000000000000000053b42b68f6697e5000000000000000000000000000000000" +
+    "0000000000006795336f77fb4495cd00000000000000000000000000000000000000000064b4757397d15e754f4dd000" +
+    "0000000000000000000000000000000000004bf6c55b57e94e379967173b000000000000000000000000000000000000" +
+    "4fb55d7315e565f6c941f7634110000000000000000000000000000000006b345d5df7e94037a75556cb5154d1000000" +
+    "00000000000000000000000044d4674794854ab6d375d5f752d7f178f0000000000000000000000000005594e7711761" +
+    "49f5d74c76f57ed52f4334290000000000000000000000004855db74f55561747d50d6236697b370f6897e7000000000" +
+    "0000000000007895fd46f54f60b6bb5f94534f97576ad47576948900000000000000000074570968b6a344f681679507" +
+    "5b37ff49d72b43d5615e700000000000000077b6d979956f4b574b76759f6b74a16954734cd6ff71d50f000000000000" +
+    "4a979f5bd6c94174cb7c56b56c766b7417ad57d62777349551300000000066975f46954d6074ff6977b772f6ef455539" +
+    "43959b6437f54e14810000007cf42956b7b961377b4c35bd76178d71b52352769d47755171745565f0004e541b72374f" +
+    "64d6df7df4cd6314215817277975d36154ab53b5a968b68f000000000000000000000000000000000000000000000000" +
+    "000000000000d93a7d000000000000000000000000000000000000000000000000000000f19b439d7000000000000000" +
+    "000000000000000000000000000000000000fb3d37bd595d000000000000000000000000000000000000000000000000" +
+    "aa5e77d3f8bba6d0000000000000000000000000000000000000000000009b9c4fa87d19fbdf1b000000000000000000" +
+    "0000000000000000000000009a3859be7f29c35a7be2f000000000000000000000000000000000000000ab3c5b859fbf" +
+    "b97d55ea58fd000000000000000000000000000000000000d73901d258b784fe71dcffc9a3d000000000000000000000" +
+    "000000000000e39ad9ae5935bbbaa9c9db6dd738f3000000000000000000000000000000def93980d8abf418edb37c73" +
+    "997adfa7d000000000000000000000000000fcba37951f47cc3b37e53bddb59b698518fb000000000000000000000000" +
+    "90bbb5e9faa9c2d8f9a19c45cd3f67e1dd11fcf000000000000000000000f7fbfdd31f45e6b9879e5c03851cf7d69bdb" +
+    "ab9a47000000000000000000bcfd1583f951f43f77d61ed9857a6fa4dba1bb7c238e5000000000000000a99a87d779e9" +
+    "a7deabf71f3dc79c23967d9d831c1385b8d5000000000000bf9fdbafdbe3b21d95c85d35abbc83f61e13e29de7ef78c3" +
+    "927000000000f9fc6fa9d903837d19ac99ed947917ccda2ff1bbdd8738d5e41b710000009ef96ff1be7dc59941ff789d" +
+    "ec99d3855b61f65d2ba2dcc5d39bd1913000b7bad7e4f96da0d89deeddb9a8bd339afa6793f9d5bd3c81c69cd1fe5815";
+
+/* CipherFlow HStego spatial image decoder ------------------------------------
+ * HStego 0.6.1 spatial carriers are 8-bit PNG or PGM images. This decoder reads
+ * the samples directly instead of going through the browser canvas, so the RGB
+ * bytes are exactly the ones HStego embedded into: no premultiplication, no
+ * colour management and no silent 16-bit truncation. Alpha is read and ignored,
+ * matching HStego, which uses the first three channels of an RGBA carrier.
+ *
+ * Plain, import-free script so it can be concatenated into the generated
+ * CipherFlowStego worker module ahead of hstego.js.
+ */
+var CF_HSTEGO_IMAGE = (function () {
+    "use strict";
+
+    var MAX_IMAGE_PIXELS = 50000000;
+    var MAX_INFLATED_BYTES = 200 * 1024 * 1024;
+
+    function fail(message) {
+        throw new Error("HStego 0.6.1: " + message);
+    }
+
+    function toBytes(input) {
+        if (input instanceof Uint8Array) return input;
+        if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(input)) {
+            return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+        }
+        if (typeof ArrayBuffer !== "undefined" && input instanceof ArrayBuffer) return new Uint8Array(input);
+        fail("expected binary image data.");
+    }
+
+    function readU32(bytes, at) {
+        return ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+    }
+
+    function chunkType(bytes, at) {
+        return String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    }
+
+    function isSpace(byte) {
+        return byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d || byte === 0x0b || byte === 0x0c;
+    }
+
+    async function inflate(bytes) {
+        if (typeof DecompressionStream !== "function") {
+            fail("this browser cannot decompress PNG data (DecompressionStream is missing).");
+        }
+        var reader;
+        try {
+            reader = new Blob([bytes]).stream()
+                .pipeThrough(new DecompressionStream("deflate"))
+                .getReader();
+        } catch (err) {
+            fail("could not start PNG decompression: " + (err && err.message ? err.message : err));
+        }
+        var chunks = [];
+        var total = 0;
+        try {
+            for (;;) {
+                var step = await reader.read();
+                if (step.done) break;
+                total += step.value.length;
+                if (total > MAX_INFLATED_BYTES) {
+                    try { await reader.cancel(); } catch (ignored) { /* already closed */ }
+                    fail("the PNG expands beyond the 200 MiB safety limit.");
+                }
+                chunks.push(step.value);
+            }
+        } catch (err) {
+            if (err && err.message && err.message.indexOf("HStego") === 0) throw err;
+            fail("the PNG image data is not a valid zlib stream: " + (err && err.message ? err.message : err));
+        }
+        var out = new Uint8Array(total);
+        var at = 0;
+        for (var i = 0; i < chunks.length; i++) {
+            out.set(chunks[i], at);
+            at += chunks[i].length;
+        }
+        return out;
+    }
+
+    function paeth(left, up, upLeft) {
+        var p = left + up - upLeft;
+        var pa = Math.abs(p - left);
+        var pb = Math.abs(p - up);
+        var pc = Math.abs(p - upLeft);
+        if (pa <= pb && pa <= pc) return left;
+        if (pb <= pc) return up;
+        return upLeft;
+    }
+
+    function unfilter(data, width, height, bytesPerPixel) {
+        var stride = width * bytesPerPixel;
+        if (data.length < height * (stride + 1)) fail("the PNG pixel data is truncated.");
+        var out = new Uint8Array(stride * height);
+        var prev = new Uint8Array(stride);
+        var at = 0;
+        for (var y = 0; y < height; y++) {
+            var filter = data[at++];
+            var row = out.subarray(y * stride, (y + 1) * stride);
+            for (var x = 0; x < stride; x++) {
+                var raw = data[at++];
+                var left = x >= bytesPerPixel ? row[x - bytesPerPixel] : 0;
+                var up = prev[x];
+                var upLeft = x >= bytesPerPixel ? prev[x - bytesPerPixel] : 0;
+                if (filter === 0) row[x] = raw;
+                else if (filter === 1) row[x] = (raw + left) & 0xff;
+                else if (filter === 2) row[x] = (raw + up) & 0xff;
+                else if (filter === 3) row[x] = (raw + ((left + up) >> 1)) & 0xff;
+                else if (filter === 4) row[x] = (raw + paeth(left, up, upLeft)) & 0xff;
+                else fail("unknown PNG filter type " + filter + ".");
+            }
+            prev = row;
+        }
+        return out;
+    }
+
+    async function decodePng(bytes) {
+        if (bytes.length < 33) fail("the PNG is truncated.");
+        if (readU32(bytes, 8) !== 13 || chunkType(bytes, 12) !== "IHDR") {
+            fail("the PNG does not start with a valid IHDR chunk.");
+        }
+        var width = readU32(bytes, 16);
+        var height = readU32(bytes, 20);
+        var depth = bytes[24];
+        var colorType = bytes[25];
+        if (!width || !height) fail("the PNG has no pixels.");
+        if (width * height > MAX_IMAGE_PIXELS) {
+            fail("the image has more than HStego's 50 million pixel limit.");
+        }
+        if (depth !== 8) {
+            fail("only 8-bit PNG carriers are supported (HStego 0.6.1 spatial carriers are 8-bit); this PNG is " + depth + "-bit.");
+        }
+        if (bytes[26] !== 0 || bytes[27] !== 0) {
+            fail("the PNG uses an unsupported compression or filter method.");
+        }
+        if (bytes[28] !== 0) {
+            fail("interlaced PNG carriers are not supported; save the carrier without interlacing.");
+        }
+
+        var channels;
+        var hasAlpha;
+        if (colorType === 0) {
+            channels = 1;
+            hasAlpha = false;
+        } else if (colorType === 4) {
+            channels = 1;
+            hasAlpha = true;
+        } else if (colorType === 2) {
+            channels = 3;
+            hasAlpha = false;
+        } else if (colorType === 6) {
+            channels = 3;
+            hasAlpha = true;
+        } else if (colorType === 3) {
+            fail("palette PNG carriers are not supported; save the carrier as 8-bit grayscale or RGB.");
+        } else {
+            fail("unsupported PNG color type " + colorType + ".");
+        }
+
+        var idat = [];
+        var at = 8;
+        var sawEnd = false;
+        while (at + 12 <= bytes.length) {
+            var length = readU32(bytes, at);
+            var type = chunkType(bytes, at + 4);
+            var start = at + 8;
+            var end = start + length;
+            if (end + 4 > bytes.length) fail("the PNG chunk " + type + " is truncated.");
+            if (type === "IDAT") {
+                idat.push(bytes.subarray(start, end));
+            } else if (type === "IEND") {
+                sawEnd = true;
+                break;
+            } else if (type === "PLTE") {
+                fail("palette PNG carriers are not supported; save the carrier as 8-bit grayscale or RGB.");
+            }
+            at = end + 4;
+        }
+        if (!idat.length) fail("the PNG has no image data.");
+        if (!sawEnd) fail("the PNG is missing its IEND chunk.");
+
+        var compressedLength = 0;
+        for (var i = 0; i < idat.length; i++) compressedLength += idat[i].length;
+        var compressed = new Uint8Array(compressedLength);
+        at = 0;
+        for (i = 0; i < idat.length; i++) {
+            compressed.set(idat[i], at);
+            at += idat[i].length;
+        }
+
+        var bytesPerPixel = channels + (hasAlpha ? 1 : 0);
+        var raw = unfilter(await inflate(compressed), width, height, bytesPerPixel);
+        var pixels = width * height;
+        var planes = [];
+        if (channels === 1) {
+            if (!hasAlpha) {
+                planes.push(raw);
+            } else {
+                var gray = new Uint8Array(pixels);
+                for (i = 0; i < pixels; i++) gray[i] = raw[i * 2];
+                planes.push(gray);
+            }
+        } else {
+            var red = new Uint8Array(pixels);
+            var green = new Uint8Array(pixels);
+            var blue = new Uint8Array(pixels);
+            var step = hasAlpha ? 4 : 3;
+            for (i = 0; i < pixels; i++) {
+                red[i] = raw[i * step];
+                green[i] = raw[i * step + 1];
+                blue[i] = raw[i * step + 2];
+            }
+            planes.push(red, green, blue);
+        }
+        return {format: "PNG", width: width, height: height, planes: planes};
+    }
+
+    function pgmToken(bytes, state) {
+        var at = state.at;
+        for (;;) {
+            while (at < bytes.length && isSpace(bytes[at])) at++;
+            if (at < bytes.length && bytes[at] === 0x23) {
+                while (at < bytes.length && bytes[at] !== 0x0a) at++;
+                continue;
+            }
+            break;
+        }
+        if (at >= bytes.length) fail("the PGM header is truncated.");
+        var start = at;
+        while (at < bytes.length && !isSpace(bytes[at])) at++;
+        // A hostile header can make this token arbitrarily long. Reject it
+        // before building the string, and never spread it into fromCharCode.
+        if (at - start > 32) fail("a PGM header field is too long.");
+        state.at = at;
+        var token = "";
+        for (var i = start; i < at; i++) token += String.fromCharCode(bytes[i]);
+        return token;
+    }
+
+    function pgmNumber(bytes, state, label) {
+        var token = pgmToken(bytes, state);
+        if (!/^[0-9]+$/.test(token)) fail("the PGM " + label + " is not a number.");
+        var value = parseInt(token, 10);
+        if (!Number.isSafeInteger(value)) fail("the PGM " + label + " is too large.");
+        return value;
+    }
+
+    function decodePgm(bytes) {
+        var state = {at: 0};
+        var magic = pgmToken(bytes, state);
+        if (magic !== "P5" && magic !== "P2") fail("the file does not start with a PGM header.");
+        var width = pgmNumber(bytes, state, "width");
+        var height = pgmNumber(bytes, state, "height");
+        var maxval = pgmNumber(bytes, state, "maximum value");
+        if (!width || !height) fail("the PGM has no pixels.");
+        if (width * height > MAX_IMAGE_PIXELS) {
+            fail("the image has more than HStego's 50 million pixel limit.");
+        }
+        if (maxval < 1 || maxval > 255) {
+            fail("only 8-bit PGM carriers are supported (maxval 1-255); this PGM declares maxval " + maxval + ".");
+        }
+
+        var pixels = width * height;
+        var data = new Uint8Array(pixels);
+        var at = state.at;
+        if (magic === "P5") {
+            if (at >= bytes.length) fail("the PGM pixel data is missing.");
+            if (bytes[at] === 13 && at + 1 < bytes.length && bytes[at + 1] === 10) at += 2;
+            else at += 1;
+            if (bytes.length - at < pixels) fail("the PGM pixel data is truncated.");
+            data.set(bytes.subarray(at, at + pixels));
+        } else {
+            for (var i = 0; i < pixels; i++) {
+                var value = pgmNumber(bytes, state, "sample");
+                if (value > maxval) fail("a PGM sample exceeds the declared maximum value.");
+                data[i] = value;
+            }
+        }
+        return {format: "PGM", width: width, height: height, planes: [data]};
+    }
+
+    async function decodeSpatial(input) {
+        var bytes = toBytes(input);
+        if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
+            bytes[2] === 0x4e && bytes[3] === 0x47) {
+            return await decodePng(bytes);
+        }
+        if (bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x35 || bytes[1] === 0x32)) {
+            return decodePgm(bytes);
+        }
+        if (bytes.length >= 4 &&
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) {
+            fail("TIFF carriers are not supported (the browser worker has no TIFF decoder); save the carrier as PNG or PGM.");
+        }
+        fail("the carrier is not a PNG or PGM image.");
+    }
+
+    return {decodeSpatial: decodeSpatial};
+})();
+
+/* HStego reusable-memory scrypt wrapper --------------------------------------
+ * Vendored from the Phase 0 prototype built with hash-wasm 4.12.0 (MIT).
+ * The embedded scrypt WASM module is hash-wasm's; the wrapper reuses one
+ * 268,438,528-byte working area for HStego's three N=2^18, r=8, p=1 keys.
+ * This is a plain script because it is concatenated into the worker module.
+ */
+var CF_HSTEGO_SCRYPT_BUNDLE = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // reusable-wasm.ts
+  var reusable_wasm_exports = {};
+  __export(reusable_wasm_exports, {
+    createReusableScrypt: () => createReusableScrypt
+  });
+
+  // scrypt.wasm.json
+  var scrypt_wasm_default = { name: "scrypt", data: "AGFzbQEAAAABGwVgAX8Bf2AAAX9gBH9/f38AYAF/AGADf39/AAMGBQABAgMEBQYBAQKAgAIGCAF/AUGQiAQLBzkEBm1lbW9yeQIAEkhhc2hfU2V0TWVtb3J5U2l6ZQAADkhhc2hfR2V0QnVmZmVyAAEGc2NyeXB0AAQK7iYFWAECf0EAIQECQCAAQQAoAogIIgJGDQACQCAAIAJrIgBBEHYgAEGAgHxxIABJaiIAQABBf0cNAEH/AcAPC0EAIQFBAEEAKQOICCAAQRB0rXw3A4gICyABwAtwAQJ/AkBBACgCgAgiAA0AQQA/AEEQdCIANgKACEEAKAKICCIBQYCAIEYNAAJAQYCAICABayIAQRB2IABBgIB8cSAASWoiAEAAQX9HDQBBAA8LQQBBACkDiAggAEEQdK18NwOICEEAKAKACCEACyAAC6QFAQN/IAIgA0EHdCAAakFAaiIEKQMANwMAIAIgBCkDCDcDCCACIAQpAxA3AxAgAiAEKQMYNwMYIAIgBCkDIDcDICACIAQpAyg3AyggAiAEKQMwNwMwIAIgBCkDODcDOAJAIANFDQAgA0EBdCEFIANBBnQhBkEAIQMDQCACIAIpAwAgACkDAIU3AwAgAiACKQMIIABBCGopAwCFNwMIIAIgAikDECAAQRBqKQMAhTcDECACIAIpAxggAEEYaikDAIU3AxggAiACKQMgIABBIGopAwCFNwMgIAIgAikDKCAAQShqKQMAhTcDKCACIAIpAzAgAEEwaikDAIU3AzAgAiACKQM4IABBOGopAwCFNwM4IAIQAyABIAIpAwA3AwAgAUEIaiACKQMINwMAIAFBEGogAikDEDcDACABQRhqIAIpAxg3AwAgAUEgaiACKQMgNwMAIAFBKGogAikDKDcDACABQTBqIAIpAzA3AwAgAUE4aiACKQM4NwMAIAIgAikDACAAQcAAaikDAIU3AwAgAiACKQMIIABByABqKQMAhTcDCCACIAIpAxAgAEHQAGopAwCFNwMQIAIgAikDGCAAQdgAaikDAIU3AxggAiACKQMgIABB4ABqKQMAhTcDICACIAIpAyggAEHoAGopAwCFNwMoIAIgAikDMCAAQfAAaikDAIU3AzAgAiACKQM4IABB+ABqKQMAhTcDOCACEAMgASAGaiIEIAIpAwA3AwAgBEEIaiACKQMINwMAIARBEGogAikDEDcDACAEQRhqIAIpAxg3AwAgBEEgaiACKQMgNwMAIARBKGogAikDKDcDACAEQTBqIAIpAzA3AwAgBEE4aiACKQM4NwMAIABBgAFqIQAgAUHAAGohASADQQJqIgMgBUkNAAsLC7oNCAF+AX8BfgF/AX4BfwF+En8gACAAKAIEIAApAygiAUIgiKciAiAAKQM4IgNCIIinIgRqQQd3IAApAwgiBUIgiKdzIgYgBGpBCXcgACkDGCIHQiCIp3MiCCAGakENdyACcyIJIAenIgogAaciC2pBB3cgA6dzIgIgC2pBCXcgBadzIgwgAmpBDXcgCnMiDSAMakESdyALcyIOIAApAwAiAUIgiKciDyAAKQMQIgNCIIinIhBqQQd3IAApAyAiBUIgiKdzIgtqQQd3cyIKIAkgCGpBEncgBHMiESACakEHdyAAKQMwIgenIgkgAaciEmpBB3cgA6dzIgQgEmpBCXcgBadzIhMgBGpBDXcgCXMiFHMiCSARakEJdyALIBBqQQl3IAdCIIincyIVcyIWIAlqQQ13IAJzIhcgFmpBEncgEXMiEWpBB3cgBiAUIBNqQRJ3IBJzIhJqQQd3IBUgC2pBDXcgD3MiFHMiAiASakEJdyAMcyIPIAJqQQ13IAZzIhhzIgYgEWpBCXcgCCANIBQgFWpBEncgEHMiECAEakEHd3MiDCAQakEJd3MiCHMiFSAGakENdyAKcyIUIAwgCiAOakEJdyATcyITIApqQQ13IAtzIhkgE2pBEncgDnMiCmpBB3cgF3MiCyAKakEJdyAPcyIOIAtqQQ13IAxzIhcgDmpBEncgCnMiDSACIAggDGpBDXcgBHMiDCAIakESdyAQcyIIakEHdyAZcyIKakEHd3MiBCAUIBVqQRJ3IBFzIhAgC2pBB3cgCSAYIA9qQRJ3IBJzIhFqQQd3IAxzIgwgEWpBCXcgE3MiEiAMakENdyAJcyIPcyIJIBBqQQl3IAogCGpBCXcgFnMiE3MiFiAJakENdyALcyIUIBZqQRJ3IBBzIhBqQQd3IAYgDyASakESdyARcyIRakEHdyATIApqQQ13IAJzIgtzIgIgEWpBCXcgDnMiDiACakENdyAGcyIYcyIGIBBqQQl3IBUgFyALIBNqQRJ3IAhzIgggDGpBB3dzIgsgCGpBCXdzIhNzIhUgBmpBDXcgBHMiFyALIAQgDWpBCXcgEnMiEiAEakENdyAKcyIZIBJqQRJ3IA1zIgRqQQd3IBRzIgogBGpBCXcgDnMiDyAKakENdyALcyIUIA9qQRJ3IARzIg0gAiATIAtqQQ13IAxzIgwgE2pBEncgCHMiCGpBB3cgGXMiC2pBB3dzIgQgFyAVakESdyAQcyIQIApqQQd3IAkgGCAOakESdyARcyIOakEHdyAMcyIMIA5qQQl3IBJzIhEgDGpBDXcgCXMiF3MiCSAQakEJdyALIAhqQQl3IBZzIhJzIhMgCWpBDXcgCnMiGCATakESdyAQcyIQakEHdyAGIBcgEWpBEncgDnMiCmpBB3cgEiALakENdyACcyIXcyICIApqQQl3IA9zIg4gAmpBDXcgBnMiFnMiBiAJIBYgDmpBEncgCnMiFmpBB3cgFSAUIBcgEmpBEncgCHMiCCAMakEHd3MiCiAIakEJd3MiEiAKakENdyAMcyIPcyIMIBZqQQl3IAQgDWpBCXcgEXMiEXMiFSAMakENdyAJcyIUIBVqQRJ3IBZzIglqQQd3IAIgDyASakESdyAIcyIIakEHdyARIARqQQ13IAtzIg9zIgsgCGpBCXcgE3MiEyALakENdyACcyIXcyIWajYCBCAAIAAoAgggFiAJakEJdyAKIA8gEWpBEncgDXMiEWpBB3cgGHMiAiARakEJdyAOcyIOcyIPajYCCCAAIAAoAgwgDyAWakENdyAGcyINajYCDCAAIAAoAhAgBiAQakEJdyAScyISIA4gAmpBDXcgCnMiGCAXIBNqQRJ3IAhzIgogDGpBB3dzIgggCmpBCXdzIhYgCGpBDXcgDHMiDGo2AhAgACAAKAIAIA0gD2pBEncgCXNqNgIAIAAgACgCFCAMIBZqQRJ3IApzajYCFCAAIAAoAhggCGo2AhggACAAKAIcIBZqNgIcIAAgACgCICASIAZqQQ13IARzIgkgGCAOakESdyARcyIGIAtqQQd3cyIKIAZqQQl3IBVzIgRqNgIgIAAgACgCJCAEIApqQQ13IAtzIgtqNgIkIAAgACgCKCALIARqQRJ3IAZzajYCKCAAIAAoAiwgCmo2AiwgACAAKAIwIAkgEmpBEncgEHMiBiACakEHdyAUcyILajYCMCAAIAAoAjQgCyAGakEJdyATcyIKajYCNCAAIAAoAjggCiALakENdyACcyICajYCOCAAIAAoAjwgAiAKakESdyAGc2o2AjwLvxIDFX8Bfg5/AkAgAkUNACAAQQd0IgNBQGoiBEEAKAKACCIFIAMgAmwiBmogAyABbGoiByADaiIIaiEJIAAgAkEHdCIKIAFBB3RqIgtsIQwgACALQYABamwhDSAAQQV0IgtBASALQQFLGyILQWBxIQ4gC0EBcSEPIAdBeGohECAHQXBqIREgB0FoaiESIAdBYGohEyAHQVhqIRQgB0FQaiEVIAdBSGohFiAHQUBqIRcgAa1Cf3whGCAEIAdqIRkgByAAQQh0IhpqIRsgACAKQYABamwhHCALQQRJIR1BACEeQQAhHwNAQQAoAoAIIiAgAyAfbGohIQJAIABFDQBBACEiAkAgHQ0AICAgHmohI0EAIQtBACEiA0AgByALaiIEICMgC2oiJCgCADYCACAEQQRqICRBBGooAgA2AgAgBEEIaiAkQQhqKAIANgIAIARBDGogJEEMaigCADYCACALQRBqIQsgDiAiQQRqIiJHDQALCyAPRQ0AIAcgIkECdCILaiAhIAtqKAIANgIACwJAIAFFDQBBACElIBwhIyAGISYDQCAFISQgACEiAkACQCAADQAgGyAXKQMANwMAIBsgFikDADcDCCAbIBUpAwA3AxAgGyAUKQMANwMYIBsgEykDADcDICAbIBIpAwA3AyggGyARKQMANwMwIBsgECkDADcDOAwBCwNAICQgJmoiCyAkIAxqIgQpAwA3AwAgC0EIaiAEQQhqKQMANwMAIAtBEGogBEEQaikDADcDACALQRhqIARBGGopAwA3AwAgC0EgaiAEQSBqKQMANwMAIAtBKGogBEEoaikDADcDACALQTBqIARBMGopAwA3AwAgC0E4aiAEQThqKQMANwMAIAtBwABqIARBwABqKQMANwMAIAtByABqIARByABqKQMANwMAIAtB0ABqIARB0ABqKQMANwMAIAtB2ABqIARB2ABqKQMANwMAIAtB4ABqIARB4ABqKQMANwMAIAtB6ABqIARB6ABqKQMANwMAIAtB8ABqIARB8ABqKQMANwMAIAtB+ABqIARB+ABqKQMANwMAICRBgAFqISQgIkF/aiIiDQALIAcgCCAbIAAQAiAFISQgACEiA0AgJCAjaiILICQgDWoiBCkDADcDACALQQhqIARBCGopAwA3AwAgC0EQaiAEQRBqKQMANwMAIAtBGGogBEEYaikDADcDACALQSBqIARBIGopAwA3AwAgC0EoaiAEQShqKQMANwMAIAtBMGogBEEwaikDADcDACALQThqIARBOGopAwA3AwAgC0HAAGogBEHAAGopAwA3AwAgC0HIAGogBEHIAGopAwA3AwAgC0HQAGogBEHQAGopAwA3AwAgC0HYAGogBEHYAGopAwA3AwAgC0HgAGogBEHgAGopAwA3AwAgC0HoAGogBEHoAGopAwA3AwAgC0HwAGogBEHwAGopAwA3AwAgC0H4AGogBEH4AGopAwA3AwAgJEGAAWohJCAiQX9qIiINAAsLIAggByAbIAAQAiAjIBpqISMgJiAaaiEmICVBAmoiJSABSQ0AC0EAISUDQAJAAkAgAA0AIBsgFykDADcDACAbIBYpAwA3AwggGyAVKQMANwMQIBsgFCkDADcDGCAbIBMpAwA3AyAgGyASKQMANwMoIBsgESkDADcDMCAbIBApAwA3AzgMAQsgACAKIBkpAgAgGIOnQQd0amwhJiAFISQgACEiA0AgJCAMaiILIAspAwAgJCAmaiIEKQMAhTcDACALQQhqIiMgIykDACAEQQhqKQMAhTcDACALQRBqIiMgIykDACAEQRBqKQMAhTcDACALQRhqIiMgIykDACAEQRhqKQMAhTcDACALQSBqIiMgIykDACAEQSBqKQMAhTcDACALQShqIiMgIykDACAEQShqKQMAhTcDACALQTBqIiMgIykDACAEQTBqKQMAhTcDACALQThqIiMgIykDACAEQThqKQMAhTcDACALQcAAaiIjICMpAwAgBEHAAGopAwCFNwMAIAtByABqIiMgIykDACAEQcgAaikDAIU3AwAgC0HQAGoiIyAjKQMAIARB0ABqKQMAhTcDACALQdgAaiIjICMpAwAgBEHYAGopAwCFNwMAIAtB4ABqIiMgIykDACAEQeAAaikDAIU3AwAgC0HoAGoiIyAjKQMAIARB6ABqKQMAhTcDACALQfAAaiIjICMpAwAgBEHwAGopAwCFNwMAIAtB+ABqIgsgCykDACAEQfgAaikDAIU3AwAgJEGAAWohJCAiQX9qIiINAAsgByAIIBsgABACIAAgCiAJKQIAIBiDp0EHdGpsISYgBSEkIAAhIgNAICQgDWoiCyALKQMAICQgJmoiBCkDAIU3AwAgC0EIaiIjICMpAwAgBEEIaikDAIU3AwAgC0EQaiIjICMpAwAgBEEQaikDAIU3AwAgC0EYaiIjICMpAwAgBEEYaikDAIU3AwAgC0EgaiIjICMpAwAgBEEgaikDAIU3AwAgC0EoaiIjICMpAwAgBEEoaikDAIU3AwAgC0EwaiIjICMpAwAgBEEwaikDAIU3AwAgC0E4aiIjICMpAwAgBEE4aikDAIU3AwAgC0HAAGoiIyAjKQMAIARBwABqKQMAhTcDACALQcgAaiIjICMpAwAgBEHIAGopAwCFNwMAIAtB0ABqIiMgIykDACAEQdAAaikDAIU3AwAgC0HYAGoiIyAjKQMAIARB2ABqKQMAhTcDACALQeAAaiIjICMpAwAgBEHgAGopAwCFNwMAIAtB6ABqIiMgIykDACAEQegAaikDAIU3AwAgC0HwAGoiIyAjKQMAIARB8ABqKQMAhTcDACALQfgAaiILIAspAwAgBEH4AGopAwCFNwMAICRBgAFqISQgIkF/aiIiDQALCyAIIAcgGyAAEAIgJUECaiIlIAFJDQALCwJAIABFDQBBACEiAkAgHQ0AICAgHmohI0EAIQtBACEiA0AgIyALaiIEIAcgC2oiJCgCADYCACAEQQRqICRBBGooAgA2AgAgBEEIaiAkQQhqKAIANgIAIARBDGogJEEMaigCADYCACALQRBqIQsgDiAiQQRqIiJHDQALCyAPRQ0AICEgIkECdCILaiAHIAtqKAIANgIACyAeIANqIR4gH0EBaiIfIAJHDQALCws=", hash: "b32721f8" };
+
+  // node_modules/hash-wasm/lib/mutex.ts
+  var Mutex = class {
+    mutex = Promise.resolve();
+    lock() {
+      let begin = () => {
+      };
+      this.mutex = this.mutex.then(() => new Promise(begin));
+      return new Promise((res) => {
+        begin = res;
+      });
+    }
+    async dispatch(fn) {
+      const unlock = await this.lock();
+      try {
+        return await Promise.resolve(fn());
+      } finally {
+        unlock();
+      }
+    }
+  };
+  var mutex_default = Mutex;
+
+  // node_modules/hash-wasm/lib/util.ts
+  function getGlobal() {
+    if (typeof globalThis !== "undefined") return globalThis;
+    if (typeof self !== "undefined") return self;
+    if (typeof window !== "undefined") return window;
+    return global;
+  }
+  var globalObject = getGlobal();
+  var nodeBuffer = globalObject.Buffer ?? null;
+  var textEncoder = globalObject.TextEncoder ? new globalObject.TextEncoder() : null;
+  function hexCharCodesToInt(a, b) {
+    return (a & 15) + (a >> 6 | a >> 3 & 8) << 4 | (b & 15) + (b >> 6 | b >> 3 & 8);
+  }
+  function writeHexToUInt8(buf, str) {
+    const size = str.length >> 1;
+    for (let i = 0; i < size; i++) {
+      const index = i << 1;
+      buf[i] = hexCharCodesToInt(
+        str.charCodeAt(index),
+        str.charCodeAt(index + 1)
+      );
+    }
+  }
+  function hexStringEqualsUInt8(str, buf) {
+    if (str.length !== buf.length * 2) {
+      return false;
+    }
+    for (let i = 0; i < buf.length; i++) {
+      const strIndex = i << 1;
+      if (buf[i] !== hexCharCodesToInt(str.charCodeAt(strIndex), str.charCodeAt(strIndex + 1))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  var alpha = "a".charCodeAt(0) - 10;
+  var digit = "0".charCodeAt(0);
+  function getDigestHex(tmpBuffer, input, hashLength) {
+    let p = 0;
+    for (let i = 0; i < hashLength; i++) {
+      let nibble = input[i] >>> 4;
+      tmpBuffer[p++] = nibble > 9 ? nibble + alpha : nibble + digit;
+      nibble = input[i] & 15;
+      tmpBuffer[p++] = nibble > 9 ? nibble + alpha : nibble + digit;
+    }
+    return String.fromCharCode.apply(null, tmpBuffer);
+  }
+  var getUInt8Buffer = nodeBuffer !== null ? (data) => {
+    if (typeof data === "string") {
+      const buf = nodeBuffer.from(data, "utf8");
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.length);
+    }
+    if (nodeBuffer.isBuffer(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.length);
+    }
+    if (ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    throw new Error("Invalid data type!");
+  } : (data) => {
+    if (typeof data === "string") {
+      return textEncoder.encode(data);
+    }
+    if (ArrayBuffer.isView(data)) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    throw new Error("Invalid data type!");
+  };
+  var base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var base64Lookup = new Uint8Array(256);
+  for (let i = 0; i < base64Chars.length; i++) {
+    base64Lookup[base64Chars.charCodeAt(i)] = i;
+  }
+  function getDecodeBase64Length(data) {
+    let bufferLength = Math.floor(data.length * 0.75);
+    const len = data.length;
+    if (data[len - 1] === "=") {
+      bufferLength -= 1;
+      if (data[len - 2] === "=") {
+        bufferLength -= 1;
+      }
+    }
+    return bufferLength;
+  }
+  function decodeBase64(data) {
+    const bufferLength = getDecodeBase64Length(data);
+    const len = data.length;
+    const bytes = new Uint8Array(bufferLength);
+    let p = 0;
+    for (let i = 0; i < len; i += 4) {
+      const encoded1 = base64Lookup[data.charCodeAt(i)];
+      const encoded2 = base64Lookup[data.charCodeAt(i + 1)];
+      const encoded3 = base64Lookup[data.charCodeAt(i + 2)];
+      const encoded4 = base64Lookup[data.charCodeAt(i + 3)];
+      bytes[p] = encoded1 << 2 | encoded2 >> 4;
+      p += 1;
+      bytes[p] = (encoded2 & 15) << 4 | encoded3 >> 2;
+      p += 1;
+      bytes[p] = (encoded3 & 3) << 6 | encoded4 & 63;
+      p += 1;
+    }
+    return bytes;
+  }
+
+  // node_modules/hash-wasm/lib/WASMInterface.ts
+  var MAX_HEAP = 16 * 1024;
+  var WASM_FUNC_HASH_LENGTH = 4;
+  var wasmMutex = new mutex_default();
+  var wasmModuleCache = /* @__PURE__ */ new Map();
+  async function WASMInterface(binary, hashLength) {
+    let wasmInstance = null;
+    let memoryView = null;
+    let initialized = false;
+    if (typeof WebAssembly === "undefined") {
+      throw new Error("WebAssembly is not supported in this environment!");
+    }
+    const writeMemory = (data, offset = 0) => {
+      memoryView.set(data, offset);
+    };
+    const getMemory = () => memoryView;
+    const getExports = () => wasmInstance.exports;
+    const setMemorySize = (totalSize) => {
+      wasmInstance.exports.Hash_SetMemorySize(totalSize);
+      const arrayOffset = wasmInstance.exports.Hash_GetBuffer();
+      const memoryBuffer = wasmInstance.exports.memory.buffer;
+      memoryView = new Uint8Array(memoryBuffer, arrayOffset, totalSize);
+    };
+    const getStateSize = () => {
+      const view = new DataView(wasmInstance.exports.memory.buffer);
+      const stateSize = view.getUint32(wasmInstance.exports.STATE_SIZE, true);
+      return stateSize;
+    };
+    const loadWASMPromise = wasmMutex.dispatch(async () => {
+      if (!wasmModuleCache.has(binary.name)) {
+        const asm = decodeBase64(binary.data);
+        const promise = WebAssembly.compile(asm);
+        wasmModuleCache.set(binary.name, promise);
+      }
+      const module = await wasmModuleCache.get(binary.name);
+      wasmInstance = await WebAssembly.instantiate(module, {
+        // env: {
+        //   emscripten_memcpy_big: (dest, src, num) => {
+        //     const memoryBuffer = wasmInstance.exports.memory.buffer;
+        //     const memView = new Uint8Array(memoryBuffer, 0);
+        //     memView.set(memView.subarray(src, src + num), dest);
+        //   },
+        //   print_memory: (offset, len) => {
+        //     const memoryBuffer = wasmInstance.exports.memory.buffer;
+        //     const memView = new Uint8Array(memoryBuffer, 0);
+        //     console.log('print_int32', memView.subarray(offset, offset + len));
+        //   },
+        // },
+      });
+    });
+    const setupInterface = async () => {
+      if (!wasmInstance) {
+        await loadWASMPromise;
+      }
+      const arrayOffset = wasmInstance.exports.Hash_GetBuffer();
+      const memoryBuffer = wasmInstance.exports.memory.buffer;
+      memoryView = new Uint8Array(memoryBuffer, arrayOffset, MAX_HEAP);
+    };
+    const init = (bits = null) => {
+      initialized = true;
+      wasmInstance.exports.Hash_Init(bits);
+    };
+    const updateUInt8Array = (data) => {
+      let read = 0;
+      while (read < data.length) {
+        const chunk = data.subarray(read, read + MAX_HEAP);
+        read += chunk.length;
+        memoryView.set(chunk);
+        wasmInstance.exports.Hash_Update(chunk.length);
+      }
+    };
+    const update = (data) => {
+      if (!initialized) {
+        throw new Error("update() called before init()");
+      }
+      const Uint8Buffer = getUInt8Buffer(data);
+      updateUInt8Array(Uint8Buffer);
+    };
+    const digestChars = new Uint8Array(hashLength * 2);
+    const digest = (outputType, padding = null) => {
+      if (!initialized) {
+        throw new Error("digest() called before init()");
+      }
+      initialized = false;
+      wasmInstance.exports.Hash_Final(padding);
+      if (outputType === "binary") {
+        return memoryView.slice(0, hashLength);
+      }
+      return getDigestHex(digestChars, memoryView, hashLength);
+    };
+    const save = () => {
+      if (!initialized) {
+        throw new Error(
+          "save() can only be called after init() and before digest()"
+        );
+      }
+      const stateOffset = wasmInstance.exports.Hash_GetState();
+      const stateLength = getStateSize();
+      const memoryBuffer = wasmInstance.exports.memory.buffer;
+      const internalState = new Uint8Array(
+        memoryBuffer,
+        stateOffset,
+        stateLength
+      );
+      const prefixedState = new Uint8Array(WASM_FUNC_HASH_LENGTH + stateLength);
+      writeHexToUInt8(prefixedState, binary.hash);
+      prefixedState.set(internalState, WASM_FUNC_HASH_LENGTH);
+      return prefixedState;
+    };
+    const load = (state) => {
+      if (!(state instanceof Uint8Array)) {
+        throw new Error("load() expects an Uint8Array generated by save()");
+      }
+      const stateOffset = wasmInstance.exports.Hash_GetState();
+      const stateLength = getStateSize();
+      const overallLength = WASM_FUNC_HASH_LENGTH + stateLength;
+      const memoryBuffer = wasmInstance.exports.memory.buffer;
+      if (state.length !== overallLength) {
+        throw new Error(
+          `Bad state length (expected ${overallLength} bytes, got ${state.length})`
+        );
+      }
+      if (!hexStringEqualsUInt8(
+        binary.hash,
+        state.subarray(0, WASM_FUNC_HASH_LENGTH)
+      )) {
+        throw new Error(
+          "This state was written by an incompatible hash implementation"
+        );
+      }
+      const internalState = state.subarray(WASM_FUNC_HASH_LENGTH);
+      new Uint8Array(memoryBuffer, stateOffset, stateLength).set(internalState);
+      initialized = true;
+    };
+    const isDataShort = (data) => {
+      if (typeof data === "string") {
+        return data.length < MAX_HEAP / 4;
+      }
+      return data.byteLength < MAX_HEAP;
+    };
+    let canSimplify = isDataShort;
+    switch (binary.name) {
+      case "argon2":
+      case "scrypt":
+        canSimplify = () => true;
+        break;
+      case "blake2b":
+      case "blake2s":
+        canSimplify = (data, initParam) => initParam <= 512 && isDataShort(data);
+        break;
+      case "blake3":
+        canSimplify = (data, initParam) => initParam === 0 && isDataShort(data);
+        break;
+      case "xxhash64":
+      // cannot simplify
+      case "xxhash3":
+      case "xxhash128":
+      case "crc64":
+        canSimplify = () => false;
+        break;
+      default:
+        break;
+    }
+    const calculate = (data, initParam = null, digestParam = null) => {
+      if (!canSimplify(data, initParam)) {
+        init(initParam);
+        update(data);
+        return digest("hex", digestParam);
+      }
+      const buffer = getUInt8Buffer(data);
+      memoryView.set(buffer);
+      wasmInstance.exports.Hash_Calculate(buffer.length, initParam, digestParam);
+      return getDigestHex(digestChars, memoryView, hashLength);
+    };
+    await setupInterface();
+    return {
+      getMemory,
+      writeMemory,
+      getExports,
+      setMemorySize,
+      init,
+      update,
+      digest,
+      save,
+      load,
+      calculate,
+      hashLength
+    };
+  }
+
+  // reusable-wasm.ts
+  var DEFAULTS = { N: 2 ** 18, r: 8, p: 1 };
+  var HASH_LEN = 32;
+  async function pbkdf2(key, salt, length) {
+    const blocks = Math.ceil(length / HASH_LEN);
+    const output = new Uint8Array(blocks * HASH_LEN);
+    for (let i = 1; i <= blocks; i++) {
+      const input = new Uint8Array(salt.length + 4);
+      input.set(salt);
+      new DataView(input.buffer).setUint32(salt.length, i, false);
+      const signature = await globalThis.crypto.subtle.sign("HMAC", key, input);
+      output.set(new Uint8Array(signature), (i - 1) * HASH_LEN);
+    }
+    return output.subarray(0, length);
+  }
+  async function createReusableScrypt(password, options = {}) {
+    const { N, r, p } = { ...DEFAULTS, ...options };
+    const blockBytes = 128 * r * p;
+    const vBytes = 128 * r * N;
+    const xyBytes = 256 * r;
+    const totalBytes = blockBytes + vBytes + xyBytes;
+    const iface = await WASMInterface(scrypt_wasm_default, 0);
+    iface.setMemorySize(totalBytes);
+    const hmacKeyBytes = password.length === 0 ? new Uint8Array(64) : password;
+    const key = await globalThis.crypto.subtle.importKey(
+      "raw",
+      hmacKeyBytes,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    let derivations = 0;
+    return {
+      totalBytes,
+      async derive(salt) {
+        const B = await pbkdf2(key, salt, blockBytes);
+        iface.writeMemory(B, 0);
+        iface.getExports().scrypt(r, N, p);
+        const expensiveSalt = iface.getMemory().slice(0, blockBytes);
+        derivations++;
+        return pbkdf2(key, expensiveSalt, 32);
+      },
+      get derivations() {
+        return derivations;
+      }
+    };
+  }
+  return __toCommonJS(reusable_wasm_exports);
+})();
+var CF_HSTEGO_SCRYPT = CF_HSTEGO_SCRYPT_BUNDLE.createReusableScrypt;
+
+/* CipherFlow HStego Phase 1 primitives ---------------------------------------
+ * HStego 0.6.1 (bf71f6e). Plain, import-free script so it can be concatenated
+ * into the generated CipherFlowStego worker module.
+ *
+ * This layer implements only the carrier-independent part:
+ *   - the reusable-memory scrypt wrapper (hstego-scrypt.js);
+ *   - AES-256-EAX, using the raw AES block functions in runtime.js;
+ *   - CPython 3.14's integer-seeded MT19937, getrandbits, _randbelow and
+ *     shuffle, which HStego uses for pixel/coefficient order;
+ *   - the HS2 header and HC1 zlib payload formats.
+ *
+ * Image decoding and STC extraction belong to the later phases. Nothing here
+ * touches the DOM.
+ */
+var CF_HSTEGO = (function () {
+    "use strict";
+
+    var BLOCK = 16;
+    var HEADER_SIZE = 40;
+    var HEADER_COVER_LEN = 640;
+    var MAX_DECOMPRESSED_SIZE = 64 * 1024 * 1024;
+    var MAX_PAYLOAD_CIPHERTEXT = MAX_DECOMPRESSED_SIZE + 1024 * 1024;
+    var MAX_IMAGE_FILE_SIZE = 100 * 1024 * 1024;
+    var SCRYPT_N = 262144;
+    var SCRYPT_R = 8;
+    var SCRYPT_P = 1;
+    var PASSWORD_SEED_SALT = ascii("HStego password seed");
+    var HEADER_KEY_SALT = ascii("HStego header key v2");
+    var HEADER_MAGIC = new Uint8Array([0x48, 0x53, 0x32, 0x00]);
+    var CIPHER_MAGIC = new Uint8Array([0x48, 0x43, 0x31, 0x00]);
+
+    function fail(message) {
+        throw new Error("HStego 0.6.1: " + message);
+    }
+
+    function ascii(text) {
+        var out = new Uint8Array(text.length);
+        for (var i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
+        return out;
+    }
+
+    function utf8Encode(text) {
+        return new TextEncoder().encode(String(text));
+    }
+
+    function toBytes(input) {
+        if (input instanceof Uint8Array) return input;
+        if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(input)) {
+            return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+        }
+        if (typeof ArrayBuffer !== "undefined" && input instanceof ArrayBuffer) return new Uint8Array(input);
+        if (Array.isArray(input)) return Uint8Array.from(input);
+        fail("expected binary input.");
+    }
+
+    function concatBytes() {
+        var total = 0;
+        for (var i = 0; i < arguments.length; i++) total += arguments[i].length;
+        var out = new Uint8Array(total);
+        var at = 0;
+        for (i = 0; i < arguments.length; i++) {
+            out.set(arguments[i], at);
+            at += arguments[i].length;
+        }
+        return out;
+    }
+
+    function xorBlocks(a, b) {
+        var out = new Uint8Array(BLOCK);
+        for (var i = 0; i < BLOCK; i++) out[i] = a[i] ^ b[i];
+        return out;
+    }
+
+    function equalBytes(a, b) {
+        if (a.length !== b.length) return false;
+        var diff = 0;
+        for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+        return diff === 0;
+    }
+
+    function hasMagic(bytes, magic) {
+        if (bytes.length < magic.length) return false;
+        for (var i = 0; i < magic.length; i++) if (bytes[i] !== magic[i]) return false;
+        return true;
+    }
+
+    function readBE32(bytes, offset) {
+        return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) |
+            (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+    }
+
+    function readU64BE(bytes, offset) {
+        var high = readBE32(bytes, offset);
+        var low = readBE32(bytes, offset + 4);
+        if (high > Math.floor(Number.MAX_SAFE_INTEGER / 4294967296)) {
+            fail("payload length is too large.");
+        }
+        return high * 4294967296 + low;
+    }
+
+    /* ---------------------------------------------------------- scrypt
+     * The vendored wrapper owns one WASM instance and one ~256 MiB working
+     * area. A session reuses it for the header key, payload key and password
+     * seed instead of allocating a fresh area for each derivation.
+     */
+    function requireScrypt() {
+        if (typeof CF_HSTEGO_SCRYPT !== "function") {
+            fail("the reusable scrypt wrapper is not loaded.");
+        }
+        if (typeof globalThis === "undefined" || !globalThis.crypto || !globalThis.crypto.subtle) {
+            fail("Web Crypto HMAC-SHA-256 is required for scrypt.");
+        }
+        return CF_HSTEGO_SCRYPT;
+    }
+
+    async function createScrypt(password, options) {
+        var opts = options || {};
+        var settings = {
+            N: opts.N == null ? SCRYPT_N : opts.N,
+            r: opts.r == null ? SCRYPT_R : opts.r,
+            p: opts.p == null ? SCRYPT_P : opts.p
+        };
+        try {
+            return await requireScrypt()(utf8Encode(password == null ? "" : String(password)), settings);
+        } catch (err) {
+            if (err && err.message && err.message.indexOf("HStego") === 0) throw err;
+            fail("could not initialise scrypt: " + (err && err.message ? err.message : err));
+        }
+    }
+
+    async function createSession(password, options) {
+        var scrypt = await createScrypt(password, options);
+        var seed = null;
+        var headerKey = null;
+        var payloadKeys = Object.create(null);
+
+        async function deriveSeed() {
+            if (!seed) seed = await scrypt.derive(PASSWORD_SEED_SALT);
+            return seed;
+        }
+
+        async function deriveHeaderKey() {
+            if (!headerKey) headerKey = await scrypt.derive(HEADER_KEY_SALT);
+            return headerKey;
+        }
+
+        async function derivePayloadKey(salt) {
+            salt = toBytes(salt);
+            if (salt.length !== BLOCK) fail("the payload salt is not 16 bytes.");
+            var id = "";
+            for (var i = 0; i < salt.length; i++) id += (salt[i] < 16 ? "0" : "") + salt[i].toString(16);
+            if (!payloadKeys[id]) payloadKeys[id] = await scrypt.derive(salt);
+            return payloadKeys[id];
+        }
+
+        async function decryptHeader(header) {
+            var bytes = toBytes(header);
+            if (bytes.length !== HEADER_SIZE) fail("the HS2 header is not 40 bytes.");
+            var key = await deriveHeaderKey();
+            var plain = eaxDecrypt(key, bytes.subarray(0, BLOCK), bytes.subarray(2 * BLOCK), bytes.subarray(BLOCK, 2 * BLOCK));
+            if (!hasMagic(plain, HEADER_MAGIC)) fail("the header magic is not HS2.");
+            var payloadLength = readBE32(plain, 4);
+            if (payloadLength < 3 * BLOCK || payloadLength > MAX_PAYLOAD_CIPHERTEXT) {
+                fail("the header declares an invalid payload length (" + payloadLength + ").");
+            }
+            return payloadLength;
+        }
+
+        async function decryptPayload(payload) {
+            var bytes = toBytes(payload);
+            if (bytes.length < 3 * BLOCK) fail("the encrypted payload is shorter than salt, nonce and tag.");
+            var salt = bytes.subarray(0, BLOCK);
+            var nonce = bytes.subarray(BLOCK, 2 * BLOCK);
+            var tag = bytes.subarray(2 * BLOCK, 3 * BLOCK);
+            var ciphertext = bytes.subarray(3 * BLOCK);
+            var key = await derivePayloadKey(salt);
+            var plain = eaxDecrypt(key, nonce, ciphertext, tag);
+            return unpackPayload(plain);
+        }
+
+        async function read(header, payload) {
+            var bytes = toBytes(payload);
+            var declared = await decryptHeader(header);
+            if (bytes.length !== declared) {
+                fail("the header says the payload is " + declared + " bytes, but " + bytes.length + " were supplied.");
+            }
+            var data = await decryptPayload(bytes);
+            return {payloadLength: declared, data: data};
+        }
+
+        return {
+            memoryBytes: scrypt.totalBytes,
+            deriveSeed: deriveSeed,
+            deriveHeaderKey: deriveHeaderKey,
+            derivePayloadKey: derivePayloadKey,
+            decryptHeader: decryptHeader,
+            decryptPayload: decryptPayload,
+            read: read
+        };
+    }
+
+    /* --------------------------------------------------------- AES-EAX
+     * PyCryptodome constructs each EAX OMAC with a domain block of fifteen
+     * zero bytes followed by 0, 1 or 2, then feeds the nonce, associated data
+     * and ciphertext. HStego uses no associated data. The nonce MAC is also the
+     * initial big-endian CTR counter; the tag is the XOR of the three MACs.
+     */
+    function aesRounds(key) {
+        if (!CF_STEGO || typeof CF_STEGO.aesExpandKey !== "function" ||
+            typeof CF_STEGO.aesEncryptBlock !== "function") {
+            fail("the AES block implementation is not loaded.");
+        }
+        if (key.length !== 32) fail("AES-EAX needs a 32-byte key.");
+        return CF_STEGO.aesExpandKey(key);
+    }
+
+    function aesBlock(block, rounds) {
+        return CF_STEGO.aesEncryptBlock(block, rounds);
+    }
+
+    function cmacDouble(block) {
+        var carry = (block[0] & 0x80) !== 0;
+        var out = new Uint8Array(BLOCK);
+        for (var i = 0; i < BLOCK - 1; i++) out[i] = ((block[i] << 1) | (block[i + 1] >>> 7)) & 0xff;
+        out[BLOCK - 1] = (block[BLOCK - 1] << 1) & 0xff;
+        if (carry) out[BLOCK - 1] ^= 0x87;
+        return out;
+    }
+
+    function cmacWithRounds(rounds, message) {
+        message = toBytes(message);
+        var zero = new Uint8Array(BLOCK);
+        var k1 = cmacDouble(aesBlock(zero, rounds));
+        var k2 = cmacDouble(k1);
+        var n = Math.ceil(message.length / BLOCK);
+        var last;
+        if (message.length && message.length % BLOCK === 0) {
+            last = xorBlocks(message.subarray((n - 1) * BLOCK, n * BLOCK), k1);
+        } else {
+            var padded = new Uint8Array(BLOCK);
+            var remaining = message.length - Math.floor(message.length / BLOCK) * BLOCK;
+            if (remaining) padded.set(message.subarray(message.length - remaining), 0);
+            padded[remaining] = 0x80;
+            last = xorBlocks(padded, k2);
+            n = Math.max(1, n);
+        }
+        var state = new Uint8Array(BLOCK);
+        for (var i = 0; i < n - 1; i++) {
+            state = aesBlock(xorBlocks(state, message.subarray(i * BLOCK, (i + 1) * BLOCK)), rounds);
+        }
+        return aesBlock(xorBlocks(state, last), rounds);
+    }
+
+    function cmac(key, message) {
+        return cmacWithRounds(aesRounds(key), message);
+    }
+
+    function domainBlock(value) {
+        var out = new Uint8Array(BLOCK);
+        out[BLOCK - 1] = value;
+        return out;
+    }
+
+    function incrementCounter(counter) {
+        for (var i = BLOCK - 1; i >= 0; i--) {
+            counter[i] = (counter[i] + 1) & 0xff;
+            if (counter[i] !== 0) break;
+        }
+    }
+
+    function ctrCrypt(rounds, initialCounter, ciphertext) {
+        var counter = new Uint8Array(initialCounter);
+        var out = new Uint8Array(ciphertext.length);
+        for (var offset = 0; offset < ciphertext.length; offset += BLOCK) {
+            var stream = aesBlock(counter, rounds);
+            var end = Math.min(offset + BLOCK, ciphertext.length);
+            for (var i = offset; i < end; i++) out[i] = ciphertext[i] ^ stream[i - offset];
+            incrementCounter(counter);
+        }
+        return out;
+    }
+
+    function eaxDecrypt(key, nonce, ciphertext, tag) {
+        key = toBytes(key);
+        nonce = toBytes(nonce);
+        ciphertext = toBytes(ciphertext);
+        tag = toBytes(tag);
+        if (key.length !== 32) fail("AES-EAX needs a 32-byte key.");
+        if (nonce.length !== BLOCK) fail("the EAX nonce is not 16 bytes.");
+        if (tag.length !== BLOCK) fail("the EAX tag is not 16 bytes.");
+        var rounds = aesRounds(key);
+        var nonceMac = cmacWithRounds(rounds, concatBytes(domainBlock(0), nonce));
+        var headerMac = cmacWithRounds(rounds, domainBlock(1));
+        var ciphertextMac = cmacWithRounds(rounds, concatBytes(domainBlock(2), ciphertext));
+        var expected = new Uint8Array(BLOCK);
+        for (var i = 0; i < BLOCK; i++) expected[i] = nonceMac[i] ^ headerMac[i] ^ ciphertextMac[i];
+        if (!equalBytes(expected, tag)) {
+            fail("authentication failed (wrong password or damaged data).");
+        }
+        return ctrCrypt(rounds, nonceMac, ciphertext);
+    }
+
+    /* --------------------------------------------------------- HC1 payload
+     * pack_plaintext = "HC1\0" | uint64be original size | zlib(level 9).
+     * The worker's DecompressionStream("deflate") reads the zlib wrapper. Stop
+     * as soon as decompression exceeds the declared size so a hostile stream
+     * cannot allocate beyond HStego's 64 MiB limit.
+     */
+    async function inflateZlib(compressed, expected) {
+        if (typeof DecompressionStream !== "function") {
+            fail("this browser cannot decompress the zlib payload (DecompressionStream is missing).");
+        }
+        var reader;
+        try {
+            reader = new Blob([compressed]).stream()
+                .pipeThrough(new DecompressionStream("deflate"))
+                .getReader();
+        } catch (err) {
+            fail("could not start zlib decompression: " + (err && err.message ? err.message : err));
+        }
+        var chunks = [];
+        var total = 0;
+        try {
+            for (;;) {
+                var step = await reader.read();
+                if (step.done) break;
+                var value = step.value;
+                total += value.length;
+                if (total > expected) {
+                    try { await reader.cancel(); } catch (ignored) { /* already closed */ }
+                    fail("the compressed payload expands beyond its declared size.");
+                }
+                chunks.push(value);
+            }
+        } catch (err) {
+            if (err && err.message && err.message.indexOf("HStego") === 0) throw err;
+            fail("the payload is not a valid zlib stream: " + (err && err.message ? err.message : err));
+        }
+        var out = new Uint8Array(total);
+        var at = 0;
+        for (var i = 0; i < chunks.length; i++) {
+            out.set(chunks[i], at);
+            at += chunks[i].length;
+        }
+        if (out.length !== expected) {
+            fail("the payload expands to " + out.length + " bytes, not the declared " + expected + ".");
+        }
+        return out;
+    }
+
+    async function unpackPayload(plain) {
+        var bytes = toBytes(plain);
+        if (bytes.length < 12) fail("the decrypted payload is shorter than the HC1 header.");
+        if (!hasMagic(bytes, CIPHER_MAGIC)) fail("the payload magic is not HC1.");
+        var size = readU64BE(bytes, 4);
+        if (size > MAX_DECOMPRESSED_SIZE) {
+            fail("the payload declares " + size + " bytes, above the 64 MiB limit.");
+        }
+        return inflateZlib(bytes.subarray(12), size);
+    }
+
+    /* ------------------------------------------------- CPython random 3.14
+     * HStego calls random.seed(int) with a 256-bit scrypt result, then
+     * random.shuffle. CPython seeds MT19937 with init_by_array over the
+     * integer's little-endian 32-bit words; getrandbits returns the first
+     * generated word as the least-significant word. This is not JavaScript's
+     * Math.random or the common init_genrand-only MT19937.
+     */
+    var MT_N = 624;
+    var MT_M = 397;
+    var MT_MATRIX_A = 0x9908b0df;
+    var MT_UPPER = 0x80000000;
+    var MT_LOWER = 0x7fffffff;
+
+    function seedWords(seed) {
+        var value;
+        if (typeof seed === "bigint") value = seed;
+        else if (typeof seed === "number") {
+            if (!Number.isInteger(seed)) fail("the random seed must be an integer.");
+            value = BigInt(seed);
+        } else if (typeof seed === "string") value = BigInt(seed);
+        else fail("the random seed must be an integer.");
+        if (value < 0n) value = -value;
+        var words = [];
+        while (value > 0n) {
+            words.push(Number(value & 0xffffffffn));
+            value >>= 32n;
+        }
+        if (!words.length) words.push(0);
+        return words;
+    }
+
+    function bitLength(value) {
+        return value <= 0n ? 0 : value.toString(2).length;
+    }
+
+    function pythonRandom(seed) {
+        var mt = new Uint32Array(MT_N);
+        var mti = MT_N;
+        var key = seedWords(seed);
+
+        function initGenrand(value) {
+            mt[0] = value >>> 0;
+            for (var i = 1; i < MT_N; i++) {
+                mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+            }
+            mti = MT_N;
+        }
+
+        initGenrand(19650218);
+        var i = 1;
+        var j = 0;
+        var k = Math.max(MT_N, key.length);
+        for (; k; k--) {
+            mt[i] = ((mt[i] ^ Math.imul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1664525)) + key[j] + j) >>> 0;
+            i++;
+            j++;
+            if (i >= MT_N) {
+                mt[0] = mt[MT_N - 1];
+                i = 1;
+            }
+            if (j >= key.length) j = 0;
+        }
+        for (k = MT_N - 1; k; k--) {
+            mt[i] = ((mt[i] ^ Math.imul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1566083941)) - i) >>> 0;
+            i++;
+            if (i >= MT_N) {
+                mt[0] = mt[MT_N - 1];
+                i = 1;
+            }
+        }
+        mt[0] = MT_UPPER;
+
+        function genrand() {
+            var y;
+            if (mti >= MT_N) {
+                var kk;
+                for (kk = 0; kk < MT_N - MT_M; kk++) {
+                    y = (mt[kk] & MT_UPPER) | (mt[kk + 1] & MT_LOWER);
+                    mt[kk] = mt[kk + MT_M] ^ (y >>> 1) ^ ((y & 1) ? MT_MATRIX_A : 0);
+                }
+                for (; kk < MT_N - 1; kk++) {
+                    y = (mt[kk] & MT_UPPER) | (mt[kk + 1] & MT_LOWER);
+                    mt[kk] = mt[kk + (MT_M - MT_N)] ^ (y >>> 1) ^ ((y & 1) ? MT_MATRIX_A : 0);
+                }
+                y = (mt[MT_N - 1] & MT_UPPER) | (mt[0] & MT_LOWER);
+                mt[MT_N - 1] = mt[MT_M - 1] ^ (y >>> 1) ^ ((y & 1) ? MT_MATRIX_A : 0);
+                mti = 0;
+            }
+            y = mt[mti++];
+            y ^= y >>> 11;
+            y ^= (y << 7) & 0x9d2c5680;
+            y ^= (y << 15) & 0xefc60000;
+            y ^= y >>> 18;
+            return y >>> 0;
+        }
+
+        function getrandbits(bits) {
+            if (bits < 0 || bits > 100000) fail("invalid getrandbits width " + bits + ".");
+            if (bits === 0) return 0n;
+            var words = Math.ceil(bits / 32);
+            var value = 0n;
+            for (var w = 0; w < words; w++) {
+                var take = Math.min(32, bits - w * 32);
+                var word = genrand();
+                if (take < 32) word >>>= 32 - take;
+                value |= BigInt(word) << BigInt(w * 32);
+            }
+            return value;
+        }
+
+        function randbelow(limit) {
+            var n = typeof limit === "bigint" ? limit : BigInt(limit);
+            if (n <= 0n) fail("invalid random range " + n + ".");
+            var k = bitLength(n);
+            for (;;) {
+                var r = getrandbits(k);
+                if (r < n) return r;
+            }
+        }
+
+        function shuffle(length) {
+            if (!Number.isInteger(length) || length < 0) fail("invalid shuffle length " + length + ".");
+            var indices = new Uint32Array(length);
+            for (var n = 0; n < length; n++) indices[n] = n;
+            for (n = length - 1; n > 0; n--) {
+                var j = Number(randbelow(BigInt(n + 1)));
+                var tmp = indices[n];
+                indices[n] = indices[j];
+                indices[j] = tmp;
+            }
+            return indices;
+        }
+
+        return {getrandbits: getrandbits, randbelow: randbelow, shuffle: shuffle};
+    }
+
+    function seedFromBytes(bytes) {
+        var value = 0n;
+        for (var i = 0; i < bytes.length; i++) value = (value << 8n) | BigInt(bytes[i]);
+        return value;
+    }
+
+    /* ----------------------------------------------------- STC extraction
+     * HStego hides with Syndrome-Trellis Codes. Extraction needs only the
+     * parity-check matrix and the syndrome computation, not the cost
+     * functions. These routines port src/common.cpp, src/stc_extract_c.cpp
+     * and src/stc_ml_c.cpp at the pinned 0.6.1 commit.
+     *
+     * The matrix table is CF_HSTEGO_MATRIX_HEX from hstego-tables.js.
+     * `cppRandom` is C++ std::mt19937 seeded with init_genrand(), which is a
+     * different state from the CPython generator above; STC seeds it with a
+     * layer's message-bit count, not the password seed.
+     */
+    var STC_N = 624;
+    var STC_M = 397;
+    var STC_MATRIX_A = 0x9908b0df;
+    var STC_UPPER = 0x80000000;
+    var STC_LOWER = 0x7fffffff;
+
+    function cppRandom(seed) {
+        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
+            fail("invalid C++ MT19937 seed " + seed + ".");
+        }
+        var mt = new Uint32Array(STC_N);
+        var mti = STC_N;
+        mt[0] = seed >>> 0;
+        for (var i = 1; i < STC_N; i++) {
+            mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+        }
+
+        function next() {
+            var y;
+            if (mti >= STC_N) {
+                var kk;
+                for (kk = 0; kk < STC_N - STC_M; kk++) {
+                    y = (mt[kk] & STC_UPPER) | (mt[kk + 1] & STC_LOWER);
+                    mt[kk] = mt[kk + STC_M] ^ (y >>> 1) ^ ((y & 1) ? STC_MATRIX_A : 0);
+                }
+                for (; kk < STC_N - 1; kk++) {
+                    y = (mt[kk] & STC_UPPER) | (mt[kk + 1] & STC_LOWER);
+                    mt[kk] = mt[kk + (STC_M - STC_N)] ^ (y >>> 1) ^ ((y & 1) ? STC_MATRIX_A : 0);
+                }
+                y = (mt[STC_N - 1] & STC_UPPER) | (mt[0] & STC_LOWER);
+                mt[STC_N - 1] = mt[STC_M - 1] ^ (y >>> 1) ^ ((y & 1) ? STC_MATRIX_A : 0);
+                mti = 0;
+            }
+            y = mt[mti++];
+            y ^= y >>> 11;
+            y ^= (y << 7) & 0x9d2c5680;
+            y ^= (y << 15) & 0xefc60000;
+            y ^= y >>> 18;
+            return y >>> 0;
+        }
+
+        return {next: next};
+    }
+
+    function randperm(n, seed) {
+        if (!Number.isInteger(n) || n < 0) fail("invalid STC permutation length " + n + ".");
+        var perm = new Uint32Array(n);
+        var i;
+        for (i = 0; i < n; i++) perm[i] = i;
+        var rnd = cppRandom(seed);
+        for (i = 0; i < n; i++) {
+            var j = rnd.next() % (n - i);
+            var tmp = perm[i];
+            perm[i] = perm[i + j];
+            perm[i + j] = tmp;
+        }
+        return perm;
+    }
+
+    function getMatrix(width, height) {
+        if (!Number.isInteger(width) || width < 1) fail("invalid STC matrix width " + width + ".");
+        if (!Number.isInteger(height) || height < 2 || height > 31) {
+            fail("invalid STC matrix height " + height + ".");
+        }
+        var columns = new Uint32Array(width);
+        var i;
+        if (width >= 2 && width <= 20 && height >= 7 && height <= 12) {
+            if (typeof CF_HSTEGO_MATRIX_HEX !== "string" || CF_HSTEGO_MATRIX_HEX.length !== 7200) {
+                fail("the STC matrix table is not loaded.");
+            }
+            var base = (height - 7) * 400 + (width - 1) * 20;
+            for (i = 0; i < width; i++) {
+                var at = (base + i) * 3;
+                columns[i] = parseInt(CF_HSTEGO_MATRIX_HEX.slice(at, at + 3), 16);
+            }
+            return columns;
+        }
+
+        /* Generated fallback: std::mt19937(1), first and last rows full. */
+        var rnd = cppRandom(1);
+        var mask = (1 << (height - 2)) - 1;
+        var bop = (1 << (height - 1)) + 1;
+        if ((1 << (height - 2)) < width) {
+            for (i = 0; i < width; i++) {
+                columns[i] = (((rnd.next() & mask) << 1) + bop) >>> 0;
+            }
+        } else {
+            for (i = 0; i < width; i++) {
+                var value;
+                var duplicate;
+                do {
+                    value = (((rnd.next() & mask) << 1) + bop) >>> 0;
+                    duplicate = false;
+                    for (var j = 0; j < i; j++) {
+                        if (columns[j] === value) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                } while (duplicate);
+                columns[i] = value;
+            }
+        }
+        return columns;
+    }
+
+    function stcMod(value, modulus) {
+        value = value | 0;
+        return ((value % modulus) + modulus) % modulus;
+    }
+
+    function packBits(bits) {
+        var out = new Uint8Array(Math.ceil(bits.length / 8));
+        for (var i = 0; i < bits.length; i++) {
+            if (bits[i]) out[i >> 3] |= 1 << (i & 7);
+        }
+        return out;
+    }
+
+    function stcExtractBits(vector, syndromeLength, matrixHeight) {
+        if (!Number.isInteger(syndromeLength) || syndromeLength <= 0) {
+            fail("invalid STC syndrome length " + syndromeLength + ".");
+        }
+        if (matrixHeight == null) matrixHeight = 10;
+        if (!Number.isInteger(matrixHeight) || matrixHeight < 2 || matrixHeight > 31) {
+            fail("invalid STC constraint height " + matrixHeight + ".");
+        }
+        if (vector.length < syndromeLength) {
+            fail("the STC message is longer than its cover vector.");
+        }
+
+        var invalpha = vector.length / syndromeLength;
+        var shorter = Math.floor(invalpha);
+        var longer = Math.ceil(invalpha);
+        var columnsShort = getMatrix(shorter, matrixHeight);
+        var columnsLong = getMatrix(longer, matrixHeight);
+        var binmatShort = new Uint8Array(shorter * matrixHeight);
+        var binmatLong = new Uint8Array(longer * matrixHeight);
+        var i, j;
+        for (i = 0; i < shorter; i++) {
+            for (j = 0; j < matrixHeight; j++) {
+                binmatShort[i * matrixHeight + j] = (columnsShort[i] & (1 << j)) ? 1 : 0;
+            }
+        }
+        for (i = 0; i < longer; i++) {
+            for (j = 0; j < matrixHeight; j++) {
+                binmatLong[i * matrixHeight + j] = (columnsLong[i] & (1 << j)) ? 1 : 0;
+            }
+        }
+
+        var widths = new Uint32Array(syndromeLength);
+        var longMatrix = new Uint8Array(syndromeLength);
+        var worm = 0;
+        for (i = 0; i < syndromeLength; i++) {
+            if (worm + longer <= (i + 1) * invalpha + 0.5) {
+                longMatrix[i] = 1;
+                widths[i] = longer;
+                worm += longer;
+            } else {
+                widths[i] = shorter;
+                worm += shorter;
+            }
+        }
+
+        var bits = new Uint8Array(syndromeLength + matrixHeight);
+        var height = matrixHeight;
+        var index = 0;
+        for (var s = 0; s < syndromeLength; s++) {
+            var binmat = longMatrix[s] ? binmatLong : binmatShort;
+            var base = 0;
+            for (var k = 0; k < widths[s]; k++, index++, base += matrixHeight) {
+                if (index >= vector.length) fail("the STC width table reads past the cover vector.");
+                if (vector[index]) {
+                    for (i = 0; i < height; i++) bits[s + i] ^= binmat[base + i];
+                }
+            }
+            if (syndromeLength - s <= matrixHeight) height--;
+        }
+        return bits.subarray(0, syndromeLength);
+    }
+
+    function stcExtract(vector, syndromeLength, matrixHeight) {
+        return packBits(stcExtractBits(toBytes(vector), syndromeLength, matrixHeight));
+    }
+
+    function stcMlExtract(stego, layers, numMsgBits, matrixHeight) {
+        if (!stego || !Number.isInteger(stego.length)) fail("invalid STC stego vector.");
+        if (!Number.isInteger(layers) || layers < 1 || layers > 30) {
+            fail("invalid STC layer count " + layers + ".");
+        }
+        if (!numMsgBits || numMsgBits.length < layers) fail("missing STC layer bit counts.");
+        var n = stego.length;
+        var total = 0;
+        var layer;
+        for (layer = 0; layer < layers; layer++) {
+            var count = numMsgBits[layer];
+            if (!Number.isInteger(count) || count < 0) fail("invalid STC layer bit count " + count + ".");
+            total += count;
+        }
+
+        var out = new Uint8Array(total);
+        var offset = 0;
+        for (layer = layers; layer >= 1; layer--) {
+            var messageBits = numMsgBits[layer - 1];
+            if (messageBits === 0) continue;
+            if (messageBits > n) fail("an STC layer is longer than its stego vector.");
+            var perm = randperm(n, messageBits);
+            var plane = new Uint8Array(n);
+            var mask = 1 << layer;
+            for (var i = 0; i < n; i++) {
+                plane[perm[i]] = stcMod(stego[i], mask) >> (layer - 1);
+            }
+            out.set(stcExtractBits(plane, messageBits, matrixHeight), offset);
+            offset += messageBits;
+        }
+        return packBits(out);
+    }
+
+    /* ------------------------------------------------- spatial extraction
+     * HStego writes channel 0's header into the first 640 shuffled pixels and
+     * the payload across the channels by capacity. Capacities are the vendor's
+     * exact byte arithmetic, not a rounded percentage. The password seed is the
+     * 32-byte scrypt result read as one big integer, and every channel starts a
+     * fresh CPython shuffle.
+     */
+    function spatialChannelCapacity(pixels) {
+        var capacity = Math.floor((pixels * 0.05) / 8);
+        var groups = Math.floor(capacity / 16);
+        capacity = (groups - 1) * 16;
+        capacity -= 36;
+        return capacity < 0 ? 0 : capacity;
+    }
+
+    function effectivePayloadCapacities(capacities) {
+        var out = capacities.slice();
+        if (out.length) out[0] = Math.max(0, out[0] - HEADER_SIZE);
+        return out;
+    }
+
+    function splitLengthsByCapacity(totalLength, capacities) {
+        var totalCapacity = 0;
+        var i;
+        for (i = 0; i < capacities.length; i++) totalCapacity += capacities[i];
+        if (totalCapacity <= 0) fail("this carrier has no usable HStego capacity.");
+        if (totalLength > totalCapacity) {
+            fail("the header declares " + totalLength + " payload bytes, but the carrier holds only " + totalCapacity + ".");
+        }
+
+        var lengths = new Uint32Array(capacities.length);
+        var used = 0;
+        for (i = 0; i < capacities.length; i++) {
+            lengths[i] = Math.floor((totalLength * capacities[i]) / totalCapacity);
+            used += lengths[i];
+        }
+        var remainder = totalLength - used;
+        var order = [];
+        for (i = 0; i < capacities.length; i++) order.push(i);
+        order.sort(function (a, b) {
+            var ra = (totalLength * capacities[a]) % totalCapacity;
+            var rb = (totalLength * capacities[b]) % totalCapacity;
+            if (ra !== rb) return rb - ra;
+            if (capacities[a] !== capacities[b]) return capacities[b] - capacities[a];
+            return a - b;
+        });
+        while (remainder > 0) {
+            var changed = false;
+            for (var k = 0; k < order.length; k++) {
+                var index = order[k];
+                if (lengths[index] < capacities[index]) {
+                    lengths[index]++;
+                    remainder--;
+                    changed = true;
+                    if (remainder === 0) break;
+                }
+            }
+            if (!changed) fail("the payload does not fit the channel capacities.");
+        }
+        return lengths;
+    }
+
+    function shuffledChannel(channel, seed) {
+        var order = pythonRandom(seed).shuffle(channel.length);
+        var out = new Uint8Array(channel.length);
+        for (var i = 0; i < channel.length; i++) out[i] = channel[order[i]];
+        return out;
+    }
+
+    function stcUnhide(vector, messageBits) {
+        var secondLayer = Math.floor(messageBits / 2);
+        return stcMlExtract(vector, 2, [messageBits - secondLayer, secondLayer], 10);
+    }
+
+    function unhideHeader(channel, seed) {
+        if (channel.length < HEADER_COVER_LEN) {
+            fail("the carrier is too small for the HStego header (it needs 640 pixels in the first channel).");
+        }
+        var shuffled = shuffledChannel(channel, seed);
+        return stcUnhide(shuffled.subarray(0, HEADER_COVER_LEN), HEADER_SIZE * 8);
+    }
+
+    function unhideRaw(channel, seed, byteLength, reservedPrefix) {
+        if (byteLength === 0) return new Uint8Array(0);
+        if (byteLength * 8 > channel.length - reservedPrefix) {
+            fail("a payload chunk does not fit in its carrier channel.");
+        }
+        var shuffled = shuffledChannel(channel, seed);
+        return stcUnhide(shuffled.subarray(reservedPrefix), byteLength * 8);
+    }
+
+    async function extractPlanes(planes, password, options, capacityOf, meta) {
+        var session = options && options.session ? options.session : await createSession(password);
+        var seed = seedFromBytes(await session.deriveSeed());
+        var header = unhideHeader(planes[0], seed);
+        var payloadLength = await session.decryptHeader(header);
+
+        var capacities = [];
+        for (var c = 0; c < planes.length; c++) capacities.push(capacityOf(planes[c]));
+        var chunks = splitLengthsByCapacity(payloadLength, effectivePayloadCapacities(capacities));
+        var ciphertext = new Uint8Array(payloadLength);
+        var at = 0;
+        for (c = 0; c < planes.length; c++) {
+            if (chunks[c] === 0) continue;
+            var part = unhideRaw(planes[c], seed, chunks[c], c === 0 ? HEADER_COVER_LEN : 0);
+            if (part.length !== chunks[c]) fail("an extracted payload chunk has the wrong length.");
+            ciphertext.set(part, at);
+            at += part.length;
+        }
+        if (at !== payloadLength) fail("the extracted payload is incomplete.");
+
+        var data = await session.decryptPayload(ciphertext);
+        return {
+            data: data,
+            format: meta.format,
+            width: meta.width,
+            height: meta.height,
+            channels: planes.length,
+            payloadLength: payloadLength
+        };
+    }
+
+    async function extractSpatial(input, password, options) {
+        if (!CF_HSTEGO_IMAGE || typeof CF_HSTEGO_IMAGE.decodeSpatial !== "function") {
+            fail("the spatial image decoder is not loaded.");
+        }
+        var bytes = toBytes(input);
+        if (bytes.length > MAX_IMAGE_FILE_SIZE) {
+            fail("the image is larger than HStego 0.6.1's 100 MiB input limit.");
+        }
+        var image = await CF_HSTEGO_IMAGE.decodeSpatial(bytes);
+        if (!image.planes || !image.planes.length) fail("the image has no colour channels.");
+        return extractPlanes(image.planes, password, options, function (plane) {
+            return spatialChannelCapacity(plane.length);
+        }, image);
+    }
+
+    function jpegChannelCapacity(plane) {
+        var nonzero = 0;
+        for (var i = 0; i < plane.length; i++) {
+            if (plane[i] !== 0) nonzero++;
+        }
+        var capacity = Math.floor((nonzero * 0.05) / 8);
+        var groups = Math.floor(capacity / 16);
+        capacity = (groups - 1) * 16;
+        capacity -= 36;
+        return capacity < 0 ? 0 : capacity;
+    }
+
+    function hstegoJpegPlanes(input) {
+        if (typeof cfDecodeJpegCoefficients !== "function") {
+            fail("the JPEG coefficient reader is not loaded.");
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(input);
+        } catch (err) {
+            fail("could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
+        }
+        var components = decoded.components;
+        if (!components || !components.length) fail("the JPEG has no DCT components.");
+        if (components.length !== 1 && components.length !== 3) {
+            fail("HStego 0.6.1 supports grayscale and three-component JPEG carriers; this JPEG has " + components.length + " components.");
+        }
+
+        /* hstegolib's jpeg_load turns libjpeg's [blockY][blockX][8][8] into the
+         * (blockY*8 + i, blockX*8 + j) coefficient image that unhide_raw flattens
+         * row-major. jpeg-coeff keeps the same natural 64-value blocks, so this is
+         * the only layout translation needed.
+         */
+        var planes = [];
+        for (var c = 0; c < components.length; c++) {
+            var component = components[c];
+            var blockCols = component.blocksPerLine;
+            var blockRows = component.blocksPerColumn;
+            if (!blockCols || !blockRows) fail("JPEG component " + c + " has no coefficient blocks.");
+            var out = new Int32Array(blockCols * 8 * blockRows * 8);
+            for (var by = 0; by < blockRows; by++) {
+                var row = component.blocks[by];
+                for (var bx = 0; bx < blockCols; bx++) {
+                    var block = row && row[bx];
+                    if (!block) fail("the JPEG scan data is incomplete.");
+                    for (var i = 0; i < 8; i++) {
+                        for (var j = 0; j < 8; j++) {
+                            out[(by * 8 + i) * blockCols * 8 + bx * 8 + j] = block[i * 8 + j] | 0;
+                        }
+                    }
+                }
+            }
+            planes.push(out);
+        }
+        return {format: "JPEG", width: decoded.width, height: decoded.height, planes: planes};
+    }
+
+    async function extractJpeg(input, password, options) {
+        var bytes = toBytes(input);
+        if (bytes.length > MAX_IMAGE_FILE_SIZE) {
+            fail("the image is larger than HStego 0.6.1's 100 MiB input limit.");
+        }
+        var jpeg = hstegoJpegPlanes(bytes);
+        return extractPlanes(jpeg.planes, password, options, jpegChannelCapacity, jpeg);
+    }
+
+    return {
+        constants: {
+            HEADER_SIZE: HEADER_SIZE,
+            HEADER_COVER_LEN: HEADER_COVER_LEN,
+            MAX_DECOMPRESSED_SIZE: MAX_DECOMPRESSED_SIZE,
+            MAX_IMAGE_FILE_SIZE: MAX_IMAGE_FILE_SIZE,
+            SCRYPT_N: SCRYPT_N,
+            SCRYPT_R: SCRYPT_R,
+            SCRYPT_P: SCRYPT_P
+        },
+        createScrypt: createScrypt,
+        createSession: createSession,
+        eaxDecrypt: eaxDecrypt,
+        cmac: cmac,
+        unpackPayload: unpackPayload,
+        pythonRandom: pythonRandom,
+        seedFromBytes: seedFromBytes,
+        cppRandom: cppRandom,
+        randperm: randperm,
+        getMatrix: getMatrix,
+        stcExtract: stcExtract,
+        stcMlExtract: stcMlExtract,
+        spatialChannelCapacity: spatialChannelCapacity,
+        jpegChannelCapacity: jpegChannelCapacity,
+        splitLengthsByCapacity: splitLengthsByCapacity,
+        extractSpatial: extractSpatial,
+        extractJpeg: extractJpeg
     };
 })();
 
@@ -11017,6 +13384,28 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: async function (input, args) {
             return CF_STEGO.extractLsbFamily(input, args[0], args[1]);
+        }
+    },
+    {
+        name: "StegoSuite Extract",
+        group: "Steganography",
+        description: "Extracts the payload hidden by StegoSuite 0.9.4 in a BMP, PNG, GIF or JPEG carrier. The payload layer is shared by every carrier: packed blocks (a text message and/or files) are compressed into a zlib-wrapped DEFLATE stream, encrypted with AES-256-CTR under a PBKDF2-HMAC-SHA1 key (65,536 rounds, 16-byte salt prepended), and prefixed with a three-byte big-endian total length. BMP and PNG carriers put three payload bits in each point's red, green and blue LSBs, using the carrier pixels and the same password-seeded point shuffle as the vendor tool. GIF carriers are read through GIFShuffle, which encodes the payload in the palette permutation; StegoSuite's sorted-colour-table fallback writes into pixel data and is not read here. JPEG carriers use StegoSuite's F5 variant: the password's char-code sum seeds a Java Random stream, which drives the coefficient permutation and the XOR pad. Enter the same password used when hiding; every carrier is encrypted even when the password was left blank. Text messages are returned as message.txt and file blocks keep their stored names. Use the carrier exactly as StegoSuite wrote it, not a re-saved or lossy copy.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","BMP","PNG","GIF","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            return CF_STEGO.extractStegoSuite(input, args[0], args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "HStego Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG and PGM carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy. HStego can also write TIFF carriers, but the browser worker has no TIFF decoder, so this operation accepts only PNG, PGM and JPEG.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","PNG","PGM","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            return CF_STEGO.extractHStego(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
         }
     }
 ];

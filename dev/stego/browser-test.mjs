@@ -1,11 +1,11 @@
 /* Browser test for the steganography nodes ------------------------------------
- *   node dev/stego/browser-test.mjs
+ *   node dev/stego/browser-test.mjs [--browser=chromium|firefox|webkit]
  *
  * The fixtures are carriers produced by OpenStego and JPHide themselves; see
  * fixtures/manifest.json for the exact commands. This test serves the built app,
  * imports a File node -> operation -> text result graph for each fixture and lets
  * the import-triggered run execute, then reads the payload from the real node
- * preview in Chromium. That means the OpenStego path exercises
+ * preview in the selected browser. That means the OpenStego path exercises
  * createImageBitmap/OffscreenCanvas and Web Crypto in the worker, and the JPHide
  * path exercises the JPEG DCT decoder there.
  */
@@ -14,13 +14,24 @@ import net from "node:net";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {chromium} from "playwright";
+import {chromium, firefox, webkit} from "playwright";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const FIXTURES = path.join(ROOT, "dev/stego/fixtures");
 const MANIFEST = path.join(FIXTURES, "manifest.json");
 const BOOT_TIMEOUT = 90_000;
 const RUN_TIMEOUT = 60_000;
+const BROWSERS = {chromium, firefox, webkit};
+
+function selectedBrowser() {
+    const arg = process.argv.find(value => value.startsWith("--browser="));
+    const name = (arg ? arg.slice("--browser=".length) : process.env.STEGO_BROWSER || "chromium")
+        .toLowerCase();
+    if (!BROWSERS[name]) {
+        throw new Error(`Unknown browser ${JSON.stringify(name)}; use chromium, firefox or webkit.`);
+    }
+    return {name, type: BROWSERS[name]};
+}
 
 function freePort() {
     return new Promise((resolve, reject) => {
@@ -206,6 +217,33 @@ export async function testFixture(page, fixture, carrier = null, payload = null)
         : `${payloadText.length} characters / ${payload.length} bytes`;
 }
 
+async function testRejection(page, {id, operation = "HStego Extract", carrier, bytes, values, expected, mime, version = "HStego 0.6.1"}) {
+    const fixture = {
+        id,
+        operation,
+        values,
+        carrier,
+        mime: mime || "application/octet-stream"
+    };
+    const graph = makeGraph(fixture, bytes);
+    await page.setInputFiles("#openFileInput", {
+        name: `${fixture.id}.json`,
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(graph))
+    });
+    await page.waitForFunction(expectedTitle => [...document.querySelectorAll("[data-node-title]")]
+        .some(node => node.textContent === expectedTitle), `Result · ${fixture.id}`, {timeout: 30_000});
+    try {
+        await page.waitForFunction(({expectedText, expectedVersion}) => {
+            const errors = [...document.querySelectorAll("[data-node-error]")];
+            return errors.some(node => node.textContent.includes(expectedText) &&
+                (!expectedVersion || node.textContent.includes(expectedVersion)));
+        }, {expectedText: expected, expectedVersion: version}, {timeout: RUN_TIMEOUT});
+    } catch (err) {
+        throw new Error(`${fixture.id} did not reject the carrier with ${JSON.stringify(expected)}.\n${await diagnostics(page)}`);
+    }
+}
+
 async function main() {
     const manifest = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
     const fixtures = Array.isArray(manifest.fixtures) ? manifest.fixtures : [];
@@ -220,10 +258,11 @@ async function main() {
 
     try {
         server = await startServer(port);
+        const selected = selectedBrowser();
         try {
-            browser = await chromium.launch({headless: true});
+            browser = await selected.type.launch({headless: true});
         } catch (err) {
-            throw new Error(`Could not launch Chromium. Run "npx playwright install chromium" first.\n${err.message}`);
+            throw new Error(`Could not launch ${selected.name}. Run "npx playwright install ${selected.name}" first.\n${err.message}`);
         }
         const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
         await context.addInitScript(() => {
@@ -242,14 +281,90 @@ async function main() {
                 !document.querySelector("#boot");
         }, null, {timeout: BOOT_TIMEOUT});
 
-        console.log(`CipherFlow stego browser test · Chromium ${browser.version()}`);
+        console.log(`CipherFlow stego browser test · ${selected.name} ${browser.version()}`);
         for (const fixture of fixtures) {
+            if (fixture.expectedError) {
+                try {
+                    await testRejection(page, {
+                        id: fixture.id,
+                        operation: fixture.operation,
+                        carrier: fixture.carrier,
+                        bytes: fs.readFileSync(fixturePath(fixture, "carrier")),
+                        values: fixture.values,
+                        expected: fixture.expectedError,
+                        mime: fixture.mime,
+                        version: "wbStego4open"
+                    });
+                    console.log(`ok    ${fixture.id} · ${fixture.operation} · rejected: ${fixture.expectedError}`);
+                } catch (err) {
+                    failures++;
+                    console.error(`FAIL  ${fixture.id} · ${fixture.operation}\n      ${String(err.message || err).replace(/\n/g, "\n      ")}`);
+                }
+                continue;
+            }
+            const started = Date.now();
+            let ui = null;
+            if (fixture.operation === "HStego Extract") {
+                ui = await page.evaluateHandle(() => {
+                    const state = {ticks: 0, start: performance.now(), timer: null};
+                    state.timer = setInterval(() => { state.ticks++; }, 25);
+                    return state;
+                });
+            }
             try {
                 const detail = await testFixture(page, fixture);
-                console.log(`ok    ${fixture.id} · ${fixture.operation} · ${detail}`);
+                let uiText = "";
+                if (ui) {
+                    const measured = await page.evaluate(state => {
+                        clearInterval(state.timer);
+                        return {ticks: state.ticks, elapsed: Math.round(performance.now() - state.start)};
+                    }, ui);
+                    if (measured.ticks < 2) {
+                        throw new Error(`${fixture.id}: the main thread served only ${measured.ticks} tick(s) during extraction`);
+                    }
+                    uiText = ` · ${measured.ticks} UI ticks / ${measured.elapsed} ms`;
+                }
+                console.log(`ok    ${fixture.id} · ${fixture.operation} · ${detail}${uiText} · ${Date.now() - started} ms`);
             } catch (err) {
+                if (ui) await page.evaluate(state => clearInterval(state.timer), ui).catch(() => {});
                 failures++;
                 console.error(`FAIL  ${fixture.id} · ${fixture.operation}\n      ${String(err.message || err).replace(/\n/g, "\n      ")}`);
+            }
+        }
+        const pngCarrier = fs.readFileSync(path.join(FIXTURES, "hstego-phase3/gray-text.png"));
+        const rejections = [
+            {
+                id: "hstego-tiff",
+                carrier: "hstego-gray.tif",
+                bytes: Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0]),
+                values: ["Auto", ""],
+                expected: "TIFF carriers are not supported",
+                mime: "image/tiff"
+            },
+            {
+                id: "hstego-wrong-password",
+                carrier: "hstego-gray.png",
+                bytes: pngCarrier,
+                values: ["Auto", "phase3-wrong-password"],
+                expected: "authentication failed",
+                mime: "image/png"
+            },
+            {
+                id: "hstego-truncated",
+                carrier: "hstego-truncated.png",
+                bytes: pngCarrier.subarray(0, 100),
+                values: ["Auto", "phase3-password"],
+                expected: "truncated",
+                mime: "image/png"
+            }
+        ];
+        for (const rejection of rejections) {
+            try {
+                await testRejection(page, rejection);
+                console.log(`ok    ${rejection.id} · HStego Extract · rejected: ${rejection.expected}`);
+            } catch (err) {
+                failures++;
+                console.error(`FAIL  ${rejection.id} · HStego Extract\n      ${String(err.message || err).replace(/\n/g, "\n      ")}`);
             }
         }
     } finally {

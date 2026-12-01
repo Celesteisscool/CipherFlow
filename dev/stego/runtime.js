@@ -4937,6 +4937,10 @@ var CF_STEGO = (function () {
         return aesDecryptBlockRounds(block, roundKeys, 14);
     }
 
+    function aesEncryptBlock(block, roundKeys) {
+        return aesEncryptBlockRounds(block, roundKeys, 14);
+    }
+
     // Raw CBC: no padding is added, removed or checked. The caller keeps the
     // returned next Iv when a file's data blocks continue one cipher stream.
     function aes256CbcDecrypt(ciphertext, key, iv) {
@@ -5021,6 +5025,15 @@ var CF_STEGO = (function () {
 
     async function sha512(bytes) {
         return new Uint8Array(await webCryptoSubtle().digest("SHA-512", bytes));
+    }
+
+    async function pbkdf2Sha1(seed, salt, iterations, length) {
+        var subtle = webCryptoSubtle();
+        var material = await subtle.importKey("raw", seed, "PBKDF2", false, ["deriveBits"]);
+        return new Uint8Array(await subtle.deriveBits(
+            {name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-1"},
+            material, length * 8
+        ));
     }
 
     async function pbkdf2Sha256(seed, salt, iterations, length) {
@@ -7823,8 +7836,593 @@ var CF_STEGO = (function () {
         return wavStegFromWav(input, lsb, byteCount);
     }
 
+    /* ------------------------------------------------------------- STEGOSUITE
+     * StegoSuite 0.9.4 uses one payload layer for every carrier. The payload is
+     * the packed block stream, raw-deflated, then AES-256-CTR encrypted with a
+     * PBKDF2-HMAC-SHA1 key (65,536 rounds) and a 16-byte salt prepended. The
+     * three-byte big-endian header is the total payload size including itself.
+     * BMP and PNG carriers spread three payload bits per point (red, green and
+     * blue LSBs) over a password-shuffled point list with StegoSuite's
+     * homogeneous-area filter. GIFShuffle carries the payload in the palette
+     * permutation. JPEG uses StegoSuite's F5 variant, whose random stream is
+     * seeded by the sum of the password's char codes rather than by a digest.
+     */
+
+    function stegosuiteSeed(password) {
+        var hash = md5(utf8Encode(password == null ? "" : String(password)));
+        var seed = 0n;
+        for (var i = 0; i < 8; i++) seed = (seed << 8n) | BigInt(hash[i]);
+        return seed;
+    }
+
+    function stegosuitePasswordRandom(password) {
+        return javaRandom(stegosuiteSeed(password));
+    }
+
+    function stegosuiteShuffle(list, random) {
+        // java.util.Collections.shuffle(List, Random).
+        for (var i = list.length; i > 1; i--) {
+            var j = random.nextInt(i);
+            var swap = list[i - 1];
+            list[i - 1] = list[j];
+            list[j] = swap;
+        }
+        return list;
+    }
+
+    function stegosuiteBigIntBytes(value) {
+        // java.math.BigInteger.toByteArray() for a positive value.
+        if (value === 0n) return new Uint8Array([0]);
+        var hex = value.toString(16);
+        if (hex.length % 2) hex = "0" + hex;
+        var out = new Uint8Array(hex.length / 2);
+        for (var i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+        if (out[0] & 0x80) {
+            var signed = new Uint8Array(out.length + 1);
+            signed.set(out, 1);
+            return signed;
+        }
+        return out;
+    }
+
+    function stegosuiteBmpRgba(input) {
+        // ImageIO reads the BMP, and the Windows BMP plug-in is uncompressed RGB.
+        // Keep the same pixels the browser decoder returns; the Node self-test has
+        // no BMP decoder, so this small fallback covers the vendor carrier.
+        var image = silentEyeReadBmp(input);
+        var rgba = new Uint8Array(image.width * image.height * 4);
+        for (var i = 0; i < image.width * image.height; i++) {
+            rgba[i * 4] = image.pixels[i * 3];
+            rgba[i * 4 + 1] = image.pixels[i * 3 + 1];
+            rgba[i * 4 + 2] = image.pixels[i * 3 + 2];
+            rgba[i * 4 + 3] = 255;
+        }
+        return {width: image.width, height: image.height, data: rgba};
+    }
+
+    function stegosuiteHomogeneousPoints(width, height, rgba) {
+        // BMPPointFilterHomogeneous/PNGPointFilterHomogeneous. The vendor tests
+        // only the four diagonal neighbours because the guard is `dX != x &&
+        // dY != y`; reproduce that, including the 3x3 points it marks filtered.
+        var filtered = new Uint8Array(width * height);
+        if (width < 3 || height < 3) return filtered;
+        var normalized = new Int32Array(width * height);
+        for (var i = 0; i < width * height; i++) {
+            var argb = ((rgba[i * 4 + 3] << 24) | (rgba[i * 4] << 16) |
+                (rgba[i * 4 + 1] << 8) | rgba[i * 4 + 2]);
+            normalized[i] = argb & ~0x010101;
+        }
+        for (var x = 1; x < width - 1; x++) {
+            for (var y = 1; y < height - 1; y++) {
+                var reference = normalized[y * width + x];
+                if (normalized[(y - 1) * width + x - 1] !== reference ||
+                    normalized[(y - 1) * width + x + 1] !== reference ||
+                    normalized[(y + 1) * width + x - 1] !== reference ||
+                    normalized[(y + 1) * width + x + 1] !== reference) continue;
+                for (var dX = x - 1; dX <= x + 1; dX++) {
+                    for (var dY = y - 1; dY <= y + 1; dY++) {
+                        filtered[dY * width + dX] = 1;
+                    }
+                }
+            }
+        }
+        return filtered;
+    }
+
+    function stegosuitePointOrder(width, height, filtered, password) {
+        var count = 0;
+        for (var i = 0; i < width * height; i++) if (!filtered[i]) count++;
+        var points = new Int32Array(count);
+        var at = 0;
+        for (var y = 0; y < height; y++) {
+            for (var x = 0; x < width; x++) {
+                var index = y * width + x;
+                if (!filtered[index]) points[at++] = index;
+            }
+        }
+        return stegosuiteShuffle(points, stegosuitePasswordRandom(password));
+    }
+
+    function stegosuiteReadBitstream(nextBit) {
+        var header = 0;
+        var headerBits = 0;
+        var data = null;
+        var at = 0;
+        var current = 0;
+        var count = 0;
+        for (;;) {
+            var bit = nextBit();
+            if (headerBits < 24) {
+                header = (header << 1) | bit;
+                headerBits++;
+                if (headerBits === 24) {
+                    if (header < 3) fail("This carrier's StegoSuite length header is too short; it may not be a StegoSuite carrier, or the password may be wrong.");
+                    if (header - 3 > MAX_OUTPUT) fail("The StegoSuite payload is larger than this page will decode.");
+                    data = new Uint8Array(header - 3);
+                    if (!data.length) return data;
+                }
+            } else {
+                current = (current << 1) | bit;
+                if (++count === 8) {
+                    data[at++] = current;
+                    current = 0;
+                    count = 0;
+                    if (at === data.length) return data;
+                }
+            }
+        }
+    }
+
+    async function stegosuiteImagePixels(input, kind) {
+        var options = {premultiplyAlpha: "none", colorSpaceConversion: "none"};
+        if (kind === "BMP") {
+            try {
+                return await decodeImage(toBytes(input), options);
+            } catch (err) {
+                return stegosuiteBmpRgba(input);
+            }
+        }
+        return decodeImage(toBytes(input), options);
+    }
+
+    async function stegosuiteLsbExtract(input, password, kind) {
+        var image = await stegosuiteImagePixels(input, kind);
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var filtered = stegosuiteHomogeneousPoints(width, height, data);
+        var points = stegosuitePointOrder(width, height, filtered, password);
+        var pointAt = 0;
+        var channel = 0;
+        var payload = stegosuiteReadBitstream(function () {
+            while (pointAt < points.length) {
+                var point = points[pointAt];
+                var bit = (data[point * 4 + channel] & 1);
+                if (++channel === 3) {
+                    channel = 0;
+                    pointAt++;
+                }
+                return bit;
+            }
+            fail("This image ran out of StegoSuite points before the payload was complete; it may not be a StegoSuite carrier, or the password may be wrong.");
+        });
+        return stegosuiteDecodePayload(payload, password);
+    }
+
+    function stegosuiteGifColors(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 13 || bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46) {
+            fail("StegoSuite's GIF carrier needs a GIF87a or GIF89a file.");
+        }
+        var packed = bytes[10];
+        if (!(packed & 0x80)) {
+            fail("This GIF has no global colour table; StegoSuite writes a global palette for its palette carrier.");
+        }
+        var size = 2 << (packed & 0x07);
+        if (13 + size * 3 > bytes.length) fail("This GIF's colour table is truncated.");
+        var colors = [];
+        var seen = new Set();
+        for (var i = 0; i < size; i++) {
+            var at = 13 + i * 3;
+            var key = (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
+            if (!seen.has(key)) {
+                seen.add(key);
+                colors.push(key);
+            }
+        }
+        if (colors.length < 2) fail("This GIF has fewer than two distinct palette colours, so it cannot be a GIFShuffle carrier.");
+        return colors;
+    }
+
+    function stegosuiteRgbToLab(r, g, b) {
+        var rr = r / 255.0, gg = g / 255.0, bb = b / 255.0;
+        var X = 0.950470, Y = 1.0, Z = 1.088830;
+        rr = rr <= 0.04045 ? rr / 12.92 : Math.pow((rr + 0.055) / 1.055, 2.4);
+        gg = gg <= 0.04045 ? gg / 12.92 : Math.pow((gg + 0.055) / 1.055, 2.4);
+        bb = bb <= 0.04045 ? bb / 12.92 : Math.pow((bb + 0.055) / 1.055, 2.4);
+        var x = ((0.4124564 * rr) + (0.3575761 * gg) + (0.1804375 * bb)) / X;
+        var y = ((0.2126729 * rr) + (0.7151522 * gg) + (0.0721750 * bb)) / Y;
+        var z = ((0.0193339 * rr) + (0.1191920 * gg) + (0.9503041 * bb)) / Z;
+        x = x > 0.008856 ? Math.pow(x, 1.0 / 3) : (7.787037 * x) + (4.0 / 29);
+        y = y > 0.008856 ? Math.pow(y, 1.0 / 3) : (7.787037 * y) + (4.0 / 29);
+        z = z > 0.008856 ? Math.pow(z, 1.0 / 3) : (7.787037 * z) + (4.0 / 29);
+        return [(116 * y) - 16, 500 * (x - y), 200 * (y - z)];
+    }
+
+    function stegosuiteCiede2000(lab1, lab2) {
+        var pi = Math.PI;
+        var L1 = lab1[0], a1 = lab1[1], b1 = lab1[2];
+        var L2 = lab2[0], a2 = lab2[1], b2 = lab2[2];
+        var Cab1 = Math.sqrt((a1 * a1) + (b1 * b1));
+        var Cab2 = Math.sqrt((a2 * a2) + (b2 * b2));
+        var Cab = 0.5 * (Cab1 + Cab2);
+        var G = 0.5 * (1 - Math.sqrt(Math.pow(Cab, 7) / (Math.pow(Cab, 7) + Math.pow(25, 7))));
+        var ap1 = (1 + G) * a1, ap2 = (1 + G) * a2;
+        var Cp1 = Math.sqrt((ap1 * ap1) + (b1 * b1));
+        var Cp2 = Math.sqrt((ap2 * ap2) + (b2 * b2));
+        var Cpp = Cp1 * Cp2;
+        var hp1 = Math.atan2(b1, ap1);
+        if (hp1 < 0) hp1 += 2 * pi;
+        var hp2 = Math.atan2(b2, ap2);
+        if (hp2 < 0) hp2 += 2 * pi;
+        var dL = L2 - L1, dC = Cp2 - Cp1, dhp = hp2 - hp1;
+        if (dhp > pi) dhp -= 2 * pi;
+        if (dhp < -pi) dhp += 2 * pi;
+        if (Cpp === 0) dhp = 0;
+        var dH = 2 * Math.sqrt(Cpp) * Math.sin(dhp / 2);
+        var Lp = 0.5 * (L1 + L2), Cp = 0.5 * (Cp1 + Cp2);
+        var hp = 0.5 * (hp1 + hp2);
+        if (Math.abs(hp1 - hp2) > pi) hp -= pi;
+        if (hp < 0) hp += 2 * pi;
+        if (Cpp === 0) hp = hp1 + hp2;
+        var Lpm502 = (Lp - 50) * (Lp - 50);
+        var Sl = 1 + ((0.015 * Lpm502) / Math.sqrt(20 + Lpm502));
+        var Sc = 1 + (0.045 * Cp);
+        var T = ((1 - (0.17 * Math.cos(hp - (pi / 6)))) + (0.24 * Math.cos(2 * hp)) +
+            (0.32 * Math.cos((3 * hp) + (pi / 30)))) - (0.20 * Math.cos((4 * hp) - ((63 * pi) / 180)));
+        var Sh = 1 + (0.015 * Cp * T);
+        var ex = (((180 / pi) * hp) - 275) / 25;
+        var delthetarad = ((30 * pi) / 180) * Math.exp(-1 * (ex * ex));
+        var Rc = 2 * Math.sqrt(Math.pow(Cp, 7) / (Math.pow(Cp, 7) + Math.pow(25, 7)));
+        var RT = -1 * Math.sin(2 * delthetarad) * Rc;
+        dL = dL / Sl;
+        dC = dC / Sc;
+        dH = dH / Sh;
+        return Math.sqrt((dL * dL) + (dC * dC) + (dH * dH) + (RT * dC * dH));
+    }
+
+    function stegosuiteSortColors(colors) {
+        // ColorUtils.sortColors(distinct(colors), CIEDE_2000): for every possible
+        // starting colour, walk to the nearest unvisited colour and keep the path
+        // with the smallest total distance. Pair distances are cached because the
+        // same pairs recur in every start's greedy walk.
+        var n = colors.length;
+        if (n < 2) return colors.slice();
+        var labs = new Array(n);
+        for (var i = 0; i < n; i++) {
+            var color = colors[i];
+            labs[i] = stegosuiteRgbToLab((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+        }
+        var distances = new Float64Array(n * n);
+        for (i = 0; i < distances.length; i++) distances[i] = NaN;
+        function distance(a, b) {
+            var index = a * n + b;
+            var value = distances[index];
+            if (value !== value) {
+                value = stegosuiteCiede2000(labs[a], labs[b]);
+                distances[index] = value;
+                distances[b * n + a] = value;
+            }
+            return value;
+        }
+        var best = null;
+        var bestSum = Infinity;
+        for (var base = 0; base < n; base++) {
+            var remaining = new Int32Array(n - 1);
+            var at = 0;
+            for (i = 0; i < n; i++) if (i !== base) remaining[at++] = i;
+            var sorted = new Int32Array(n);
+            sorted[0] = base;
+            var last = base;
+            var sum = 0;
+            var remainingCount = remaining.length;
+            for (var step = 1; step < n; step++) {
+                var bestIndex = 0;
+                var bestDistance = Infinity;
+                for (i = 0; i < remainingCount; i++) {
+                    var currentDistance = distance(last, remaining[i]);
+                    if (currentDistance < bestDistance) {
+                        bestDistance = currentDistance;
+                        bestIndex = i;
+                    }
+                }
+                sum += bestDistance;
+                last = remaining[bestIndex];
+                sorted[step] = last;
+                for (i = bestIndex; i + 1 < remainingCount; i++) remaining[i] = remaining[i + 1];
+                remainingCount--;
+            }
+            if (sum < bestSum) {
+                bestSum = sum;
+                best = sorted;
+            }
+        }
+        var out = new Array(n);
+        for (i = 0; i < n; i++) out[i] = colors[best[i]];
+        return out;
+    }
+
+    function stegosuiteGifShuffle(input, password) {
+        var table = stegosuiteGifColors(input);
+        var randomTable = stegosuiteShuffle(stegosuiteSortColors(table), stegosuitePasswordRandom(password));
+        var n = table.length;
+        var positions = new Map();
+        for (var i = 0; i < n; i++) positions.set(table[i], i);
+        var number = 0n;
+        for (i = 0; i < n - 1; i++) {
+            var color = randomTable[i];
+            var pos = positions.get(color);
+            number = number * BigInt(n - i) + BigInt(pos);
+            for (var j = i + 1; j < n; j++) {
+                var other = randomTable[j];
+                var otherPos = positions.get(other);
+                if (otherPos > pos) positions.set(other, otherPos - 1);
+            }
+        }
+        var bytes = stegosuiteBigIntBytes(number);
+        if (!bytes.length || bytes[0] !== 1) {
+            fail("The GIF palette does not decode to a StegoSuite payload; the password may be wrong, or this may be a sorted-colour-table carrier rather than GIFShuffle.");
+        }
+        var payload = bytes.subarray(1);
+        if (payload.length < 3) fail("The GIF palette payload is too short to contain a StegoSuite length header.");
+        var total = (payload[0] << 16) | (payload[1] << 8) | payload[2];
+        if (total < 3 || total > payload.length || total - 3 > MAX_OUTPUT) {
+            fail("The GIF palette payload's StegoSuite length header is invalid; the password may be wrong.");
+        }
+        return stegosuiteDecodePayload(payload.subarray(3, total), password);
+    }
+
+    function stegosuiteF5Random(password) {
+        var sum = 0;
+        var text = password == null ? "" : String(password);
+        for (var i = 0; i < text.length; i++) sum += text.charCodeAt(i);
+        var random = javaRandom(BigInt(sum));
+        function nextByte() {
+            var byte = random.next(32) & 0xff;
+            return byte > 127 ? byte - 256 : byte;
+        }
+        function nextValue(maxValue) {
+            var value = nextByte() | (nextByte() << 8) | (nextByte() << 16) | (nextByte() << 24);
+            var result = value % maxValue;
+            if (result < 0) result += maxValue;
+            return result;
+        }
+        return {nextByte: nextByte, nextValue: nextValue};
+    }
+
+    function stegosuiteF5Permutation(size, random) {
+        var shuffled = new Int32Array(size);
+        for (var i = 0; i < size; i++) shuffled[i] = i;
+        var maxRandom = size;
+        for (i = 0; i < size; i++) {
+            var randomIndex = random.nextValue(maxRandom--);
+            var swap = shuffled[randomIndex];
+            shuffled[randomIndex] = shuffled[maxRandom];
+            shuffled[maxRandom] = swap;
+        }
+        return shuffled;
+    }
+
+    function stegosuiteF5FromCoefficients(coefficients, password) {
+        var size = coefficients.length;
+        if (!size) fail("StegoSuite's F5 carrier needs a JPEG with DCT coefficients.");
+        var random = stegosuiteF5Random(password);
+        var permutation = stegosuiteF5Permutation(size, random);
+        var header = 0, bits = 0, pos = 0;
+        while (bits < 32) {
+            if (pos >= size) fail("This JPEG ran out of coefficients before completing StegoSuite's F5 header; it may not be a StegoSuite carrier, or the password may be wrong.");
+            var index = permutation[pos++];
+            if ((index & 63) === 0) continue;
+            var value = coefficients[index] | 0;
+            if (value === 0) continue;
+            header |= (value > 0 ? value & 1 : 1 - (value & 1)) << bits;
+            bits++;
+        }
+        header ^= random.nextByte();
+        header ^= random.nextByte() << 8;
+        header ^= random.nextByte() << 16;
+        header ^= random.nextByte() << 24;
+        var k = (header >> 24) % 32;
+        if (k < 0) k += 32;
+        if (k > 7) fail("This JPEG does not contain a readable StegoSuite F5 header (matrix parameter " + k + "); it may not be a StegoSuite carrier, or the password may be wrong.");
+        var length = header & 0x007fffff;
+        if (length <= 0) fail("This JPEG has no StegoSuite F5 payload: the header's length field is zero.");
+        if (length > MAX_OUTPUT) fail("The StegoSuite F5 payload is larger than this page will decode.");
+        if (length > size) fail("The StegoSuite F5 header claims " + length + " bytes, more than this JPEG's coefficients can carry.");
+        var output = new Uint8Array(length);
+        var outAt = 0;
+        var current = 0;
+        var available = 0;
+        var n = k === 0 ? 0 : (1 << k) - 1;
+        function outputByte(value) {
+            current |= value << available;
+            if (++available === 8) {
+                current ^= random.nextByte() & 0xff;
+                output[outAt++] = current & 0xff;
+                current = 0;
+                available = 0;
+            }
+        }
+        if (n > 0) {
+            var startOfN = pos;
+            while (outAt < length) {
+                var hash = 0;
+                var code = 1;
+                while (code <= n) {
+                    if (startOfN >= size) fail("The JPEG ended before the whole StegoSuite F5 payload was recovered (the header claims " + length + " bytes).");
+                    var at = permutation[startOfN++];
+                    if ((at & 63) === 0) continue;
+                    var coefficient = coefficients[at] | 0;
+                    if (coefficient === 0) continue;
+                    if ((coefficient > 0 ? coefficient & 1 : 1 - (coefficient & 1)) === 1) hash ^= code;
+                    code++;
+                }
+                for (var j = 0; j < k && outAt < length; j++) outputByte((hash >> j) & 1);
+            }
+        } else {
+            while (outAt < length) {
+                if (pos >= size) fail("The JPEG ended before the whole StegoSuite F5 payload was recovered (the header claims " + length + " bytes).");
+                var index2 = permutation[pos++];
+                if ((index2 & 63) === 0) continue;
+                var value2 = coefficients[index2] | 0;
+                if (value2 === 0) continue;
+                outputByte(value2 > 0 ? value2 & 1 : 1 - (value2 & 1));
+            }
+        }
+        return output;
+    }
+
+    function stegosuiteF5FromJpeg(input, password) {
+        var bytes = toBytes(input);
+        if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+            fail("StegoSuite's F5 carrier needs a JPEG file (no SOI marker).");
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            fail("Could not read the JPEG's DCT coefficients: " + (err && err.message ? err.message : err));
+        }
+        return stegosuiteF5FromCoefficients(f5Coefficients(decoded), password);
+    }
+
+    async function stegosuiteDecodePayload(payload, password) {
+        if (payload.length < 16) fail("The StegoSuite payload is too short to contain a salt and ciphertext.");
+        var salt = payload.subarray(0, 16);
+        var cipher = payload.subarray(16);
+        var key;
+        try {
+            key = await pbkdf2Sha1(utf8Encode(password == null ? "" : String(password)), salt, 65536, 32);
+        } catch (err) {
+            fail("Could not derive the StegoSuite key: " + (err && err.message ? err.message : err));
+        }
+        var plain;
+        try {
+            plain = stegcloakAesCtr(cipher, key, new Uint8Array(16));
+        } catch (err) {
+            fail("Could not decrypt the StegoSuite payload. Check the password.");
+        }
+        var packed;
+        try {
+            if (typeof DecompressionStream !== "function") fail("This browser cannot decompress the StegoSuite payload (DecompressionStream is missing).");
+            var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream("deflate"));
+            packed = new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch (err) {
+            fail("Could not decompress the StegoSuite payload. Check the password.");
+        }
+        var files = [];
+        var messageCount = 0;
+        var at = 0;
+        while (at < packed.length) {
+            if (at + 5 > packed.length) fail("The StegoSuite block stream is truncated.");
+            var type = packed[at];
+            var size = readBE32(packed, at + 1);
+            if (at + 5 + size > packed.length) fail("The StegoSuite block stream is truncated.");
+            var block = packed.subarray(at + 5, at + 5 + size);
+            at += 5 + size;
+            if (type === 2) {
+                var message = utf8Decode(block);
+                var name = messageCount === 0 ? "message.txt" : "message-" + (messageCount + 1) + ".txt";
+                messageCount++;
+                files = files.concat(toNamedFile(utf8Encode(message), name, "message.txt"));
+            } else if (type === 1) {
+                if (block.length < 4) fail("The StegoSuite file block is truncated.");
+                var nameLength = readBE32(block, 0);
+                if (4 + nameLength > block.length) fail("The StegoSuite file name is truncated.");
+                var fileName = utf8Decode(block.subarray(4, 4 + nameLength));
+                files = files.concat(toNamedFile(block.subarray(4 + nameLength), fileName, "file.bin"));
+            } else {
+                fail("The StegoSuite payload contains an unknown block type (" + type + ").");
+            }
+        }
+        if (!files.length) fail("The StegoSuite payload contains no message or files.");
+        return files;
+    }
+
+    async function stegosuiteExtract(input, carrier, password) {
+        var bytes = toBytes(input);
+        var kind = String(carrier == null ? "Auto" : carrier);
+        if (kind === "Auto") {
+            if (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) kind = "BMP";
+            else if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) kind = "PNG";
+            else if (bytes.length > 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) kind = "GIF";
+            else if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) kind = "JPEG";
+            else fail("Auto could not identify a BMP, PNG, GIF or JPEG StegoSuite carrier.");
+        }
+        if (kind === "BMP" || kind === "PNG") return stegosuiteLsbExtract(bytes, password, kind);
+        if (kind === "GIF") return stegosuiteGifShuffle(bytes, password);
+        if (kind === "JPEG") {
+            var payload = stegosuiteF5FromJpeg(bytes, password);
+            if (payload.length < 3) fail("The StegoSuite F5 payload is too short to contain a length header.");
+            var total = (payload[0] << 16) | (payload[1] << 8) | payload[2];
+            if (total < 3 || total > payload.length) fail("The StegoSuite F5 length header is invalid.");
+            return stegosuiteDecodePayload(payload.subarray(3, total), password);
+        }
+        fail("Choose Auto, BMP, PNG, GIF or JPEG as the StegoSuite carrier.");
+    }
+
+    // HStego 0.6.1 writes HS2 carriers as PNG, PGM or JPEG. TIFF is the fourth
+    // spatial format the vendor can write, but the worker has no TIFF decoder;
+    // Phase 5 decided not to add one just for this operation.
+    function hstegoCarrierKind(bytes) {
+        if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
+            bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d &&
+            bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return "PNG";
+        if (bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x35 || bytes[1] === 0x32)) return "PGM";
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "JPEG";
+        if (bytes.length >= 4 &&
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) return "TIFF";
+        return "";
+    }
+
+    async function hstegoExtract(input, carrier, password) {
+        if (typeof CF_HSTEGO === "undefined" || !CF_HSTEGO ||
+            typeof CF_HSTEGO.extractSpatial !== "function" ||
+            typeof CF_HSTEGO.extractJpeg !== "function") {
+            fail("HStego 0.6.1: the HStego decoder is not loaded.");
+        }
+        var bytes = toBytes(input);
+        var selected = String(carrier == null ? "Auto" : carrier).trim().toUpperCase();
+        var detected = hstegoCarrierKind(bytes);
+        if (!selected || selected === "AUTO") {
+            if (detected === "TIFF") {
+                fail("HStego 0.6.1: TIFF carriers are not supported (the browser worker has no TIFF decoder); use a PNG, PGM or JPEG carrier.");
+            }
+            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM or JPEG carrier.");
+            selected = detected;
+        }
+        if (selected === "PNG" && detected !== "PNG") {
+            fail("HStego 0.6.1: the Carrier option is PNG, but this file is not a PNG image.");
+        }
+        if (selected === "PGM" && detected !== "PGM") {
+            fail("HStego 0.6.1: the Carrier option is PGM, but this file is not a PGM image.");
+        }
+        if (selected === "JPEG" && detected !== "JPEG") {
+            fail("HStego 0.6.1: the Carrier option is JPEG, but this file is not a JPEG image.");
+        }
+        if (selected !== "PNG" && selected !== "PGM" && selected !== "JPEG") {
+            fail("HStego 0.6.1: choose Auto, PNG, PGM or JPEG as the carrier.");
+        }
+        var result = selected === "JPEG"
+            ? await CF_HSTEGO.extractJpeg(bytes, password)
+            : await CF_HSTEGO.extractSpatial(bytes, password);
+        return toNamedFile(result.data, "hstego.payload.bin", "hstego.payload.bin");
+    }
+
     return {
         toBytes: toBytes,
+        extractHStego: hstegoExtract,
         md5: md5,
         desDecryptBlock: desDecryptBlock,
         desEncryptBlock: desEncryptBlock,
@@ -7891,6 +8489,7 @@ var CF_STEGO = (function () {
         steghideSaferSk128Decrypt: steghideSaferSk128Decrypt,
         steghidePanamaDecrypt: steghidePanamaDecrypt,
         aesExpandKeySize: aesExpandKeySize,
+        aesEncryptBlock: aesEncryptBlock,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,
         extractSilentEye: silentEyeExtract,
@@ -7937,6 +8536,22 @@ var CF_STEGO = (function () {
         aesDecryptBlock: aesDecryptBlock,
         stegoshareKey: stegoshareKey,
         stegoshareReadImage: stegoshareReadImage,
-        stegoshareAssemble: stegoshareAssemble
+        stegoshareAssemble: stegoshareAssemble,
+        stegosuiteSeed: stegosuiteSeed,
+        stegosuitePasswordRandom: stegosuitePasswordRandom,
+        stegosuiteBmpRgba: stegosuiteBmpRgba,
+        stegosuiteHomogeneousPoints: stegosuiteHomogeneousPoints,
+        stegosuitePointOrder: stegosuitePointOrder,
+        stegosuiteReadBitstream: stegosuiteReadBitstream,
+        stegosuiteSortColors: stegosuiteSortColors,
+        stegosuiteCiede2000: stegosuiteCiede2000,
+        stegosuiteGifColors: stegosuiteGifColors,
+        stegosuiteGifShuffle: stegosuiteGifShuffle,
+        stegosuiteF5Random: stegosuiteF5Random,
+        stegosuiteF5Permutation: stegosuiteF5Permutation,
+        stegosuiteF5FromCoefficients: stegosuiteF5FromCoefficients,
+        stegosuiteF5FromJpeg: stegosuiteF5FromJpeg,
+        stegosuiteDecodePayload: stegosuiteDecodePayload,
+        extractStegoSuite: stegosuiteExtract
     };
 })();

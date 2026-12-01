@@ -12056,12 +12056,13 @@ function buildLabRows() {
         row.className = "test-row";
         row.dataset.index = String(item.index);
         const meta = OPS[item.op] || {};
-        const kindLabel = item.kind === "official" ? "KAT" : item.kind === "roundtrip" ? "roundtrip" : item.kind === "textroundtrip" ? "pipeline" : "probe";
+        const kindLabel = item.kind === "official" ? "KAT" : item.kind === "stego" ? "stego" : item.kind === "roundtrip" ? "roundtrip" : item.kind === "textroundtrip" ? "pipeline" : "probe";
         const kindClass = item.kind === "official" ? "kat" : "probe";
         const subtitle = item.kind === "official"
             ? `${esc(meta.category || "")} · ${esc(item.name || "")}${item.blockedReason ? (item.blockedEnv ? " · blocked in this browser" : " · blocked upstream") : item.drift ? " · known upstream drift" : ""}`
             : item.kind === "roundtrip" ? "Encodes, then decodes, and compares the original bytes"
             : item.kind === "textroundtrip" ? "Runs the pipeline and compares the result to the input text"
+            : item.kind === "stego" ? `${esc(meta.category || "")} · ${esc(item.tool || "vendor carrier")} fixture`
             : `${esc(meta.category || "")} · live probe${item.expected !== undefined || item.expectedContains ? " · known expected output" : ""}`;
         row.innerHTML = `
             <div class="test-main" data-test-main>
@@ -12164,7 +12165,9 @@ function renderTestDetail(item) {
         ? (item.expectedError || item.expectedMatch || item.unexpectedMatch
             ? `Expected ${item.expectedMatch ? "output matching " + item.expectedMatch.source : item.unexpectedMatch ? "output NOT matching " + item.unexpectedMatch.source : "error"}:\n` + (item.expected ?? "")
             : testPreview(item.expected ?? "", 1600))
-        : (item.skip ? "Skipped: " + item.skip
+        : (item.kind === "stego"
+            ? `Recover ${formatBytes(b64ToBytes(item.expectedBase64 || "").length)}${item.expectedName ? ` as “${item.expectedName}”` : ""}:\n` + testPreview(item.expected ?? "", 1600)
+            : item.skip ? "Skipped: " + item.skip
             : item.expected !== undefined ? testPreview(item.expected, 1600)
             : item.expectedContains ? "Output must contain: " + item.expectedContains
             : "No fixed expected output. This is a live probe through the engine.");
@@ -12233,6 +12236,7 @@ function matchesLabFilter(item) {
     if (f === "blocked" && item.status !== "blocked") return false;
     if (f === "skip" && item.status !== "skip" && !item.skip) return false;
     if (f === "dcode" && item.kind !== "dcode") return false;
+    if (f === "stego" && item.kind !== "stego") return false;
     return true;
 }
 function renderLabVisible() {
@@ -12550,6 +12554,40 @@ async function runTestItem(item, auto = false) {
             if (!ok) item.error = item.extract === "html-text"
                 ? `The decoded archive did not hand back the original bytes: ${formatBytes(decodedBytes.length)} of file listing, sample not found intact.`
                 : `Roundtrip mismatch: ${encodedBytes.length} compressed bytes decoded to ${decodedBytes.length} (expected ${src.length}).`;
+            updateTestRow(item);
+            if (item.opened) renderTestDetail(item);
+            if (lab.opened) updateLabSummary();
+            noteLabResult();
+            return;
+        }
+        if (item.kind === "stego") {
+            // A stego carrier is binary and the payload it hides is bytes, not
+            // presentation text, so this check reads the raw dish instead of the
+            // string view the text probes use. List<File> extractors also name the
+            // recovered file, and that stored name is part of the answer.
+            const input = item.inputBase64 ? base64ToArrayBuffer(item.inputBase64) : new ArrayBuffer(0);
+            const response = await engine.bakeRecipe(item.recipe, input, {
+                returnType: "ArrayBuffer",
+                timeout: auto ? 30000 : 60000
+            });
+            if (response?.error) throw new Error(response.error.displayStr || String(response.error));
+            let files = null;
+            try { files = await dishFiles(response.dish); } catch { files = null; }
+            const actualBytes = files?.[0]?.bytes || normalizeEngineResult(response.result, response.type);
+            const expectedBytes = item.expectedBase64 ? b64ToBytes(item.expectedBase64) : enc.encode(item.expected ?? "");
+            const bytesOk = actualBytes.length === expectedBytes.length && actualBytes.every((b, i) => b === expectedBytes[i]);
+            const nameOk = !item.expectedName || Boolean(files?.some(file => file.name === item.expectedName));
+            item.duration = performance.now() - t0;
+            const shownBytes = actualBytes.length > 400 && looksBinary(actualBytes) ? actualBytes.slice(0, 400) : actualBytes;
+            item.actual = `${files?.length ? files.map(file => file.name).join(", ") + " · " : ""}${looksBinary(shownBytes) ? bytesToHex(shownBytes, " ") : utf8(shownBytes)}`;
+            if (bytesOk && nameOk) {
+                item.status = "pass";
+            } else {
+                item.status = "fail";
+                item.error = !bytesOk
+                    ? `Recovered ${formatBytes(actualBytes.length)} instead of the expected ${formatBytes(expectedBytes.length)}.`
+                    : `Recovered “${files?.[0]?.name || "(no file)"}”, expected “${item.expectedName}”.`;
+            }
             updateTestRow(item);
             if (item.opened) renderTestDetail(item);
             if (lab.opened) updateLabSummary();

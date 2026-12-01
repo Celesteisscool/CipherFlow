@@ -75,6 +75,63 @@ for (const spec of STEGO) {
     stegoCategory.ops.push(spec.name);
 }
 
+/* The lab runs each steganography extractor against a real vendor carrier, not a
+ * text probe. One small fixture per operation is embedded in the plan as base64,
+ * with the payload it hides; everything else about the carrier stays in the
+ * committed manifest. This is what makes those rows pass or fail instead of
+ * reporting that they need a File node. */
+const STEGO_LAB_FIXTURES = {
+    "OpenStego Extract": "openstego-randomlsb",
+    "JPHide / JPSeek Extract": "jphide",
+    "JSteg Extract": "jsteg",
+    "F5 Extract": "f5",
+    "SilentEye Extract": "silenteye-wav8",
+    "Stegpy Extract": "stegpy-jpeg",
+    "SNOW Extract": "snow-ascii",
+    "StegFS Extract": "stegfs-gallery",
+    "OutGuess Extract": "outguess-04-default",
+    "StegoShare Extract": "stegoshare-set",
+    "WavSteg Extract": "wavsteg-8-mono",
+    "DeepSound Extract": "deepsound-dsc2-normal",
+    "Steghide Extract": "steghide-jpeg",
+    "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb"
+};
+// The name the carrier stores, for the extractors that hand back a List<File>.
+// It is not always the fixture's payload filename (SilentEye's is the message
+// the vendor tool chose, and DeepSound truncates it to eight characters).
+const STEGO_LAB_NAMES = {
+    "OpenStego Extract": "openstego-randomlsb.payload.txt",
+    "SilentEye Extract": "silenteye-message.txt",
+    "StegFS Extract": "gallery.txt",
+    "Stegpy Extract": "stegpy.payload.txt",
+    "StegoShare Extract": "stegoshare-set.payload.txt",
+    "DeepSound Extract": "deepsound.paylo.txt",
+    "Steghide Extract": "steghide.payload.txt"
+};
+const stegoLabChecks = new Map();
+{
+    const manifest = JSON.parse(fs.readFileSync("dev/stego/fixtures/manifest.json", "utf8")).fixtures;
+    const dir = "dev/stego/fixtures/";
+    for (const [op, id] of Object.entries(STEGO_LAB_FIXTURES)) {
+        const fixture = manifest.find(f => f.id === id);
+        if (!fixture) throw new Error(`Steganography lab fixture ${id} is missing from the manifest`);
+        const carrier = fs.readFileSync(dir + fixture.carrier);
+        const payload = fs.readFileSync(dir + fixture.payload);
+        stegoLabChecks.set(op, {
+            op,
+            kind: "stego",
+            name: `${fixture.id} · ${fixture.carrier}`,
+            inputBase64: carrier.toString("base64"),
+            expectedBase64: payload.toString("base64"),
+            expected: payload.toString("utf8"),
+            recipe: [{op, args: fixture.values}],
+            expectedName: STEGO_LAB_NAMES[op],
+            carrier: fixture.carrier,
+            tool: fixture.tool
+        });
+    }
+}
+
 const opNames = Object.keys(CONFIG);
 const catOf = new Map();
 for (const cat of CATEGORIES) {
@@ -688,13 +745,18 @@ const primaryCovered = new Set(tests.map(item => item.op));
 for (const name of opNames) {
     if (DCODE_NAMES.has(name) || primaryCovered.has(name)) continue;
     if (stegoNames.has(name)) {
-        // These need a real carrier and its password, not a text probe; a File Input
-        // node is the way to exercise them.
+        const stegoCheck = stegoLabChecks.get(name);
+        if (stegoCheck) {
+            tests.push(stegoCheck);
+            continue;
+        }
+        // A new extractor without a chosen carrier still gets a row, so it cannot
+        // disappear from the lab silently.
         tests.push({
             op: name,
             kind: "probe",
             input: "",
-            skip: "Needs a real OpenStego image, JPHide/JPSeek, OutGuess, JSteg or F5 JPEG, WavSteg or SilentEye BMP/WAV/JPEG, StegoShare PNG/ZIP set, StegFS volume image or SNOW text carrier, plus its password, path, key, LSB/byte count, bit count, header/distribution setting or compression flag; open one with a File Input node."
+            skip: "Needs a real carrier from this tool, plus its password and format settings; open one with a File Input node."
         });
         continue;
     }
@@ -777,6 +839,7 @@ const sizes = {
     tests: fs.statSync("dev/testplan.json").size,
     official: tests.filter(t => t.kind === "official").length,
     dcode: tests.filter(t => t.kind === "dcode").length,
+    stego: tests.filter(t => t.kind === "stego").length,
     dcodeOps: DCODE.length,
     stegoOps: STEGO.length,
     probes: tests.filter(t => t.kind === "probe" && !t.skip && t.expected === undefined && t.expectedContains === undefined).length,

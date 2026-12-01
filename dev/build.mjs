@@ -311,6 +311,7 @@ ${css}
                 <option value="blocked">Blocked</option>
                 <option value="official">Known-answer</option>
                 <option value="dcode">Recreated ops</option>
+                <option value="stego">Steganography</option>
                 <option value="probes">Live probes</option>
                 <option value="skip">Not auto-run</option>
             </select>

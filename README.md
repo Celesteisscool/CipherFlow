@@ -1,7 +1,8 @@
-# NodeChef / CipherFlow
+# CipherFlow
 
-An offline **node-based CyberChef** editor: drop CyberChef operations onto a canvas, wire
-them together into a graph, and run several inputs through the chain.
+An offline **node-based CyberChef** editor: drop operations onto a canvas, wire them into a
+graph, and run several inputs through the chain. Everything — the engine, the operations, the
+steganography decoders, the symbol art — runs locally in web workers. Nothing is uploaded.
 
 The app is `index.html` plus an `assets/` folder. The page carries the shell, the editor and
 the operation catalogue; the CyberChef worker, its operation modules, the symbol alphabets,
@@ -9,56 +10,64 @@ the test plan and the Bad Apple video are fetched from `assets/` the first time 
 needs them, then cached by the browser. There is nothing to install and no CDN, and once
 those files are cached the app works offline.
 
-The **?** in the node list opens the reference, a seven-step tour walks through the canvas,
-and the **flask** opens the verification lab: known-answer vectors, live probes and graph
-wiring checks for every operation. All three are part of the same page.
+**Live site:** <https://celesteisscool.github.io/CipherFlow/>
 
-- **App entry point:** [`index.html`](index.html) (the built shell; serve it with `assets/`)
-- **Engine:** CyberChef 11.5.0 (Apache-2.0), loaded from `assets/chefworker.js`; operation modules are fetched on demand
-- Extra operations recreated in the style of dCode and CacheSleuth live in [`dev/dcode/`](dev/dcode)
+## What's in it
+
+- **713 operations.** CyberChef 11.5.0's catalogue, plus 195 operations recreated in the style
+  of dCode and CacheSleuth and 14 extractors for real steganography tools' carriers. Every
+  operation argument gets its own port, so a key, IV, password, number or dropdown can be typed
+  in or wired from another node.
+- **Bundles and functions.** A bundle carries a list on one wire; operations downstream run once
+  per entry, arguments zip or broadcast, and Compact / Expand / Pick / Fork build and split the
+  lists. Functions are graphs of your own with up to 32 inputs and 32 outputs, placeable like
+  any other node and saved inside the graph file.
+- **Magic.** Wire data in and Magic runs the whole library over it — including every Caesar
+  shift — scores the results, and ranks them; click a row to send that result downstream.
+- **353 symbol alphabets and 11,915 glyphs.** Pigpen, the dancing men, Ogham, the Voynich hand,
+  Dothraki, Teyvat, Wingdings and the alphabets dCode and CacheSleuth publish art for, searchable
+  and filterable by tag. A symbol node is a transcription surface: click tiles to spell a reading,
+  or type it in.
+- **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
+  Levels inspect containers and media. The Steganography category reads carriers written by
+  OpenStego, JPHide / JPSeek, JSteg, F5, SilentEye, stegpy, SNOW, StegFS, OutGuess, StegoShare,
+  WavSteg, DeepSound, steghide and Stegify / Cloacked Pixel / LSBSteg, keeping the recovered
+  file's name where the carrier stores one.
+- **A verification lab.** Known-answer vectors from CyberChef's own test suite, live probes,
+  graph-wiring checks, and a real vendor carrier for every steganography extractor, run from
+  the flask button.
+- **Examples.** Ready-made graphs for Base64, Morse, JWTs, AES, symbol alphabets and a
+  steganography gallery with carriers from the tools above.
+
+The **?** in the node list opens the full reference, and a seven-step tour walks through the
+canvas the first time the page is opened.
 
 ## Run it locally
 
-Serve the folder over HTTP (opening the file directly with `file://` is not supported,
-because the app runs the engine in web workers):
+Serve the repository root over HTTP (opening `index.html` with `file://` does not work, because
+the app runs the engine in web workers):
 
 ```bash
 node dev/serve.mjs 8788
 # then open http://127.0.0.1:8788/index.html
 ```
 
-Serve the repository root, not `index.html` alone: the server must also expose `assets/`,
-or the engine worker and its modules will 404.
+Serve the folder, not `index.html` alone: the server must also expose `assets/`, or the engine
+worker and its modules will 404.
 
-## Deploy with GitHub Pages
+## Deploy
 
-This repo is laid out for Pages: `index.html` is at the repository root, and Pages serves that
-branch root as the site.
+GitHub Pages serves the repository root of `main`; pushing a rebuilt `index.html` together with
+its `assets/` publishes it. The tracked `.nojekyll` makes Pages serve the files verbatim instead
+of running them through Jekyll. Everything committed to `main` is public at the origin above, so
+keep working notes out of the tree.
 
-1. Push this repo to GitHub (see below).
-2. In the repository, go to **Settings → Pages**.
-3. Under **Build and deployment**, set **Source** to `Deploy from a branch`, branch **`main`**,
-   folder **`/ (root)`**.
-4. Once the deploy finishes the site is live at `https://<your-username>.github.io/<repo-name>/`.
-
-Everything committed to `main` is reachable at that origin, so keep private working notes out
-of the tree. The tracked `.nojekyll` file makes Pages serve the files verbatim instead of
-running them through Jekyll.
-
-**Push it the first time:**
-
-```bash
-git remote add origin https://github.com/<your-username>/<repo-name>.git
-git push -u origin main
-```
-
-Note: the shell is **1.7 MB** (measured at 358 KB Brotli). `assets/` is about **66 MB** in
-total, but it is not one download: the worker is 6 MB, the 24 operation modules are about
-29 MB combined (only the modules a recipe names are fetched), the symbol art is 26 MB
-(only when a symbol alphabet is opened), the test plan is 1.9 MB (only when the lab is
-opened) and the Bad Apple video is 4.5 MB (only when that node is placed). GitHub Pages
-serves all of it compressed, so the first use of each feature pays for its file once;
-after that it is cached and runs offline.
+The shell is **2.5 MB** (0.80 MB Brotli). `assets/` is about **70 MB** in total, but it is not
+one download: the worker is 6.0 MB, the 25 operation modules are about 30.8 MB combined (only
+the modules a recipe names are fetched), the symbol art is 25.8 MB (only when a symbol alphabet
+is opened), the test plan is 2.5 MB (only when the lab is opened) and the Bad Apple video is
+4.7 MB (only when that node is placed). GitHub Pages serves all of it compressed, so the first
+use of each feature pays for its file once; after that it is cached and runs offline.
 
 ## Repository layout
 
@@ -68,32 +77,58 @@ assets/               worker, operation modules, glyph art, test plan, Bad Apple
 dev/app.js            UI source: canvas, nodes, wiring, run loop
 dev/styles.css        UI source: styles
 dev/dcode/            recreated dCode/CacheSleuth operations (payload + runtime + ops)
+dev/stego/            steganography extractors, decoders and tool fixtures
 dev/symbols/          symbol alphabets: shipped glyph art, tag vocabulary, source verifier
 dev/build.mjs         writes index.html and assets/ from the sources and extracted worker
 dev/gen-meta.mjs      builds the operation catalogue + test plan
+dev/fetch-inputs.mjs  reconstructs the two extracted build inputs
 dev/serve.mjs         tiny dev static server (dev only, not part of the app)
 dev/collect-*.mjs     scripts that collect the operation fixtures/tests used by gen-meta
 dev/chess.js          pure chess rules for the Chess node; dev/chess.test.mjs checks them
 dev/testregister-stub.mjs
 ```
 
-### Rebuilding `index.html`
+## Rebuilding `index.html`
 
-The build reads two extracted inputs that are generated from the `cyberchef` npm
-package and are **not committed** (they are large and reproducible):
+The build reads two extracted inputs that are generated from a CyberChef 11.5.0 production
+build and are **not committed** (they are large and reproducible):
 
 - `dev/modules/modules/*.js` — the per-operation module dumps
 - `/tmp/chefworker.js` — the extracted CyberChef worker (`dev/build.mjs` requires it)
 
-Generated files that are also not committed: `dev/cc-tests.json` (from
-`collect-entry.mjs`), `dev/meta.json` and `dev/testplan.json` (from `gen-meta.mjs`).
+`dev/fetch-inputs.mjs` writes both. It takes a real prod build when one is on disk
+(`CYBERCHEF_PROD`, else `node_modules/cyberchef/build/prod`) and otherwise reconstructs them
+from the committed `assets/` tree, which is that same build — so a fresh clone can build.
+
+Generated files that are also not committed: `dev/cc-tests.json` (from `collect-entry.mjs`),
+`dev/meta.json` and `dev/testplan.json` (from `gen-meta.mjs`).
 
 ```bash
 npm install
+node dev/fetch-inputs.mjs    # -> dev/modules/modules/*.js, /tmp/chefworker.js
 node dev/collect-entry.mjs   # -> dev/cc-tests.json
-node dev/gen-meta.mjs        # -> dev/meta.json, dev/testplan.json
-node dev/build.mjs           # -> index.html
+node dev/gen-meta.mjs        # -> dev/meta.json, dev/testplan.json (rerun after op/arg changes)
+node dev/build.mjs           # -> index.html, assets/
 ```
+
+The release number lives in `package.json` as `w.x.y.z` and `dev/build.mjs` writes it into the
+page; never edit the number in `index.html`.
+
+## Checks
+
+There is no general test suite (`npm test` is a stub). The checks that exist:
+
+```bash
+node dev/chess.test.mjs                 # perft, FEN round-trips, replay, illegal moves
+node dev/dcode/selftest.mjs [filter]    # known answers + encode/decode roundtrips
+node dev/stego/selftest.mjs             # extractor fixtures, roundtrips, file names
+node dev/symbols/verify-source.mjs [slug ...] [--dcode]
+node dev/stego/browser-test.mjs         # Playwright: real nodes against tool carriers
+node dev/stego/live-test.mjs            # the same against the deployed site
+```
+
+`verify-source.mjs` fetches each glyph from the source that publishes it; CacheSleuth
+mismatches fail the run, while dCode pages drift and `--dcode` findings are informational.
 
 ## License
 

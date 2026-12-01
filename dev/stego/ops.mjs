@@ -156,6 +156,32 @@ export const ops = [
         }
     },
     {
+        name: "HiddenWave Extract",
+        group: "Steganography",
+        description: "Extracts a text message hidden in a WAV by techchipnet's HiddenWave (the HiddenWave.py / ExWave.py scripts). HiddenWave writes one message bit into the least-significant bit of every byte of the WAV's PCM data, not one bit per sample, so the operation reads the raw data chunk byte by byte: eight bits make one character, most-significant bit first. The vendor encoder pads the message with hash characters and its decoder stops at the first three in a row (###), returning the text before them. There is no password, length field, compression, encryption or magic marker. The scripts hide text only and use Python's ord()/chr(), so this operation returns the recovered bytes as Latin-1 text; an ASCII message is the normal case. Use the WAV exactly as HiddenWave wrote it, not a re-exported or converted copy.",
+        args: [],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: function (input) {
+            return CF_STEGO.extractHiddenWave(input);
+        }
+    },
+    {
+        name: "Stegano Extract",
+        group: "Steganography",
+        description: "Extracts a text message hidden in a PNG, BMP or other RGB image by Stegano 3.0.0's LSB module (the stegano-lsb CLI or stegano.lsb.hide). Stegano writes the message's bytes into the low bit of each pixel's red, green and blue channels, three bits per pixel, most-significant bit first. Before the message it stores an ASCII decimal byte count and a colon, so the operation reads the prefix, then exactly that many bytes, then decodes them as UTF-8 or UTF-32LE. Pixel order is scanline order (row-major) by default; carriers written with the CLI's -g option visit the same grid through a number sequence instead, so choose the same Generator, and enter the same Shift (-s) if one was used. Stegano's Fermat, Mersenne, Carmichael, Ackermann and Shi-Tomasi orders are not offered, because the first four cannot address a useful number of pixels and the last needs OpenCV corner detection. There is no password, encryption, compression or checksum, so a wrong generator or shift normally fails the byte-count prefix instead of returning text. Use the PNG or BMP that stegano-lsb wrote, not a re-saved or lossy copy; the message is text only, and -f's base64-wrapped files are not unwrapped here.",
+        args: [
+            {name: "Generator", type: "option", value: ["Default (identity)", "Triangular numbers", "Eratosthenes (primes)", "Composite numbers", "Fibonacci", "Logarithmic", "LFSR"], defaultIndex: 0},
+            {name: "Shift (-s)", type: "number", value: 0},
+            {name: "Encoding", type: "option", value: ["UTF-8", "UTF-32LE"], defaultIndex: 0}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: function (input, args) {
+            return CF_STEGO.extractStegano(input, args[0], args[1], args[2]);
+        }
+    },
+    {
         name: "WavSteg Extract",
         group: "Steganography",
         description: "Extracts bytes hidden in a WAV by stego-lsb's WavSteg (the stegolsb wavsteg command, version 1.7.4). WavSteg overwrites the low bits of each interleaved PCM sample's raw little-endian byte group: for 16-, 24- and 32-bit audio that is the most-significant (last) byte, not the sample integer's low byte. It takes the last LSBs of each group and packs them most-significant-bit first. It reads 8-, 16-, 24- and 32-bit integer PCM RIFF/WAVE files, including WAVE_FORMAT_EXTENSIBLE PCM, with any channel count. WavSteg has no header, magic or length field, so give it the same LSBs per sample (-n) and exact byte count (-b) used when hiding; a byte count of 0 recovers the data chunk's entire LSB capacity, which can expose a payload with a known length but otherwise leaves trailing sample noise. There is no password or encryption layer. Use the WAV exactly as WavSteg wrote it, not a re-exported or converted copy, and note that the format cannot detect a wrong byte count.",

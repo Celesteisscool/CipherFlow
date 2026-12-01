@@ -2894,6 +2894,12 @@ function putSample(target, offset, sample, width, modulus) {
  *              message, each group of 0-7 spaces carries 3 bits, and the
  *              optional -C Huffman layer and -p ICE/CFB encryption are undone
  *              after the bits are read.
+ *   HiddenWave techchipnet's WAV text carrier: the LSB of every PCM data byte,
+ *              eight bits per character, MSB first, ending at the first "###";
+ *              text only, with no password or length field.
+ *   Stegano    Stegano 3.0's RGB LSB image carrier: an ASCII byte count and a
+ *              colon, then the message in three bits per pixel, with the
+ *              library's generator sequence and -s shift supplied by the caller.
  *   WavSteg    stego-lsb 1.7.4's headerless PCM layout: the low bits of the
  *              interleaved little-endian samples, MSB first, with the -n and
  *              -b settings supplied by the caller.
@@ -2913,8 +2919,10 @@ function putSample(target, offset, sample, width, modulus) {
  * (bitsource.c / bitsink.c from the jpeg-jsteg-v4 patch), StegoShare
  * 1.01 (Stego.java), StegFS (stegfs.c, mkfs.c), OutGuess 0.2
  * (jpg.c, iterator.c, arc.c, golay.c), SNOW 20130616 (encode.c,
- * compress.c, encrypt.c, ice.c, huffcode.h), and stego-lsb 1.7.4
- * (WavSteg.py, bit_manipulation.py).
+ * compress.c, encrypt.c, ice.c, huffcode.h), stego-lsb 1.7.4
+ * (WavSteg.py, bit_manipulation.py), techchipnet's HiddenWave 1.0
+ * (HiddenWave.py, ExWave.py), and Stegano 3.0.0 (tools.py, lsb/lsb.py,
+ * lsb/generators.py).
  */
 var CF_STEGO = (function () {
     "use strict";
@@ -8404,10 +8412,11 @@ var CF_STEGO = (function () {
         return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
     }
 
-    function wavStegParse(input) {
+    function wavStegParse(input, label) {
+        label = label || "WavSteg";
         var bytes = toBytes(input);
         if (bytes.length < 12 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "WAVE") {
-            fail("WavSteg needs a RIFF/WAVE file. Attach the WAV carrier written by stego-lsb, not a converted or re-exported copy.");
+            fail(label + " needs a RIFF/WAVE file. Attach the WAV carrier the tool wrote, not a converted or re-exported copy.");
         }
 
         var format = null;
@@ -8436,16 +8445,16 @@ var CF_STEGO = (function () {
                         0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
                     for (var g = 0; g < pcmGuid.length; g++) {
                         if (bytes[start + 24 + g] !== pcmGuid[g]) {
-                            fail("This WAV uses an extensible sub-format other than integer PCM. WavSteg reads PCM samples only.");
+                            fail("This WAV uses an extensible sub-format other than integer PCM. " + label + " reads PCM samples only.");
                         }
                     }
                     audioFormat = 1;
                 }
                 if (audioFormat !== 1) {
-                    fail("This WAV uses audio format 0x" + audioFormat.toString(16) + ". WavSteg reads integer PCM samples only (not float, A-law, mu-law or ADPCM).");
+                    fail("This WAV uses audio format 0x" + audioFormat.toString(16) + ". " + label + " reads integer PCM samples only (not float, A-law, mu-law or ADPCM).");
                 }
                 if (bitsPerSample !== 8 && bitsPerSample !== 16 && bitsPerSample !== 24 && bitsPerSample !== 32) {
-                    fail("WavSteg supports 8, 16, 24 or 32 bits per sample; this WAV uses " + bitsPerSample + ".");
+                    fail(label + " supports 8, 16, 24 or 32 bits per sample; this WAV uses " + bitsPerSample + ".");
                 }
                 if (!channels || blockAlign !== channels * (bitsPerSample / 8)) {
                     fail("The WAV's channel count and block alignment do not agree with its sample width.");
@@ -8521,6 +8530,277 @@ var CF_STEGO = (function () {
             fail("The WAV data ended before the requested byte count could be read.");
         }
         return toByteArray(out);
+    }
+
+    /* -------------------------------------------------------------- HiddenWave
+     * techchipnet's HiddenWave (HiddenWave.py / ExWave.py) writes one message
+     * bit into the least-significant bit of every byte of the WAV's PCM data,
+     * not one bit per sample. Eight bits make one character, most-significant
+     * bit first, and the vendor encoder pads the message with '#' so its decoder
+     * can stop at the first "###". There is no password, length prefix,
+     * compression or signature. The scripts use Python's ord()/chr(), so the
+     * recovered bytes are returned as Latin-1 text; ASCII is the normal case.
+     */
+    function hiddenWaveExtract(input) {
+        var wav = wavStegParse(input, "HiddenWave");
+        var scan = wav.sampleCount * wav.sampleBytes;
+        var chars = [];
+        var value = 0;
+        var bitCount = 0;
+        for (var i = 0; i < scan; i++) {
+            value = (value << 1) | (wav.bytes[wav.dataOffset + i] & 1);
+            if (++bitCount === 8) {
+                chars.push(value);
+                value = 0;
+                bitCount = 0;
+                var n = chars.length;
+                if (n >= 3 && chars[n - 1] === 35 && chars[n - 2] === 35 && chars[n - 3] === 35) {
+                    chars.length = n - 3;
+                    var text = "";
+                    for (var c = 0; c < chars.length; c++) text += String.fromCharCode(chars[c]);
+                    return text;
+                }
+                if (n > MAX_OUTPUT) {
+                    fail("The HiddenWave message is larger than this page will decode.");
+                }
+            }
+        }
+        fail("No HiddenWave end marker (###) was found in this WAV. Attach the WAV HiddenWave wrote, not the original cover; the vendor tool terminates its text with three hash characters.");
+    }
+
+    /* ---------------------------------------------------------------- Stegano
+     * Stegano 3.0's LSB module (the stegano-lsb CLI, stegano.lsb.hide) writes
+     * the message into the low bit of each pixel's red, green and blue
+     * channels: three bits per pixel, most-significant bit first. The payload
+     * opens with an ASCII decimal byte count and a colon, so the decoder stops
+     * after that many message bytes. Without -g the pixels are visited in
+     * identity order, n = 0, 1, 2, ... with col = n % width and row =
+     * floor(n / width), i.e. scanline order. The -g sequences below (primes,
+     * composites, triangular numbers, Fibonacci, logarithmic, LFSR) only change
+     * that visiting order, and -s skips that many values first. There is no
+     * password, encryption, compression or signature, and the vendor supports
+     * UTF-8 and UTF-32LE only. Stegano's Fermat, Mersenne, Carmichael,
+     * Ackermann and Shi-Tomasi orders are not offered: the first four cannot
+     * address a useful number of pixels, and the last needs OpenCV corner
+     * detection.
+     */
+    var STEGANO_GENERATORS = {
+        "Default (identity)": "identity",
+        "Triangular numbers": "triangular",
+        "Eratosthenes (primes)": "eratosthenes",
+        "Composite numbers": "composite",
+        "Fibonacci": "fibonacci",
+        "Logarithmic": "logarithmic",
+        "LFSR": "lfsr"
+    };
+
+    // Stegano's polynomial taps, indexed by the LFSR register size (n).
+    var STEGANO_LFSR_TAPS = {
+        2: [2, 1], 3: [3, 1], 4: [4, 1], 5: [5, 2], 6: [6, 1], 7: [7, 1],
+        8: [8, 4, 3, 2], 9: [9, 4], 10: [10, 3], 11: [11, 2],
+        12: [12, 6, 4, 1], 13: [13, 4, 3, 1], 14: [14, 8, 6, 1], 15: [15, 1],
+        16: [16, 12, 3, 1], 17: [17, 3], 18: [18, 7], 19: [19, 5, 2, 1],
+        20: [20, 3], 21: [21, 2], 22: [22, 1], 23: [23, 5], 24: [24, 7, 2, 1],
+        25: [25, 3], 26: [26, 6, 2, 1], 27: [27, 5, 2, 1], 28: [28, 3],
+        29: [29, 2], 30: [30, 23, 2, 1], 31: [31, 3]
+    };
+
+    // The vendor's dictionary sieve, simplified to a growing trial-division
+    // list: only the primes needed to visit the payload are ever computed.
+    function steganoPrimeSource() {
+        var primes = [2];
+        var candidate = 3;
+        var index = 0;
+        return function () {
+            while (index >= primes.length) {
+                var value = candidate;
+                candidate += 2;
+                var prime = true;
+                for (var p = 0; p < primes.length; p++) {
+                    if (primes[p] * primes[p] > value) break;
+                    if (value % primes[p] === 0) {
+                        prime = false;
+                        break;
+                    }
+                }
+                if (prime) primes.push(value);
+            }
+            return primes[index++];
+        };
+    }
+
+    function steganoLfsr(pixelCount) {
+        var remaining = pixelCount;
+        var size = 0;
+        while (remaining > 1) {
+            remaining = Math.floor(remaining / 2);
+            size++;
+        }
+        var taps = STEGANO_LFSR_TAPS[size];
+        if (!taps) {
+            fail("The LFSR generator needs an image whose pixel count fits a supported register size (4 to 2^31 pixels).");
+        }
+        var state = [];
+        for (var i = 0; i < size; i++) state.push(0);
+        state[0] = 1;
+        return function () {
+            var feedback = 0;
+            for (var t = 0; t < taps.length; t++) feedback ^= state[taps[t] - 1];
+            state.pop();
+            state.unshift(feedback);
+            var value = 0;
+            for (var bit = 0; bit < size; bit++) {
+                if (state[bit]) value += Math.pow(2, bit);
+            }
+            return value;
+        };
+    }
+
+    function steganoGenerator(kind, pixelCount) {
+        var count = 0;
+        var fibonacciA = 1;
+        var fibonacciB = 2;
+        var logarithmic = 1;
+        var primeSource;
+        var lastPrime = 3;
+        var cursor = 4;
+        var end = 3;
+        switch (kind) {
+        case "triangular":
+            return function () {
+                var value = count * (count + 1) / 2;
+                count++;
+                return value;
+            };
+        case "eratosthenes":
+            return steganoPrimeSource();
+        case "composite":
+            primeSource = steganoPrimeSource();
+            return function () {
+                for (;;) {
+                    if (cursor < end) return cursor++;
+                    var prime = primeSource();
+                    cursor = lastPrime + 1;
+                    end = prime;
+                    lastPrime = prime;
+                }
+            };
+        case "fibonacci":
+            return function () {
+                var value = fibonacciA;
+                fibonacciA = fibonacciB;
+                fibonacciB = value + fibonacciB;
+                return value;
+            };
+        case "logarithmic":
+            return function () {
+                var value = logarithmic;
+                var exponent = Math.floor(Math.log10(value));
+                while (Math.pow(10, exponent + 1) <= value) exponent++;
+                while (exponent > 0 && Math.pow(10, exponent) > value) exponent--;
+                logarithmic = value + Math.pow(10, exponent);
+                return value;
+            };
+        case "lfsr":
+            return steganoLfsr(pixelCount);
+        default:
+            return function () { return count++; };
+        }
+    }
+
+    function steganoDecodeText(bytes, encoding) {
+        var raw = new Uint8Array(bytes);
+        if (String(encoding) === "UTF-32LE") {
+            if (raw.length % 4) {
+                fail("This image is not a Stegano carrier, or its generator or shift is wrong: the recovered UTF-32LE text is not a whole number of code units.");
+            }
+            var text = "";
+            for (var i = 0; i < raw.length; i += 4) {
+                var code = (raw[i] | (raw[i + 1] << 8) | (raw[i + 2] << 16) | (raw[i + 3] << 24)) >>> 0;
+                if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+                    fail("This image is not a Stegano carrier, or its generator or shift is wrong: the recovered bytes are not valid UTF-32LE text.");
+                }
+                text += String.fromCodePoint(code);
+            }
+            return text;
+        }
+        try {
+            return new TextDecoder("utf-8", {fatal: true}).decode(raw);
+        } catch (err) {
+            fail("This image is not a Stegano carrier, or its generator or shift is wrong: the recovered bytes are not valid UTF-8. If the message was hidden with -e UTF-32LE, choose that encoding.");
+        }
+    }
+
+    async function extractStegano(input, generator, shift, encoding) {
+        var image = lsbImageRgba(await decodeImage(toBytes(input), {
+            premultiplyAlpha: "none", colorSpaceConversion: "none"
+        }));
+        var width = image.width;
+        var height = image.height;
+        var data = image.data;
+        var label = STEGANO_GENERATORS[String(generator)] ? String(generator) : "Default (identity)";
+        var kind = STEGANO_GENERATORS[label];
+        var skip = Math.floor(Number(shift) || 0);
+        if (skip < 0) skip = 0;
+        var next = steganoGenerator(kind, width * height);
+        for (var s = 0; s < skip; s++) next();
+
+        var capacity = Math.floor(width * height * 3 / 8);
+        var total = 0;
+        var limit = -1;
+        var prefixLength = 0;
+        var prefix = "";
+        var bytes = [];
+        var value = 0;
+        var bitCount = 0;
+        var steps = 0;
+        var maxSteps = width * height * 4 + 1024;
+        while (steps++ < maxSteps) {
+            var pixel = next();
+            if (!isFinite(pixel) || pixel < 0 || pixel % 1 !== 0) {
+                fail("The " + label + " generator produced an invalid pixel index for this image.");
+            }
+            var row = Math.floor(pixel / width);
+            var col = pixel - row * width;
+            if (row >= height) {
+                fail("The " + label + " generator ran past this image's last row. Check the generator and shift, or the carrier may not be a Stegano image.");
+            }
+            var at = (row * width + col) * 4;
+            for (var channel = 0; channel < 3; channel++) {
+                value = (value << 1) | (data[at + channel] & 1);
+                if (++bitCount < 8) continue;
+                var byte = value;
+                value = 0;
+                bitCount = 0;
+                total++;
+                if (limit < 0) {
+                    if (byte === 0x3a) {
+                        if (!prefix.length) {
+                            fail("This image is not a Stegano carrier: its length prefix has no digits before the colon.");
+                        }
+                        limit = Number(prefix);
+                        prefixLength = prefix.length + 1;
+                        if (limit > MAX_OUTPUT) fail("The Stegano message is larger than this page will decode.");
+                        if (limit > capacity) {
+                            fail("This image is not a Stegano carrier: its prefix asks for " + limit + " bytes, but one bit per colour channel holds at most " + capacity + ".");
+                        }
+                    } else if (byte >= 0x30 && byte <= 0x39) {
+                        prefix += String.fromCharCode(byte);
+                        if (prefix.length > 12) {
+                            fail("This image does not begin with a plausible Stegano byte-count prefix. Check the generator and shift.");
+                        }
+                    } else {
+                        fail("This image is not a Stegano carrier: it begins with 0x" + byte.toString(16) + " instead of an ASCII byte count and a colon. Check the generator and shift.");
+                    }
+                } else {
+                    bytes.push(byte);
+                }
+                if (limit >= 0 && total - prefixLength === limit) {
+                    return steganoDecodeText(bytes, encoding);
+                }
+            }
+        }
+        fail("No Stegano length prefix was found in this image. Attach the PNG or BMP stegano-lsb wrote, and choose the same generator and shift used to hide the message.");
     }
 
     /* --------------------------------------- STEGIFY / CLOACKED / LSBSTEG
@@ -10014,6 +10294,9 @@ var CF_STEGO = (function () {
         silentEyeJpegStegoTable: silentEyeJpegStegoTable,
         silentEyeJpegFromRgba: silentEyeJpegFromRgba,
         extractWavSteg: wavstegExtract,
+        extractHiddenWave: hiddenWaveExtract,
+        extractStegano: extractStegano,
+        steganoGenerator: steganoGenerator,
         extractLsbFamily: extractLsbFamily,
         extractDeepSound: deepsoundExtract,
         deepSoundParseWav: deepsoundParseWav,
@@ -10162,6 +10445,28 @@ var CF_SPECS = [
         outputType: "List<File>",
         run: function (input, args) {
             return CF_STEGO.extractStegoShare(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
+        name: "HiddenWave Extract",
+        group: "Steganography",
+        description: "Extracts a text message hidden in a WAV by techchipnet's HiddenWave (the HiddenWave.py / ExWave.py scripts). HiddenWave writes one message bit into the least-significant bit of every byte of the WAV's PCM data, not one bit per sample, so the operation reads the raw data chunk byte by byte: eight bits make one character, most-significant bit first. The vendor encoder pads the message with hash characters and its decoder stops at the first three in a row (###), returning the text before them. There is no password, length field, compression, encryption or magic marker. The scripts hide text only and use Python's ord()/chr(), so this operation returns the recovered bytes as Latin-1 text; an ASCII message is the normal case. Use the WAV exactly as HiddenWave wrote it, not a re-exported or converted copy.",
+        args: [],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: function (input) {
+            return CF_STEGO.extractHiddenWave(input);
+        }
+    },
+    {
+        name: "Stegano Extract",
+        group: "Steganography",
+        description: "Extracts a text message hidden in a PNG, BMP or other RGB image by Stegano 3.0.0's LSB module (the stegano-lsb CLI or stegano.lsb.hide). Stegano writes the message's bytes into the low bit of each pixel's red, green and blue channels, three bits per pixel, most-significant bit first. Before the message it stores an ASCII decimal byte count and a colon, so the operation reads the prefix, then exactly that many bytes, then decodes them as UTF-8 or UTF-32LE. Pixel order is scanline order (row-major) by default; carriers written with the CLI's -g option visit the same grid through a number sequence instead, so choose the same Generator, and enter the same Shift (-s) if one was used. Stegano's Fermat, Mersenne, Carmichael, Ackermann and Shi-Tomasi orders are not offered, because the first four cannot address a useful number of pixels and the last needs OpenCV corner detection. There is no password, encryption, compression or checksum, so a wrong generator or shift normally fails the byte-count prefix instead of returning text. Use the PNG or BMP that stegano-lsb wrote, not a re-saved or lossy copy; the message is text only, and -f's base64-wrapped files are not unwrapped here.",
+        args: [{"name":"Generator","type":"option","value":["Default (identity)","Triangular numbers","Eratosthenes (primes)","Composite numbers","Fibonacci","Logarithmic","LFSR"],"defaultIndex":0},{"name":"Shift (-s)","type":"number","value":0},{"name":"Encoding","type":"option","value":["UTF-8","UTF-32LE"],"defaultIndex":0}],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: function (input, args) {
+            return CF_STEGO.extractStegano(input, args[0], args[1], args[2]);
         }
     },
     {

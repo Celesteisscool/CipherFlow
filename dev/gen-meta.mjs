@@ -92,6 +92,8 @@ const STEGO_LAB_FIXTURES = {
     "OutGuess Extract": "outguess-04-default",
     "StegoShare Extract": "stegoshare-set",
     "WavSteg Extract": "wavsteg-8-mono",
+    "HiddenWave Extract": "hiddenwave-wav16",
+    "Stegano Extract": "stegano-lsb",
     "DeepSound Extract": "deepsound-dsc2-normal",
     "Steghide Extract": "steghide-jpeg",
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb"

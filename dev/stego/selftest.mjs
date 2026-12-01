@@ -13,7 +13,9 @@
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
- * interval table and block walk, over PNG, WAV and JPEG carriers written by
+ * interval table and block walk, over PNG carriers written by Stegano 3.0.0's
+ * stegano-lsb, including its UTF-32LE encoding and a non-default generator
+ * order, over PNG, WAV and JPEG carriers written by
  * stegpy 0.2.0, including its Fernet-encrypted layout and JPEG DCT path, and
  * over JPEG, BMP, WAV and AU carriers written by steghide 0.5.1 and 0.6.0,
  * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
@@ -624,6 +626,74 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("SNOW Extract", fs.readFileSync(new URL("snow-cover.txt", fixtureDir)), ["", false]));
     await throws("SNOW rejects a group of more than seven spaces",
         () => runOp("SNOW Extract", "text\t        \n", ["", false]));
+}
+
+/* -------------------------------------------------------------- HiddenWave */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "HiddenWave Extract");
+    check("HiddenWave has a vendor fixture", fixtures.length > 0, JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            const parsed = T.wavStegParse(carrier, "HiddenWave");
+            check(`${fixture.id} parses the WAV frames`,
+                parsed.bitsPerSample === fixture.sampleBits &&
+                    parsed.channels === fixture.channels &&
+                    parsed.sampleCount === fixture.frames * fixture.channels,
+                JSON.stringify({bits: parsed.bitsPerSample, channels: parsed.channels, samples: parsed.sampleCount}));
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const plainWav = fs.readFileSync(new URL("wavsteg-16-mono.wav", fixtureDir));
+    await throws("HiddenWave rejects a non-WAV", () => runOp("HiddenWave Extract", Buffer.from("not a WAV file"), []));
+    await throws("HiddenWave rejects a truncated WAV", () => runOp("HiddenWave Extract", Buffer.from(plainWav).subarray(0, 40), []));
+    await throws("HiddenWave rejects a WAV with no ### marker", () => runOp("HiddenWave Extract", plainWav, []));
+}
+
+/* ----------------------------------------------------------------- Stegano */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Stegano Extract");
+    check("Stegano has vendor fixtures", fixtures.length >= 3, JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const sequences = {
+        identity: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        triangular: [0, 1, 3, 6, 10, 15, 21, 28, 36, 45],
+        eratosthenes: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29],
+        composite: [4, 6, 8, 9, 10, 12, 14, 15, 16, 18],
+        fibonacci: [1, 2, 3, 5, 8, 13, 21, 34, 55, 89],
+        logarithmic: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30],
+        lfsr: [2, 4, 9, 18, 36, 73, 146, 292, 585, 147]
+    };
+    for (const [kind, expectedValues] of Object.entries(sequences)) {
+        const next = T.steganoGenerator(kind, 1024);
+        const got = expectedValues.map(() => next());
+        check(`Stegano ${kind} generator matches the vendor`,
+            got.length === expectedValues.length && got.every((value, i) => value === expectedValues[i]),
+            JSON.stringify(got));
+    }
+    const eratosthenesCarrier = fs.readFileSync(new URL("stegano-eratosthenes.png", fixtureDir));
+    await throws("Stegano rejects the wrong generator",
+        () => runOp("Stegano Extract", eratosthenesCarrier, ["Default (identity)", 0, "UTF-8"]));
+    await throws("Stegano rejects the wrong shift",
+        () => runOp("Stegano Extract", eratosthenesCarrier, ["Eratosthenes (primes)", 4, "UTF-8"]));
+    const blackImage = Buffer.alloc(16 * 16 * 4);
+    await throws("Stegano rejects an image with no length prefix",
+        () => runOp("Stegano Extract", PNG.sync.write({width: 16, height: 16, data: blackImage}), ["Default (identity)", 0, "UTF-8"]));
 }
 
 /* ------------------------------------------------------------------ WavSteg */

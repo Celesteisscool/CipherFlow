@@ -486,6 +486,21 @@
       "verified": "stegolsb wavsteg -r -i wavsteg-32-stereo.wav -o verify.bin -n 4 -b 141 (byte-for-byte match with wavsteg.payload.txt)"
     },
     {
+      "id": "hiddenwave-wav16",
+      "operation": "HiddenWave Extract",
+      "values": [],
+      "sampleBits": 16,
+      "channels": 1,
+      "frames": 4000,
+      "carrier": "hiddenwave-wav16.wav",
+      "payload": "hiddenwave.payload.txt",
+      "mime": "audio/wav",
+      "tool": "HiddenWave 1.0 (techchipnet; HiddenWave.py / ExWave.py)",
+      "cover": "procedurally generated 16-bit mono 8 kHz WAV (4,000 frames, quiet 440 Hz tone plus low-level noise); cover not committed",
+      "command": "python3 HiddenWave.py -f hiddenwave-cover.wav -m \"$(cat hiddenwave.payload.txt)\" -o hiddenwave-wav16.wav",
+      "verified": "python3 ExWave.py -f hiddenwave-wav16.wav printed the exact payload; an independent LSB read matched it too"
+    },
+    {
       "id": "silenteye-bmp",
       "operation": "SilentEye Extract",
       "values": [
@@ -1810,6 +1825,54 @@
       "command": "from LSBSteg import LSBSteg; cv2.imwrite(\"lsbsteg.png\", LSBSteg(cv2.imread(\"cover.png\")).encode_binary(open(\"stegify-cloacked-lsbsteg.payload.bin\",\"rb\").read())) (the upstream CLI drops the output extension for non-lossy outputs)",
       "verified": "LSBSteg(cv2.imread(\"lsbsteg.png\")).decode_binary() (byte-for-byte match with stegify-cloacked-lsbsteg.payload.bin)",
       "preview": "hex"
+    },
+    {
+      "id": "stegano-lsb",
+      "operation": "Stegano Extract",
+      "values": [
+        "Default (identity)",
+        0,
+        "UTF-8"
+      ],
+      "carrier": "stegano-lsb.png",
+      "payload": "stegano.payload.txt",
+      "mime": "image/png",
+      "tool": "Stegano 3.0.0 (stegano-lsb CLI; Cédric Bonhomme; GPL-3.0)",
+      "cover": "procedurally generated 200x150 RGB PNG (smooth gradients with low-level noise); cover not committed",
+      "command": "stegano-lsb hide -i stegano-cover.png -m \"$(cat stegano.payload.txt)\" -o stegano-lsb.png",
+      "verified": "stegano-lsb reveal -i stegano-lsb.png printed the exact payload"
+    },
+    {
+      "id": "stegano-eratosthenes",
+      "operation": "Stegano Extract",
+      "values": [
+        "Eratosthenes (primes)",
+        5,
+        "UTF-8"
+      ],
+      "carrier": "stegano-eratosthenes.png",
+      "payload": "stegano.payload.txt",
+      "mime": "image/png",
+      "tool": "Stegano 3.0.0 (stegano-lsb CLI; Cédric Bonhomme; GPL-3.0)",
+      "cover": "procedurally generated 200x150 RGB PNG (smooth gradients with low-level noise); cover not committed",
+      "command": "stegano-lsb hide -g eratosthenes -s 5 -i stegano-cover.png -m \"$(cat stegano.payload.txt)\" -o stegano-eratosthenes.png",
+      "verified": "stegano-lsb reveal -g eratosthenes -s 5 -i stegano-eratosthenes.png printed the exact payload"
+    },
+    {
+      "id": "stegano-utf32",
+      "operation": "Stegano Extract",
+      "values": [
+        "Default (identity)",
+        0,
+        "UTF-32LE"
+      ],
+      "carrier": "stegano-utf32.png",
+      "payload": "stegano-utf32.payload.txt",
+      "mime": "image/png",
+      "tool": "Stegano 3.0.0 (stegano-lsb CLI; Cédric Bonhomme; GPL-3.0)",
+      "cover": "procedurally generated 200x150 RGB PNG (smooth gradients with low-level noise); cover not committed",
+      "command": "stegano-lsb hide -e UTF-32LE -i stegano-cover.png -m \"$(cat stegano-utf32.payload.txt)\" -o stegano-utf32.png",
+      "verified": "stegano-lsb reveal -e UTF-32LE -i stegano-utf32.png printed the exact payload"
     }
   ]
 }

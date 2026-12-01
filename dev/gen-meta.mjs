@@ -100,7 +100,7 @@ const STEGO_LAB_FIXTURES = {
     "Steghide Extract": "steghide-jpeg",
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb",
     "StegoSuite Extract": "stegosuite-png",
-    "HStego Extract": ["hstego-png", "hstego-tiff-gray"],
+    "HStego Extract": ["hstego-png", "hstego-tiff-gray", "hstego-tiff-rgb", "hstego-tiff-rgba"],
     "MP3Stego Extract": "mp3stego-mono"
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.

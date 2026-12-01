@@ -57,9 +57,11 @@ substantial decoder work.
   coding. Implemented as `HStego Extract` on 2026-12-01 for the HS2 format:
   scrypt (N=2^18, r=8, p=1) keys, AES-256-EAX header/payload decryption,
   Python-seeded pixel/coefficient ordering, syndrome-trellis extraction,
-  PNG/PGM spatial and JPEG DCT carriers, Auto/manual carrier selection, and
-  the fixed `hstego.payload.bin` output name.   TIFF is explicitly refused
-  because the worker has no TIFF decoder. Hardened on 2026-12-01 with fuzzed
+  PNG/PGM/TIFF spatial and JPEG DCT carriers, Auto/manual carrier selection,
+  and the fixed `hstego.payload.bin` output name. The TIFF reader accepts
+  uncompressed 8-bit classic TIFFs with grayscale, RGB or RGBA samples, single
+  or multiple strips, and ignores alpha; compressed, tiled, 16-bit, palette,
+  CMYK and multi-page TIFFs are refused. Hardened on 2026-12-01 with fuzzed
   headers, truncation sweeps, a 64 MiB payload cap, the 100 MiB input cap and
   the spatial/JPEG pixel caps. Fixtures come from HStego 0.6.1
   (`bf71f6e`), including a 509x513 non-MCU-aligned JPEG; the vendor extractor

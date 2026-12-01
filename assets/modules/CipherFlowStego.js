@@ -11238,9 +11238,9 @@ var CF_STEGO = (function () {
         fail("Choose Auto, BMP, PNG, GIF or JPEG as the StegoSuite carrier.");
     }
 
-    // HStego 0.6.1 writes HS2 carriers as PNG, PGM or JPEG. TIFF is the fourth
-    // spatial format the vendor can write, but the worker has no TIFF decoder;
-    // Phase 5 decided not to add one just for this operation.
+    // HStego 0.6.1 writes HS2 carriers as PNG, PGM, TIFF or JPEG. TIFF uses the
+    // same spatial extractor; the narrow parser lives in hstego-image.js because
+    // the worker has no reliable browser TIFF bitmap path.
     function hstegoCarrierKind(bytes) {
         if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
             bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d &&
@@ -11248,8 +11248,8 @@ var CF_STEGO = (function () {
         if (bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x35 || bytes[1] === 0x32)) return "PGM";
         if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "JPEG";
         if (bytes.length >= 4 &&
-            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
-             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) return "TIFF";
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b)))) return "TIFF";
         return "";
     }
 
@@ -11263,10 +11263,7 @@ var CF_STEGO = (function () {
         var selected = String(carrier == null ? "Auto" : carrier).trim().toUpperCase();
         var detected = hstegoCarrierKind(bytes);
         if (!selected || selected === "AUTO") {
-            if (detected === "TIFF") {
-                fail("HStego 0.6.1: TIFF carriers are not supported (the browser worker has no TIFF decoder); use a PNG, PGM or JPEG carrier.");
-            }
-            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM or JPEG carrier.");
+            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM, TIFF or JPEG carrier.");
             selected = detected;
         }
         if (selected === "PNG" && detected !== "PNG") {
@@ -11275,11 +11272,14 @@ var CF_STEGO = (function () {
         if (selected === "PGM" && detected !== "PGM") {
             fail("HStego 0.6.1: the Carrier option is PGM, but this file is not a PGM image.");
         }
+        if (selected === "TIFF" && detected !== "TIFF") {
+            fail("HStego 0.6.1: the Carrier option is TIFF, but this file is not a TIFF image.");
+        }
         if (selected === "JPEG" && detected !== "JPEG") {
             fail("HStego 0.6.1: the Carrier option is JPEG, but this file is not a JPEG image.");
         }
-        if (selected !== "PNG" && selected !== "PGM" && selected !== "JPEG") {
-            fail("HStego 0.6.1: choose Auto, PNG, PGM or JPEG as the carrier.");
+        if (selected !== "PNG" && selected !== "PGM" && selected !== "TIFF" && selected !== "JPEG") {
+            fail("HStego 0.6.1: choose Auto, PNG, PGM, TIFF or JPEG as the carrier.");
         }
         var result = selected === "JPEG"
             ? await CF_HSTEGO.extractJpeg(bytes, password)
@@ -11423,6 +11423,330 @@ var CF_STEGO = (function () {
     };
 })();
 
+/* CipherFlow MP3Stego extraction ---------------------------------------------
+ * MP3Stego 1.1.19 hides data while encoding MPEG-1 Layer III: the parity of
+ * each granule/channel's side-info part2_3_length carries one bit, and a
+ * SHA-1(password) generator chooses which of those bits to use. Extraction only
+ * needs the frame headers and side info, not the Huffman data or the bit
+ * reservoir, so this file does not contain an MP3 decoder.
+ *
+ * The selected bits are the compressed, encrypted payload: SHA-1(password)
+ * supplies three DES keys at offsets 0, 6 and 12 of the digest's little-endian
+ * word bytes, the cipher is 3DES-EDE in CBC mode with a zero IV, and the final
+ * byte of the last block is the number of data bytes in that block. The
+ * plaintext is a gzip stream. MP3Stego's 32-bit Windows build stores the
+ * ciphertext length as a 4-byte little-endian size_t; that is the wire format
+ * read here.
+ */
+var CF_MP3STEGO = (function () {
+    "use strict";
+
+    var BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+    var SAMPLE_RATES = [44100, 48000, 32000];
+    var SIDE_INFO_MONO = 17;
+    var SIDE_INFO_STEREO = 32;
+    var MAX_CIPHERTEXT = 64 * 1024 * 1024;
+    var MAX_OUTPUT = 64 * 1024 * 1024;
+
+    function bad(message) {
+        throw new Error("MP3Stego 1.1.19: " + message);
+    }
+
+    function readBE32(bytes, offset) {
+        return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) |
+            (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+    }
+
+    function readBits(bytes, bitPosition, count) {
+        var value = 0;
+        for (var i = 0; i < count; i++) {
+            var at = bitPosition + i;
+            value = value * 2 + ((bytes[at >>> 3] >>> (7 - (at & 7))) & 1);
+        }
+        return value;
+    }
+
+    /* MPEG-1 Layer III only: that is what MP3Stego 1.1.19's encoder writes.
+     * The header is four bytes; a CRC follows it when the protection bit is 0. */
+    function frameHeader(bytes, offset) {
+        if (offset + 4 > bytes.length) return null;
+        if (bytes[offset] !== 0xff || (bytes[offset + 1] & 0xe0) !== 0xe0) return null;
+        var versionBits = (bytes[offset + 1] >>> 3) & 3;
+        var layerBits = (bytes[offset + 1] >>> 1) & 3;
+        if (versionBits !== 3 || layerBits !== 1) return null;
+        var bitrateIndex = (bytes[offset + 2] >>> 4) & 15;
+        var rateIndex = (bytes[offset + 2] >>> 2) & 3;
+        var padding = (bytes[offset + 2] >>> 1) & 1;
+        if (bitrateIndex === 0 || bitrateIndex === 15 || rateIndex === 3) return null;
+        var bitrate = BITRATES[bitrateIndex];
+        var sampleRate = SAMPLE_RATES[rateIndex];
+        var frameLength = Math.floor(144000 * bitrate / sampleRate) + padding;
+        var mono = ((bytes[offset + 3] >>> 6) & 3) === 3;
+        var crc = (bytes[offset + 1] & 1) === 0;
+        var sideInfoLength = mono ? SIDE_INFO_MONO : SIDE_INFO_STEREO;
+        if (frameLength < 4 + (crc ? 2 : 0) + sideInfoLength) return null;
+        return {
+            frameLength: frameLength,
+            mono: mono,
+            channels: mono ? 1 : 2,
+            crc: crc,
+            sideInfoLength: sideInfoLength
+        };
+    }
+
+    function skipId3(bytes) {
+        if (bytes.length < 10 || bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) {
+            return 0;
+        }
+        if (bytes[3] === 0xff || bytes[4] === 0xff ||
+            (bytes[6] & 0x80) || (bytes[7] & 0x80) || (bytes[8] & 0x80) || (bytes[9] & 0x80)) {
+            bad("the ID3v2 tag has an invalid size.");
+        }
+        var size = ((bytes[6] << 21) | (bytes[7] << 14) | (bytes[8] << 7) | bytes[9]) >>> 0;
+        var end = 10 + size + ((bytes[5] & 0x10) ? 10 : 0);
+        if (end > bytes.length) bad("the ID3v2 tag is truncated.");
+        return end;
+    }
+
+    function findFirstFrame(bytes, start) {
+        for (var at = start; at + 4 <= bytes.length; at++) {
+            var header = frameHeader(bytes, at);
+            if (!header) continue;
+            var next = at + header.frameLength;
+            if (next > bytes.length) continue;
+            if (next + 4 <= bytes.length && !frameHeader(bytes, next)) continue;
+            return at;
+        }
+        return -1;
+    }
+
+    /* Read the four part2_3_length fields in the decoder's granule/channel
+     * order. MPEG-1 side info starts with main_data_begin, private bits and
+     * four scfsi bits per channel; each granule then carries a fixed 59 bits
+     * (12 part2_3, 9 big_values, 8 global_gain, 4 scalefac_compress, 1 window
+     * flag, 22 switch/region/table bits and 3 trailing single bits). */
+    function sideInfoParities(bytes, header, frameStart, parities) {
+        var sideStart = frameStart + 4 + (header.crc ? 2 : 0);
+        var frameEnd = Math.min(bytes.length, frameStart + header.frameLength);
+        if (sideStart + header.sideInfoLength > frameEnd) {
+            bad("a frame ends before its side information is complete.");
+        }
+        var position = sideStart * 8;
+        position += 9;
+        position += header.mono ? 5 : 3;
+        position += header.channels * 4;
+        for (var gr = 0; gr < 2; gr++) {
+            for (var ch = 0; ch < header.channels; ch++) {
+                if (position + 12 > frameEnd * 8) {
+                    bad("a frame ends before its part2_3_length field is complete.");
+                }
+                parities.push(readBits(bytes, position, 12) & 1);
+                position += 12 + 9 + 8 + 4 + 1 + 22 + 3;
+            }
+        }
+    }
+
+    function frameParities(bytes) {
+        var start = skipId3(bytes);
+        var at = findFirstFrame(bytes, start);
+        if (at < 0) bad("the carrier is not an MPEG-1 Layer III file.");
+        var parities = [];
+        var frames = 0;
+        while (at + 4 <= bytes.length) {
+            var header = frameHeader(bytes, at);
+            if (!header) break;
+            sideInfoParities(bytes, header, at, parities);
+            frames++;
+            at += header.frameLength;
+            if (at >= bytes.length) break;
+            /* ID3v1 and APE tags may follow the audio. They do not carry a
+             * frame and are not part of MP3Stego's selection stream. */
+            if (at + 3 <= bytes.length && bytes[at] === 0x54 && bytes[at + 1] === 0x41 &&
+                bytes[at + 2] === 0x47) break;
+            if (at + 8 <= bytes.length && bytes[at] === 0x41 && bytes[at + 1] === 0x50 &&
+                bytes[at + 2] === 0x45 && bytes[at + 3] === 0x54 && bytes[at + 4] === 0x41 &&
+                bytes[at + 5] === 0x47) break;
+        }
+        if (!frames || parities.length < 64) {
+            bad("the carrier is too short to contain an MP3Stego payload.");
+        }
+        return parities;
+    }
+
+    function sha1Words(bytes) {
+        var digest = CF_STEGO.f5Sha1(bytes);
+        return [
+            readBE32(digest, 0), readBE32(digest, 4), readBE32(digest, 8),
+            readBE32(digest, 12), readBE32(digest, 16)
+        ];
+    }
+
+    function littleEndianBytes(words) {
+        var out = new Uint8Array(20);
+        for (var i = 0; i < 5; i++) {
+            out[i * 4] = words[i] & 0xff;
+            out[i * 4 + 1] = (words[i] >>> 8) & 0xff;
+            out[i * 4 + 2] = (words[i] >>> 16) & 0xff;
+            out[i * 4 + 3] = (words[i] >>> 24) & 0xff;
+        }
+        return out;
+    }
+
+    /* GetPseudoRandomBit() keeps the five SHA-1 words in host order and reads
+     * them least-significant bit first. Every zero counts towards COUNT_MAX;
+     * the third zero is skipped, which biases the stream towards embed bits.
+     * When all five words are consumed, SHA-1(previous memory bytes | password)
+     * replaces them. */
+    function selectionState(passwordBytes) {
+        var words = sha1Words(passwordBytes);
+        return {
+            password: passwordBytes,
+            hash: words,
+            material: littleEndianBytes(words),
+            block: 0,
+            bit: 0,
+            zeros: 0
+        };
+    }
+
+    function nextSelection(state) {
+        for (;;) {
+            var selected;
+            if ((state.hash[state.block] >>> state.bit) & 1) {
+                selected = 1;
+            } else {
+                state.zeros++;
+                selected = 0;
+            }
+            state.bit++;
+            if (state.bit === 32) {
+                state.bit = 0;
+                state.block++;
+                if (state.block === 5) {
+                    var input = new Uint8Array(20 + state.password.length);
+                    input.set(state.material, 0);
+                    input.set(state.password, 20);
+                    state.hash = sha1Words(input);
+                    state.material = littleEndianBytes(state.hash);
+                    state.block = 0;
+                }
+            }
+            if (state.zeros === 3) {
+                state.zeros = 0;
+                continue;
+            }
+            return selected;
+        }
+    }
+
+    function tripleDesCbcDecrypt(cipher, keyMaterial) {
+        if (!cipher.length || cipher.length % 8) bad("the encrypted payload length is invalid.");
+        var k1 = keyMaterial.slice(0, 8);
+        var k2 = keyMaterial.slice(6, 14);
+        var k3 = keyMaterial.slice(12, 20);
+        var s1 = CF_STEGO.desSubkeys(k1);
+        var s2 = CF_STEGO.desSubkeys(k2);
+        var s3 = CF_STEGO.desSubkeys(k3);
+        var out = new Uint8Array(cipher.length);
+        var previous = new Uint8Array(8);
+        for (var offset = 0; offset < cipher.length; offset += 8) {
+            var block = cipher.subarray(offset, offset + 8);
+            var plain = CF_STEGO.desDecryptBlock(block, s3);
+            plain = CF_STEGO.desEncryptBlock(plain, s2);
+            plain = CF_STEGO.desDecryptBlock(plain, s1);
+            for (var i = 0; i < 8; i++) out[offset + i] = plain[i] ^ previous[i];
+            previous = block;
+        }
+        var padding = out[out.length - 1];
+        if (padding > 7) bad("the password is wrong or the carrier has no MP3Stego payload.");
+        return out.subarray(0, out.length - 8 + padding);
+    }
+
+    async function gunzip(bytes) {
+        if (typeof DecompressionStream !== "function") {
+            bad("this browser cannot decompress the gzip payload (DecompressionStream is missing).");
+        }
+        if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+            bad("the password is wrong or the carrier has no MP3Stego payload.");
+        }
+        var reader;
+        try {
+            reader = new Blob([bytes]).stream()
+                .pipeThrough(new DecompressionStream("gzip")).getReader();
+        } catch (err) {
+            bad("could not start gzip decompression: " + (err && err.message ? err.message : err));
+        }
+        var chunks = [];
+        var total = 0;
+        for (;;) {
+            var part = await reader.read();
+            if (part.done) break;
+            total += part.value.length;
+            if (total > MAX_OUTPUT) bad("the decompressed payload is larger than 64 MiB.");
+            chunks.push(part.value);
+        }
+        var out = new Uint8Array(total);
+        var at = 0;
+        for (var i = 0; i < chunks.length; i++) {
+            out.set(chunks[i], at);
+            at += chunks[i].length;
+        }
+        return out;
+    }
+
+    function selectedBitsToBytes(bits, offset, length) {
+        var out = new Uint8Array(length);
+        for (var i = 0; i < length; i++) {
+            var value = 0;
+            for (var j = 0; j < 8; j++) value |= bits[offset + i * 8 + j] << j;
+            out[i] = value;
+        }
+        return out;
+    }
+
+    async function extract(input, password) {
+        var bytes = CF_STEGO.toBytes(input);
+        if (!bytes.length) bad("the carrier is empty.");
+        var parities = frameParities(bytes);
+        var pass = new TextEncoder().encode(password == null ? "" : String(password));
+        var state = selectionState(pass);
+        var keyMaterial = state.material.slice();
+        var selected = [];
+        var cipherLength = -1;
+        var needed = 0;
+        for (var i = 0; i < parities.length; i++) {
+            if (nextSelection(state) !== 1) continue;
+            selected.push(parities[i]);
+            if (selected.length === 32 && cipherLength < 0) {
+                var lengthBytes = selectedBitsToBytes(selected, 0, 4);
+                cipherLength = (lengthBytes[0] | (lengthBytes[1] << 8) |
+                    (lengthBytes[2] << 16) | (lengthBytes[3] << 24)) >>> 0;
+                if (cipherLength < 8 || cipherLength > MAX_CIPHERTEXT) {
+                    bad("the password is wrong or the carrier has no MP3Stego payload.");
+                }
+                needed = 32 + cipherLength * 8;
+            }
+            if (needed && selected.length >= needed) break;
+        }
+        if (cipherLength < 0) {
+            bad("the carrier does not contain enough selected bits for an MP3Stego header.");
+        }
+        if (selected.length < needed) {
+            bad("the carrier ends before the whole MP3Stego payload is present.");
+        }
+        var cipher = selectedBitsToBytes(selected, 32, cipherLength);
+        var packed = tripleDesCbcDecrypt(cipher, keyMaterial);
+        return await gunzip(packed);
+    }
+
+    return {
+        extract: extract,
+        frameParities: frameParities,
+        selectionState: selectionState,
+        nextSelection: nextSelection
+    };
+})();
+
 /* HStego 0.6.1 STC parity-check matrix table --------------------------------
  * Verbatim `u32 mats[]` from src/common.cpp at commit
  * bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a (MIT, HStego by Daniel Lerch).
@@ -11510,11 +11834,16 @@ var CF_HSTEGO_MATRIX_HEX =
     "ec99d3855b61f65d2ba2dcc5d39bd1913000b7bad7e4f96da0d89deeddb9a8bd339afa6793f9d5bd3c81c69cd1fe5815";
 
 /* CipherFlow HStego spatial image decoder ------------------------------------
- * HStego 0.6.1 spatial carriers are 8-bit PNG or PGM images. This decoder reads
- * the samples directly instead of going through the browser canvas, so the RGB
- * bytes are exactly the ones HStego embedded into: no premultiplication, no
+ * HStego 0.6.1 spatial carriers are 8-bit PNG, PGM or TIFF images. This decoder
+ * reads the samples directly instead of going through the browser canvas, so the
+ * RGB bytes are exactly the ones HStego embedded into: no premultiplication, no
  * colour management and no silent 16-bit truncation. Alpha is read and ignored,
  * matching HStego, which uses the first three channels of an RGBA carrier.
+ *
+ * The TIFF reader is deliberately narrow: classic TIFF, uncompressed, 8-bit
+ * unsigned, grayscale/RGB/RGBA, chunky, strips only, single IFD. It does not
+ * decode compression or reuse the browser's TIFF support, because the worker
+ * has no reliable TIFF bitmap path.
  *
  * Plain, import-free script so it can be concatenated into the generated
  * CipherFlowStego worker module ahead of hstego.js.
@@ -11524,6 +11853,9 @@ var CF_HSTEGO_IMAGE = (function () {
 
     var MAX_IMAGE_PIXELS = 50000000;
     var MAX_INFLATED_BYTES = 200 * 1024 * 1024;
+    var MAX_TIFF_IFD_ENTRIES = 512;
+    var MAX_TIFF_STRIPS = 65536;
+    var TIFF_TYPE_SIZES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
 
     function fail(message) {
         throw new Error("HStego 0.6.1: " + message);
@@ -11755,6 +12087,244 @@ var CF_HSTEGO_IMAGE = (function () {
         return value;
     }
 
+    function tiffU16(bytes, at, little) {
+        return little
+            ? bytes[at] | (bytes[at + 1] << 8)
+            : (bytes[at] << 8) | bytes[at + 1];
+    }
+
+    function tiffU32(bytes, at, little) {
+        if (little) {
+            return (bytes[at] | (bytes[at + 1] << 8) |
+                (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
+        }
+        return ((bytes[at] << 24) | (bytes[at + 1] << 16) |
+            (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+    }
+
+    function tiffField(bytes, at, little) {
+        var tag = tiffU16(bytes, at, little);
+        var type = tiffU16(bytes, at + 2, little);
+        var count = tiffU32(bytes, at + 4, little);
+        var unit = TIFF_TYPE_SIZES[type] || 0;
+        if (!unit) fail("the TIFF uses an unsupported field type " + type + ".");
+        var size = count * unit;
+        if (!Number.isSafeInteger(size)) fail("the TIFF field " + tag + " is too large.");
+        var valueAt = at + 8;
+        var inline = size <= 4;
+        if (!inline) {
+            valueAt = tiffU32(bytes, at + 8, little);
+            if (valueAt < 8 || valueAt > bytes.length || size > bytes.length - valueAt) {
+                fail("the TIFF field " + tag + " points outside the file.");
+            }
+        }
+        return {
+            tag: tag, type: type, count: count, unit: unit,
+            size: size, at: valueAt, inline: inline, little: little
+        };
+    }
+
+    function tiffIntegers(bytes, field, label, types) {
+        if (types.indexOf(field.type) < 0) {
+            fail("the TIFF " + label + " has an invalid field type.");
+        }
+        if (field.count > MAX_TIFF_STRIPS) {
+            fail("the TIFF " + label + " has too many values.");
+        }
+        var out = new Array(field.count);
+        for (var i = 0; i < field.count; i++) {
+            var at = field.at + i * field.unit;
+            if (field.type === 3) out[i] = tiffU16(bytes, at, field.little);
+            else if (field.type === 4) out[i] = tiffU32(bytes, at, field.little);
+            else fail("the TIFF " + label + " is not an integer field.");
+        }
+        return out;
+    }
+
+    function tiffScalar(bytes, fields, tag, label, types) {
+        var field = fields[tag];
+        if (!field) fail("the TIFF is missing " + label + ".");
+        var values = tiffIntegers(bytes, field, label, types);
+        if (values.length !== 1) fail("the TIFF " + label + " must have one value.");
+        return values[0];
+    }
+
+    function decodeTiff(bytes) {
+        if (bytes.length < 8) fail("the TIFF header is truncated.");
+        var little;
+        if (bytes[0] === 0x49 && bytes[1] === 0x49) little = true;
+        else if (bytes[0] === 0x4d && bytes[1] === 0x4d) little = false;
+        else fail("the carrier is not a TIFF image.");
+
+        var version = tiffU16(bytes, 2, little);
+        if (version === 43) fail("the TIFF is BigTIFF; only classic TIFF carriers are supported.");
+        if (version !== 42) fail("the TIFF does not have the classic 42 signature.");
+
+        var ifdOffset = tiffU32(bytes, 4, little);
+        if (ifdOffset < 8 || ifdOffset > bytes.length - 2) {
+            fail("the TIFF IFD offset is outside the file.");
+        }
+        var entryCount = tiffU16(bytes, ifdOffset, little);
+        if (!entryCount) fail("the TIFF IFD has no entries.");
+        if (entryCount > MAX_TIFF_IFD_ENTRIES) {
+            fail("the TIFF IFD has too many entries (" + entryCount + ").");
+        }
+        var entriesEnd = ifdOffset + 2 + entryCount * 12;
+        if (entriesEnd > bytes.length || bytes.length - entriesEnd < 4) {
+            fail("the TIFF IFD is truncated.");
+        }
+
+        var fields = Object.create(null);
+        for (var i = 0; i < entryCount; i++) {
+            var field = tiffField(bytes, ifdOffset + 2 + i * 12, little);
+            if (fields[field.tag]) fail("the TIFF repeats tag " + field.tag + ".");
+            fields[field.tag] = field;
+        }
+        if (tiffU32(bytes, entriesEnd, little) !== 0) {
+            fail("the TIFF is multi-page; only single-page carriers are supported.");
+        }
+
+        if (fields[254]) {
+            var subfileType = tiffScalar(bytes, fields, 254, "SubFileType", [3, 4]);
+            if (subfileType !== 0) fail("reduced-resolution TIFF carriers are not supported.");
+        }
+        if (fields[322] || fields[323] || fields[324] || fields[325]) {
+            fail("tiled TIFF carriers are not supported; save the carrier as strips.");
+        }
+        if (fields[320]) {
+            fail("palette TIFF carriers are not supported; save the carrier as 8-bit grayscale or RGB.");
+        }
+
+        var width = tiffScalar(bytes, fields, 256, "ImageWidth", [3, 4]);
+        var height = tiffScalar(bytes, fields, 257, "ImageLength", [3, 4]);
+        if (!width || !height) fail("the TIFF has no pixels.");
+        if (width > MAX_IMAGE_PIXELS || height > MAX_IMAGE_PIXELS ||
+            width > Math.floor(MAX_IMAGE_PIXELS / height)) {
+            fail("the TIFF has more than HStego's 50 million pixel limit.");
+        }
+
+        var compression = fields[259] ? tiffScalar(bytes, fields, 259, "Compression", [3]) : 1;
+        if (compression !== 1) {
+            fail("only uncompressed TIFF carriers are supported; this TIFF uses compression " + compression + ".");
+        }
+        var photometric = tiffScalar(bytes, fields, 262, "PhotometricInterpretation", [3]);
+        var samples = fields[277] ? tiffScalar(bytes, fields, 277, "SamplesPerPixel", [3]) : 1;
+        if (samples !== 1 && samples !== 3 && samples !== 4) {
+            fail("TIFF carriers with 1, 3 or 4 samples per pixel are supported; this TIFF declares " + samples + ".");
+        }
+
+        if (!fields[258]) fail("the TIFF is missing BitsPerSample.");
+        var bits = tiffIntegers(bytes, fields[258], "BitsPerSample", [3]);
+        if (bits.length !== 1 && bits.length !== samples) {
+            fail("the TIFF BitsPerSample count does not match SamplesPerPixel.");
+        }
+        for (i = 0; i < bits.length; i++) {
+            if (bits[i] !== 8) {
+                fail("only 8-bit TIFF carriers are supported; this TIFF uses " + bits[i] + " bits per sample.");
+            }
+        }
+
+        if (fields[339]) {
+            var formats = tiffIntegers(bytes, fields[339], "SampleFormat", [3]);
+            if (formats.length !== 1 && formats.length !== samples) {
+                fail("the TIFF SampleFormat count does not match SamplesPerPixel.");
+            }
+            for (i = 0; i < formats.length; i++) {
+                if (formats[i] !== 1) fail("only unsigned integer TIFF samples are supported.");
+            }
+        }
+
+        if (photometric === 1) {
+            if (samples !== 1) fail("grayscale TIFF carriers must have one sample per pixel.");
+        } else if (photometric === 2) {
+            if (samples !== 3 && samples !== 4) {
+                fail("RGB TIFF carriers must have three or four samples per pixel.");
+            }
+        } else {
+            fail("only grayscale and RGB TIFF carriers are supported; this TIFF uses photometric interpretation " + photometric + ".");
+        }
+
+        if (samples === 4) {
+            if (!fields[338]) fail("four-sample TIFF carriers must declare ExtraSamples.");
+            var extra = tiffIntegers(bytes, fields[338], "ExtraSamples", [3]);
+            if (extra.length !== 1 || (extra[0] !== 1 && extra[0] !== 2)) {
+                fail("four-sample TIFF carriers must use associated or unassociated alpha.");
+            }
+        } else if (fields[338]) {
+            fail("extra samples are only supported on four-sample RGB TIFF carriers.");
+        }
+
+        var planar = fields[284] ? tiffScalar(bytes, fields, 284, "PlanarConfiguration", [3]) : 1;
+        if (planar !== 1) {
+            fail("only chunky TIFF carriers are supported; save the carrier as a single image plane.");
+        }
+        var orientation = fields[274] ? tiffScalar(bytes, fields, 274, "Orientation", [3]) : 1;
+        if (orientation !== 1) {
+            fail("only top-left TIFF orientation is supported; this TIFF uses orientation " + orientation + ".");
+        }
+        var fillOrder = fields[266] ? tiffScalar(bytes, fields, 266, "FillOrder", [3]) : 1;
+        if (fillOrder !== 1) fail("only MSB-to-LSB TIFF fill order is supported.");
+        var predictor = fields[317] ? tiffScalar(bytes, fields, 317, "Predictor", [3]) : 1;
+        if (predictor !== 1) fail("TIFF predictors are not supported.");
+
+        var rowsPerStrip = fields[278] ? tiffScalar(bytes, fields, 278, "RowsPerStrip", [3, 4]) : height;
+        if (rowsPerStrip === 0) fail("the TIFF RowsPerStrip value is zero.");
+        if (rowsPerStrip === 4294967295 || rowsPerStrip > height) rowsPerStrip = height;
+        var strips = Math.ceil(height / rowsPerStrip);
+        if (strips > MAX_TIFF_STRIPS) fail("the TIFF has more than 65,536 strips.");
+
+        if (!fields[273]) fail("the TIFF is missing StripOffsets.");
+        if (!fields[279]) fail("the TIFF is missing StripByteCounts.");
+        var offsets = tiffIntegers(bytes, fields[273], "StripOffsets", [3, 4]);
+        var counts = tiffIntegers(bytes, fields[279], "StripByteCounts", [3, 4]);
+        if (offsets.length !== strips || counts.length !== strips) {
+            fail("the TIFF strip table does not match its image height (" + strips + " strips expected).");
+        }
+
+        var pixels = width * height;
+        if (pixels * samples > MAX_INFLATED_BYTES) {
+            fail("the TIFF expands beyond the 200 MiB safety limit.");
+        }
+        var gray = samples === 1 ? new Uint8Array(pixels) : null;
+        var red = samples === 1 ? null : new Uint8Array(pixels);
+        var green = samples === 1 ? null : new Uint8Array(pixels);
+        var blue = samples === 1 ? null : new Uint8Array(pixels);
+
+        for (i = 0; i < strips; i++) {
+            var rowStart = i * rowsPerStrip;
+            var rows = Math.min(rowsPerStrip, height - rowStart);
+            var expected = rows * width * samples;
+            if (counts[i] !== expected) {
+                fail("the TIFF strip " + i + " has an unexpected byte count (expected " + expected + ", got " + counts[i] + ").");
+            }
+            if (offsets[i] < 8 || offsets[i] > bytes.length - expected) {
+                fail("the TIFF strip " + i + " is outside the file.");
+            }
+            if (samples === 1) {
+                for (var row = 0; row < rows; row++) {
+                    var src = offsets[i] + row * width;
+                    gray.set(bytes.subarray(src, src + width), (rowStart + row) * width);
+                }
+            } else {
+                var at = offsets[i];
+                for (row = 0; row < rows; row++) {
+                    var dst = (rowStart + row) * width;
+                    for (var x = 0; x < width; x++) {
+                        red[dst + x] = bytes[at];
+                        green[dst + x] = bytes[at + 1];
+                        blue[dst + x] = bytes[at + 2];
+                        at += samples;
+                    }
+                }
+            }
+        }
+
+        return {
+            format: "TIFF", width: width, height: height,
+            planes: samples === 1 ? [gray] : [red, green, blue]
+        };
+    }
+
     function decodePgm(bytes) {
         var state = {at: 0};
         var magic = pgmToken(bytes, state);
@@ -11799,11 +12369,11 @@ var CF_HSTEGO_IMAGE = (function () {
             return decodePgm(bytes);
         }
         if (bytes.length >= 4 &&
-            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
-             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) {
-            fail("TIFF carriers are not supported (the browser worker has no TIFF decoder); save the carrier as PNG or PGM.");
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b)))) {
+            return decodeTiff(bytes);
         }
-        fail("the carrier is not a PNG or PGM image.");
+        fail("the carrier is not a PNG, PGM or TIFF image.");
     }
 
     return {decodeSpatial: decodeSpatial};
@@ -13400,12 +13970,23 @@ var CF_SPECS = [
     {
         name: "HStego Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG and PGM carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy. HStego can also write TIFF carriers, but the browser worker has no TIFF decoder, so this operation accepts only PNG, PGM and JPEG.",
-        args: [{"name":"Carrier","type":"option","value":["Auto","PNG","PGM","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
+        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG, PGM and TIFF carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. The TIFF reader accepts uncompressed 8-bit classic TIFFs with grayscale, RGB or RGBA samples, single or multiple strips, and ignores alpha; compressed, tiled, 16-bit, palette, CMYK and multi-page TIFFs are refused. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","PNG","PGM","TIFF","JPEG"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
         inputType: "ArrayBuffer",
         outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractHStego(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "MP3Stego Extract",
+        group: "Steganography",
+        description: "Extracts the file hidden by MP3Stego 1.1.19 in an MPEG-1 Layer III MP3. MP3Stego stores one bit in the parity of each granule/channel's side-info part2_3_length, and a SHA-1(password) generator chooses which parities carry the payload. The operation reads only the frame headers and side information, so it does not decode the audio or follow the bit reservoir. It reverses MP3Stego's 3DES-EDE-CBC layer, whose three keys are slices of SHA-1(password), then the gzip compression, and returns the original bytes. The password is the exact -P string used by the vendor encoder. MP3Stego has no authentication tag, so a wrong password normally fails the 3DES padding or gzip header rather than returning a clean error. The carrier must be the MP3Stego output itself, not a re-encoded or re-saved MP3.",
+        args: [{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return Array.from(await CF_MP3STEGO.extract(input, args[0] == null ? "" : args[0]));
         }
     }
 ];

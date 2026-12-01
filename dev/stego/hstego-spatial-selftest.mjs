@@ -78,6 +78,100 @@ for (const item of cases) {
         `${got.format} ${got.width}x${got.height} ${got.channels} channels`);
 }
 
+/* The TIFF fixtures cover the vendor's 8-bit gray, RGB and RGBA carriers, plus
+ * a big-endian four-strip re-container made with tiffcp and read back by the
+ * vendor extractor. */
+{
+    const tiffDir = new URL("./fixtures/hstego-phase6/", import.meta.url);
+    const tiffPassword = "phase6-password";
+    const tiffSession = await H.createSession(tiffPassword);
+    const tiffCases = [
+        {carrier: "gray-text.tif", payload: "text.txt", channels: 1},
+        {carrier: "rgb-binary.tif", payload: "binary.bin", channels: 3},
+        {carrier: "rgba-text.tif", payload: "text.txt", channels: 3},
+        {carrier: "gray-be-strips.tif", payload: "text.txt", channels: 1}
+    ];
+    for (const item of tiffCases) {
+        const got = await H.extractSpatial(
+            fs.readFileSync(new URL(item.carrier, tiffDir)), tiffPassword, {session: tiffSession});
+        bytes(`${item.carrier} extracts its payload`, got.data,
+            fs.readFileSync(new URL(item.payload, tiffDir)));
+        check(`${item.carrier} reports its TIFF shape`,
+            got.format === "TIFF" && got.channels === item.channels &&
+            got.width === 256 && got.height === 256,
+            `${got.format} ${got.width}x${got.height} ${got.channels} channels`);
+    }
+
+    function tiffFieldEntry(buffer, tag) {
+        const little = buffer[0] === 0x49;
+        const u16 = at => little ? buffer.readUInt16LE(at) : buffer.readUInt16BE(at);
+        const u32 = at => little ? buffer.readUInt32LE(at) : buffer.readUInt32BE(at);
+        const ifd = u32(4);
+        const count = u16(ifd);
+        for (let i = 0; i < count; i++) {
+            const at = ifd + 2 + i * 12;
+            if (u16(at) === tag) return {at, ifd, count, little};
+        }
+        return null;
+    }
+
+    function setTiffShort(buffer, tag, value) {
+        const field = tiffFieldEntry(buffer, tag);
+        if (!field) throw new Error(`no TIFF tag ${tag}`);
+        if (field.little) buffer.writeUInt16LE(value, field.at + 8);
+        else buffer.writeUInt16BE(value, field.at + 8);
+    }
+
+    function setTiffLong(buffer, tag, value) {
+        const field = tiffFieldEntry(buffer, tag);
+        if (!field) throw new Error(`no TIFF tag ${tag}`);
+        if (field.little) buffer.writeUInt32LE(value, field.at + 8);
+        else buffer.writeUInt32BE(value, field.at + 8);
+    }
+
+    const gray = fs.readFileSync(new URL("gray-text.tif", tiffDir));
+    const sixteenBit = Buffer.from(gray);
+    setTiffShort(sixteenBit, 258, 16);
+    await rejects("a 16-bit TIFF is rejected",
+        () => H.extractSpatial(sixteenBit, tiffPassword, {session: tiffSession}), "8-bit");
+
+    const compressed = Buffer.from(gray);
+    setTiffShort(compressed, 259, 5);
+    await rejects("an LZW TIFF is rejected",
+        () => H.extractSpatial(compressed, tiffPassword, {session: tiffSession}), "uncompressed");
+
+    const multiPage = Buffer.from(gray);
+    const firstEntry = tiffFieldEntry(multiPage, 256);
+    const nextIfd = firstEntry.ifd + 2 + firstEntry.count * 12;
+    multiPage.writeUInt32LE(1, nextIfd);
+    await rejects("a multi-page TIFF is rejected",
+        () => H.extractSpatial(multiPage, tiffPassword, {session: tiffSession}), "multi-page");
+
+    const shortStrip = Buffer.from(gray);
+    const byteCount = tiffFieldEntry(shortStrip, 279);
+    shortStrip.writeUInt32LE(shortStrip.readUInt32LE(byteCount.at + 8) - 1, byteCount.at + 8);
+    await rejects("a TIFF strip with the wrong byte count is rejected",
+        () => H.extractSpatial(shortStrip, tiffPassword, {session: tiffSession}), "byte count");
+
+    await rejects("a truncated TIFF is rejected",
+        () => H.extractSpatial(Buffer.from([0x49, 0x49, 0x2a, 0x00]), tiffPassword, {session: tiffSession}),
+        "truncated");
+    await rejects("a BigTIFF is rejected",
+        () => H.extractSpatial(Buffer.from([
+            0x49, 0x49, 0x2b, 0x00, 0x08, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        ]), tiffPassword, {session: tiffSession}), "BigTIFF");
+
+    const tiffManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", tiffDir), "utf8"));
+    check("TIFF fixtures record HStego 0.6.1 provenance",
+        tiffManifest.tool === "HStego 0.6.1" &&
+        tiffManifest.commit === "bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a");
+    check("TIFF manifest covers every vendor TIFF carrier",
+        tiffCases.slice(0, 3).every(item =>
+            tiffManifest.fixtures.some(fixture =>
+                fixture.carrier === item.carrier && fixture.verified)));
+}
+
 /* P5 and P2 carry the same samples; HStego can read both. */
 {
     const p5 = fs.readFileSync(new URL("gray-text.pgm", dir));
@@ -129,9 +223,9 @@ await rejects("an interlaced PNG is rejected", () => {
     png[28] = 1;
     return H.extractSpatial(png, PASSWORD, {session});
 }, "interlaced");
-await rejects("a TIFF carrier is rejected as unsupported",
+await rejects("a TIFF with an out-of-range IFD is rejected",
     () => H.extractSpatial(Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0]), PASSWORD, {session}),
-    "TIFF");
+    "IFD offset");
 
 /* A minimal 16-bit grayscale PNG: IHDR alone is enough to reject it. */
 await rejects("a 16-bit PNG is rejected", () => H.extractSpatial(sixteenBitPng(), PASSWORD, {session}), "8-bit");

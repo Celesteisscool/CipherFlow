@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js"];
 
 export function allOps() {
     return ops;
@@ -36,6 +36,7 @@ export function renderModule(options = {}) {
 // Self-test hook: never present unless dev/stego/selftest.mjs asks for it.
 self.CipherFlowStegoTest = {
     hstego: CF_HSTEGO,
+    mp3stego: CF_MP3STEGO,
     jpegCoefficients: cfDecodeJpegCoefficients,
     md5: CF_STEGO.md5,
     desDecryptBlock: CF_STEGO.desDecryptBlock,

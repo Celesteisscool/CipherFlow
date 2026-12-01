@@ -8371,9 +8371,9 @@ var CF_STEGO = (function () {
         fail("Choose Auto, BMP, PNG, GIF or JPEG as the StegoSuite carrier.");
     }
 
-    // HStego 0.6.1 writes HS2 carriers as PNG, PGM or JPEG. TIFF is the fourth
-    // spatial format the vendor can write, but the worker has no TIFF decoder;
-    // Phase 5 decided not to add one just for this operation.
+    // HStego 0.6.1 writes HS2 carriers as PNG, PGM, TIFF or JPEG. TIFF uses the
+    // same spatial extractor; the narrow parser lives in hstego-image.js because
+    // the worker has no reliable browser TIFF bitmap path.
     function hstegoCarrierKind(bytes) {
         if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
             bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d &&
@@ -8381,8 +8381,8 @@ var CF_STEGO = (function () {
         if (bytes.length >= 2 && bytes[0] === 0x50 && (bytes[1] === 0x35 || bytes[1] === 0x32)) return "PGM";
         if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "JPEG";
         if (bytes.length >= 4 &&
-            ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) ||
-             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) return "TIFF";
+            ((bytes[0] === 0x49 && bytes[1] === 0x49 && (bytes[2] === 0x2a || bytes[2] === 0x2b) && bytes[3] === 0x00) ||
+             (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && (bytes[3] === 0x2a || bytes[3] === 0x2b)))) return "TIFF";
         return "";
     }
 
@@ -8396,10 +8396,7 @@ var CF_STEGO = (function () {
         var selected = String(carrier == null ? "Auto" : carrier).trim().toUpperCase();
         var detected = hstegoCarrierKind(bytes);
         if (!selected || selected === "AUTO") {
-            if (detected === "TIFF") {
-                fail("HStego 0.6.1: TIFF carriers are not supported (the browser worker has no TIFF decoder); use a PNG, PGM or JPEG carrier.");
-            }
-            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM or JPEG carrier.");
+            if (!detected) fail("HStego 0.6.1: Auto could not identify a PNG, PGM, TIFF or JPEG carrier.");
             selected = detected;
         }
         if (selected === "PNG" && detected !== "PNG") {
@@ -8408,11 +8405,14 @@ var CF_STEGO = (function () {
         if (selected === "PGM" && detected !== "PGM") {
             fail("HStego 0.6.1: the Carrier option is PGM, but this file is not a PGM image.");
         }
+        if (selected === "TIFF" && detected !== "TIFF") {
+            fail("HStego 0.6.1: the Carrier option is TIFF, but this file is not a TIFF image.");
+        }
         if (selected === "JPEG" && detected !== "JPEG") {
             fail("HStego 0.6.1: the Carrier option is JPEG, but this file is not a JPEG image.");
         }
-        if (selected !== "PNG" && selected !== "PGM" && selected !== "JPEG") {
-            fail("HStego 0.6.1: choose Auto, PNG, PGM or JPEG as the carrier.");
+        if (selected !== "PNG" && selected !== "PGM" && selected !== "TIFF" && selected !== "JPEG") {
+            fail("HStego 0.6.1: choose Auto, PNG, PGM, TIFF or JPEG as the carrier.");
         }
         var result = selected === "JPEG"
             ? await CF_HSTEGO.extractJpeg(bytes, password)

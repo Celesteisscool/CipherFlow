@@ -334,11 +334,22 @@ async function main() {
         const pngCarrier = fs.readFileSync(path.join(FIXTURES, "hstego-phase3/gray-text.png"));
         const rejections = [
             {
-                id: "hstego-tiff",
-                carrier: "hstego-gray.tif",
-                bytes: Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0]),
+                id: "hstego-bigtiff",
+                carrier: "hstego-bigtiff.tif",
+                bytes: Buffer.from([
+                    0x49, 0x49, 0x2b, 0x00, 0x08, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0
+                ]),
                 values: ["Auto", ""],
-                expected: "TIFF carriers are not supported",
+                expected: "BigTIFF",
+                mime: "image/tiff"
+            },
+            {
+                id: "hstego-truncated-tiff",
+                carrier: "hstego-truncated.tif",
+                bytes: Buffer.from([0x49, 0x49, 0x2a, 0x00]),
+                values: ["Auto", ""],
+                expected: "truncated",
                 mime: "image/tiff"
             },
             {

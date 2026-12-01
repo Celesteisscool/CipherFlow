@@ -21,8 +21,9 @@
  * including the default AES-256-CBC layout, -e none -Z, -K -N, all three
  * Rijndael block sizes, every Tier 2 and Tier 3 cipher and every block-cipher
  * mode, plus 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU
- * carriers, and over BMP, PNG, GIF and JPEG carriers made by a headless harness
- * built from StegoSuite 0.9.4's source.
+ * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
+ * built from StegoSuite 0.9.4's source, and over MPEG-1 Layer III carriers
+ * written by the official MP3Stego 1.1.19 encoder.
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -1416,13 +1417,35 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("StegoSuite Extract", Buffer.from("not a carrier"), ["BMP", "a password"]));
 }
 
+/* ----------------------------------------------------------------- MP3Stego */
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const monoCarrier = fs.readFileSync(new URL("mp3stego-mono.mp3", dir));
+    const monoPayload = fs.readFileSync(new URL("mp3stego.payload.txt", dir));
+    bytes("MP3Stego reads the vendor mono carrier",
+        await runOp("MP3Stego Extract", monoCarrier, ["vendor-pass-2026"]), monoPayload);
+    bytes("MP3Stego reads the vendor stereo carrier",
+        await runOp("MP3Stego Extract", fs.readFileSync(new URL("mp3stego-stereo.mp3", dir)), ["stereo-pass-2026"]),
+        fs.readFileSync(new URL("mp3stego-stereo.payload.bin", dir)));
+    await wrongSecret("MP3Stego does not return the payload with a wrong password",
+        () => runOp("MP3Stego Extract", monoCarrier, ["wrong-password"]), monoPayload);
+    await throws("MP3Stego rejects a non-MP3 carrier",
+        () => runOp("MP3Stego Extract", Buffer.from("not an MP3 carrier"), ["vendor-pass-2026"]));
+    await throws("MP3Stego rejects a truncated carrier",
+        () => runOp("MP3Stego Extract", monoCarrier.subarray(0, 100), ["vendor-pass-2026"]));
+}
+
 /* ------------------------------------------------------------------ HStego */
 {
     const dir = new URL("./fixtures/", import.meta.url);
     const cases = [
         ["PNG", "hstego-phase3/gray-text.png", "hstego-phase3/text.txt", "phase3-password"],
         ["PGM", "hstego-phase3/gray-text.pgm", "hstego-phase3/text.txt", "phase3-password"],
-        ["JPEG", "hstego-phase4/gray-baseline.jpg", "hstego-phase4/text.txt", "phase4-password"]
+        ["JPEG", "hstego-phase4/gray-baseline.jpg", "hstego-phase4/text.txt", "phase4-password"],
+        ["TIFF gray", "hstego-phase6/gray-text.tif", "hstego-phase6/text.txt", "phase6-password"],
+        ["TIFF RGB", "hstego-phase6/rgb-binary.tif", "hstego-phase6/binary.bin", "phase6-password"],
+        ["TIFF RGBA", "hstego-phase6/rgba-text.tif", "hstego-phase6/text.txt", "phase6-password"],
+        ["TIFF big-endian strips", "hstego-phase6/gray-be-strips.tif", "hstego-phase6/text.txt", "phase6-password"]
     ];
     for (const [kind, carrier, payload, password] of cases) {
         try {
@@ -1433,8 +1456,21 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
             report(`${kind} HStego carrier`, String(err && err.message ? err.message : err));
         }
     }
-    await throws("HStego Extract rejects TIFF carriers",
-        () => runOp("HStego Extract", Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0, 0, 0]), ["Auto", ""]));
+    try {
+        const carrier = fs.readFileSync(new URL("hstego-phase6/gray-text.tif", dir));
+        const got = await runOpFile("HStego Extract", carrier, ["TIFF", "phase6-password"]);
+        bytes("HStego TIFF accepts the explicit carrier option", got.bytes,
+            fs.readFileSync(new URL("hstego-phase6/text.txt", dir)));
+    } catch (err) {
+        report("HStego TIFF explicit carrier", String(err && err.message ? err.message : err));
+    }
+    await throws("HStego Extract rejects a truncated TIFF",
+        () => runOp("HStego Extract", Buffer.from([0x49, 0x49, 0x2a, 0x00]), ["Auto", ""]));
+    await throws("HStego Extract rejects BigTIFF",
+        () => runOp("HStego Extract", Buffer.from([
+            0x49, 0x49, 0x2b, 0x00, 0x08, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0
+        ]), ["Auto", ""]));
     await throws("HStego Extract rejects a mismatched carrier option",
         () => runOp("HStego Extract", fs.readFileSync(new URL("hstego-phase3/gray-text.png", dir)), ["JPEG", "phase3-password"]));
 }

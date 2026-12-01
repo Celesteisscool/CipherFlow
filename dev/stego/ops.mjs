@@ -279,15 +279,28 @@ export const ops = [
     {
         name: "HStego Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG and PGM carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy. HStego can also write TIFF carriers, but the browser worker has no TIFF decoder, so this operation accepts only PNG, PGM and JPEG.",
+        description: "Extracts a file hidden by HStego 0.6.1 in its HS2 format. PNG, PGM and TIFF carriers use spatial least-significant-bit steganography with syndrome-trellis codes across the colour channels; JPEG carriers use quantised DCT coefficients. The TIFF reader accepts uncompressed 8-bit classic TIFFs with grayscale, RGB or RGBA samples, single or multiple strips, and ignores alpha; compressed, tiled, 16-bit, palette, CMYK and multi-page TIFFs are refused. HStego derives three keys from the password with scrypt (N=2^18, r=8, p=1), decrypts the 40-byte header with AES-256-EAX, then reads the payload, which the vendor may store compressed. Leave Password empty for a carrier written without one. The recovered bytes are returned as hstego.payload.bin. Use the carrier HStego wrote, not a re-saved or re-compressed copy.",
         args: [
-            {name: "Carrier", type: "option", value: ["Auto", "PNG", "PGM", "JPEG"], defaultIndex: 0},
+            {name: "Carrier", type: "option", value: ["Auto", "PNG", "PGM", "TIFF", "JPEG"], defaultIndex: 0},
             {name: "Password", type: "string", value: ""}
         ],
         inputType: "ArrayBuffer",
         outputType: "List<File>",
         run: async function (input, args) {
             return CF_STEGO.extractHStego(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "MP3Stego Extract",
+        group: "Steganography",
+        description: "Extracts the file hidden by MP3Stego 1.1.19 in an MPEG-1 Layer III MP3. MP3Stego stores one bit in the parity of each granule/channel's side-info part2_3_length, and a SHA-1(password) generator chooses which parities carry the payload. The operation reads only the frame headers and side information, so it does not decode the audio or follow the bit reservoir. It reverses MP3Stego's 3DES-EDE-CBC layer, whose three keys are slices of SHA-1(password), then the gzip compression, and returns the original bytes. The password is the exact -P string used by the vendor encoder. MP3Stego has no authentication tag, so a wrong password normally fails the 3DES padding or gzip header rather than returning a clean error. The carrier must be the MP3Stego output itself, not a re-encoded or re-saved MP3.",
+        args: [
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return Array.from(await CF_MP3STEGO.extract(input, args[0] == null ? "" : args[0]));
         }
     }
 ];

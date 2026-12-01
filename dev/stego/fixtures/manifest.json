@@ -2208,6 +2208,72 @@
       "cover": "procedural 509x513 RGB plasma at 4:2:0, not committed",
       "command": "hstego.py extract rgb-420-odd.jpg out.bin phase4-password",
       "verified": "the vendor extractor and CipherFlow both returned text.txt byte-for-byte; 509x513 covers non-MCU-aligned component block counts"
+    },
+    {
+      "id": "hstego-tiff-gray",
+      "operation": "HStego Extract",
+      "values": ["Auto", "phase6-password"],
+      "carrier": "hstego-phase6/gray-text.tif",
+      "payload": "hstego-phase6/text.txt",
+      "mime": "image/tiff",
+      "tool": "HStego 0.6.1 (HS2)",
+      "cover": "procedural 256x256 grayscale plasma, not committed",
+      "command": "hstego.py extract gray-text.tif out.bin phase6-password",
+      "verified": "the vendor extractor and CipherFlow both returned text.txt byte-for-byte"
+    },
+    {
+      "id": "hstego-tiff-rgb",
+      "operation": "HStego Extract",
+      "values": ["Auto", "phase6-password"],
+      "carrier": "hstego-phase6/rgb-binary.tif",
+      "payload": "hstego-phase6/binary.bin",
+      "mime": "image/tiff",
+      "tool": "HStego 0.6.1 (HS2)",
+      "cover": "procedural 256x256 RGB plasma, not committed",
+      "command": "hstego.py extract rgb-binary.tif out.bin phase6-password",
+      "verified": "the vendor extractor and CipherFlow both returned binary.bin byte-for-byte",
+      "preview": "hex"
+    },
+    {
+      "id": "hstego-tiff-rgba",
+      "operation": "HStego Extract",
+      "values": ["Auto", "phase6-password"],
+      "carrier": "hstego-phase6/rgba-text.tif",
+      "payload": "hstego-phase6/text.txt",
+      "mime": "image/tiff",
+      "tool": "HStego 0.6.1 (HS2)",
+      "cover": "procedural 256x256 RGBA plasma, not committed",
+      "command": "hstego.py extract rgba-text.tif out.bin phase6-password",
+      "verified": "the vendor extractor and CipherFlow both returned text.txt byte-for-byte; alpha was ignored exactly as HStego ignores it"
+    },
+    {
+      "id": "mp3stego-mono",
+      "operation": "MP3Stego Extract",
+      "values": [
+        "vendor-pass-2026"
+      ],
+      "carrier": "mp3stego-mono.mp3",
+      "payload": "mp3stego.payload.txt",
+      "mime": "audio/mpeg",
+      "tool": "MP3Stego 1.1.19 (official Codeberg source 806a3d34d5cce0e9ae4ee662ad3bba5a0f1eaa06, built 32-bit with gcc -m32)",
+      "cover": "procedural 24-second 44.1 kHz 16-bit mono two-tone WAV, not committed",
+      "command": "encode -b 32 -E hidden.txt -P vendor-pass-2026 cover.wav mp3stego-mono.mp3; decode -X -P vendor-pass-2026 mp3stego-mono.mp3 out.pcm extracted.txt",
+      "verified": "the vendor decoder and CipherFlow both returned mp3stego.payload.txt byte-for-byte"
+    },
+    {
+      "id": "mp3stego-stereo",
+      "operation": "MP3Stego Extract",
+      "values": [
+        "stereo-pass-2026"
+      ],
+      "carrier": "mp3stego-stereo.mp3",
+      "payload": "mp3stego-stereo.payload.bin",
+      "mime": "audio/mpeg",
+      "tool": "MP3Stego 1.1.19 (official Codeberg source 806a3d34d5cce0e9ae4ee662ad3bba5a0f1eaa06, built 32-bit with gcc -m32)",
+      "cover": "procedural 8-second 44.1 kHz 16-bit stereo two-tone WAV, not committed",
+      "command": "encode -E stereo-hidden.bin -P stereo-pass-2026 cover-stereo.wav mp3stego-stereo.mp3; decode -X -P stereo-pass-2026 mp3stego-stereo.mp3 out.pcm extracted.bin",
+      "verified": "the vendor decoder and CipherFlow both returned stereo-hidden.bin byte-for-byte",
+      "preview": "hex"
     }
   ]
 }

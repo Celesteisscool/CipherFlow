@@ -1,0 +1,81 @@
+{
+  "tool": "HStego 0.6.1",
+  "commit": "bf71f6e0d7faaa632ad8a988c0393e94bfd13b2a",
+  "source": "https://github.com/daniellerch/hstego",
+  "license": "MIT",
+  "password": "phase6-password",
+  "notes": "Covers were generated procedurally with ImageMagick 7 and embedded by the pinned HStego 0.6.1 CLI with imageio/tifffile. The vendor extractor read every carrier back byte-for-byte. These are the normal 8-bit TIFF shapes HStego 0.6.1 writes; 16-bit covers are outside the operation's compatibility surface and are rejected by CipherFlow.",
+  "covers": {
+    "gray-text.tif": "magick -seed 601 -size 256x256 plasma:fractal -colorspace Gray -depth 8 -strip cover-gray.tif",
+    "rgb-binary.tif": "magick -seed 602 -size 256x256 plasma:fractal -depth 8 -strip cover-rgb.tif",
+    "rgba-text.tif": "magick -seed 603 -size 256x256 plasma:fractal -depth 8 -strip -alpha on -channel A -evaluate set 60% +channel cover-rgba.tif"
+  },
+  "derived": [
+    {
+      "carrier": "gray-be-strips.tif",
+      "source": "gray-text.tif",
+      "command": "tiffcp -B -r 64 gray-text.tif gray-be-strips.tif",
+      "byte_order": "MM",
+      "rows_per_strip": 64,
+      "strips": 4,
+      "carrier_sha256": "1a5f84b791d01f64b1b7f9b4bafe0087be0dc160fd2815b840a05e23d1424319",
+      "verified": "the vendor extractor returned text.txt byte-for-byte; covers big-endian byte order and four strips"
+    }
+  ],
+  "fixtures": [
+    {
+      "carrier": "gray-text.tif",
+      "payload": "text.txt",
+      "width": 256,
+      "height": 256,
+      "bits_per_sample": 8,
+      "photometric": 1,
+      "samples_per_pixel": 1,
+      "extra_samples": null,
+      "compression": 1,
+      "rows_per_strip": 256,
+      "strips": 1,
+      "byte_order": "II",
+      "carrier_sha256": "78808d89e612d49868514e2153fd78b9b1c1a6940a173927144e04abc9c6e420",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true,
+      "vendor_command": "hstego.py extract gray-text.tif out.bin phase6-password"
+    },
+    {
+      "carrier": "rgb-binary.tif",
+      "payload": "binary.bin",
+      "width": 256,
+      "height": 256,
+      "bits_per_sample": 8,
+      "photometric": 2,
+      "samples_per_pixel": 3,
+      "extra_samples": null,
+      "compression": 1,
+      "rows_per_strip": 256,
+      "strips": 1,
+      "byte_order": "II",
+      "carrier_sha256": "39ce8322fd22d8ec9e62abfe849358e74041aea7097338e44cd919c2a681da54",
+      "payload_sha256": "94eb5de4943613fd048dc93393ab06877405faa39c11f53e9386083339833e7e",
+      "verified": true,
+      "vendor_command": "hstego.py extract rgb-binary.tif out.bin phase6-password"
+    },
+    {
+      "carrier": "rgba-text.tif",
+      "payload": "text.txt",
+      "width": 256,
+      "height": 256,
+      "bits_per_sample": 8,
+      "photometric": 2,
+      "samples_per_pixel": 4,
+      "extra_samples": 1,
+      "compression": 1,
+      "rows_per_strip": 256,
+      "strips": 1,
+      "byte_order": "II",
+      "carrier_sha256": "9c740d646cfc039612ea0c0c52ef0a9db7b2f2a92e8b8e5602d30d5918a15c65",
+      "payload_sha256": "680e5523d7c1d765ca4829c548b0d84fd3c19b49cca655a03b0ee48afa611f01",
+      "verified": true,
+      "vendor_command": "hstego.py extract rgba-text.tif out.bin phase6-password"
+    }
+  ]
+}

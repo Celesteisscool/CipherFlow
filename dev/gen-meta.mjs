@@ -100,7 +100,8 @@ const STEGO_LAB_FIXTURES = {
     "Steghide Extract": "steghide-jpeg",
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb",
     "StegoSuite Extract": "stegosuite-png",
-    "HStego Extract": "hstego-png"
+    "HStego Extract": "hstego-png",
+    "MP3Stego Extract": "mp3stego-mono"
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
 // It is not always the fixture's payload filename (SilentEye's is the message

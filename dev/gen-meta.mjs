@@ -76,10 +76,10 @@ for (const spec of STEGO) {
 }
 
 /* The lab runs each steganography extractor against a real vendor carrier, not a
- * text probe. One small fixture per operation is embedded in the plan as base64,
+ * text probe. One small fixture per carrier is embedded in the plan as base64,
  * with the payload it hides; everything else about the carrier stays in the
- * committed manifest. This is what makes those rows pass or fail instead of
- * reporting that they need a File node. */
+ * committed manifest. An operation may list several carriers. This is what makes
+ * those rows pass or fail instead of reporting that they need a File node. */
 const STEGO_LAB_FIXTURES = {
     "OpenStego Extract": "openstego-randomlsb",
     "JPHide / JPSeek Extract": "jphide",
@@ -100,7 +100,7 @@ const STEGO_LAB_FIXTURES = {
     "Steghide Extract": "steghide-jpeg",
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb",
     "StegoSuite Extract": "stegosuite-png",
-    "HStego Extract": "hstego-png",
+    "HStego Extract": ["hstego-png", "hstego-tiff-gray"],
     "MP3Stego Extract": "mp3stego-mono"
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
@@ -122,23 +122,26 @@ const stegoLabChecks = new Map();
 {
     const manifest = JSON.parse(fs.readFileSync("dev/stego/fixtures/manifest.json", "utf8")).fixtures;
     const dir = "dev/stego/fixtures/";
-    for (const [op, id] of Object.entries(STEGO_LAB_FIXTURES)) {
-        const fixture = manifest.find(f => f.id === id);
-        if (!fixture) throw new Error(`Steganography lab fixture ${id} is missing from the manifest`);
-        const carrier = fs.readFileSync(dir + fixture.carrier);
-        const payload = fs.readFileSync(dir + fixture.payload);
-        stegoLabChecks.set(op, {
-            op,
-            kind: "stego",
-            name: `${fixture.id} · ${fixture.carrier}`,
-            inputBase64: carrier.toString("base64"),
-            expectedBase64: payload.toString("base64"),
-            expected: payload.toString("utf8"),
-            recipe: [{op, args: fixture.values}],
-            expectedName: STEGO_LAB_NAMES[op],
-            carrier: fixture.carrier,
-            tool: fixture.tool
-        });
+    for (const [op, ids] of Object.entries(STEGO_LAB_FIXTURES)) {
+        for (const id of Array.isArray(ids) ? ids : [ids]) {
+            const fixture = manifest.find(f => f.id === id);
+            if (!fixture) throw new Error(`Steganography lab fixture ${id} is missing from the manifest`);
+            const carrier = fs.readFileSync(dir + fixture.carrier);
+            const payload = fs.readFileSync(dir + fixture.payload);
+            if (!stegoLabChecks.has(op)) stegoLabChecks.set(op, []);
+            stegoLabChecks.get(op).push({
+                op,
+                kind: "stego",
+                name: `${fixture.id} · ${fixture.carrier}`,
+                inputBase64: carrier.toString("base64"),
+                expectedBase64: payload.toString("base64"),
+                expected: payload.toString("utf8"),
+                recipe: [{op, args: fixture.values}],
+                expectedName: STEGO_LAB_NAMES[op],
+                carrier: fixture.carrier,
+                tool: fixture.tool
+            });
+        }
     }
 }
 
@@ -755,9 +758,9 @@ const primaryCovered = new Set(tests.map(item => item.op));
 for (const name of opNames) {
     if (DCODE_NAMES.has(name) || primaryCovered.has(name)) continue;
     if (stegoNames.has(name)) {
-        const stegoCheck = stegoLabChecks.get(name);
-        if (stegoCheck) {
-            tests.push(stegoCheck);
+        const stegoChecks = stegoLabChecks.get(name);
+        if (stegoChecks) {
+            tests.push(...stegoChecks);
             continue;
         }
         // A new extractor without a chosen carrier still gets a row, so it cannot

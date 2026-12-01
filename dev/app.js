@@ -12085,7 +12085,7 @@ function buildLabRows() {
         row.innerHTML = `
             <div class="test-main" data-test-main>
                 <span class="test-status" data-status></span>
-                <span class="test-name" data-name>${esc(item.kind === "roundtrip" || item.kind === "textroundtrip" ? item.name : item.op)}<small>${subtitle}</small></span>
+                <span class="test-name" data-name>${esc(item.kind === "roundtrip" || item.kind === "textroundtrip" || item.kind === "stego" ? item.name : item.op)}<small>${subtitle}</small></span>
                 <span class="test-kind ${kindClass}">${kindLabel}</span>
                 <span class="test-actual-preview" data-preview></span>
                 <span class="test-time" data-time></span>

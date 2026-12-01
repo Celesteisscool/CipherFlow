@@ -182,6 +182,32 @@ export const ops = [
         }
     },
     {
+        name: "wbStego4open Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by wbStego4open 4.3 without its password layer. The tool stores a 24-bit little-endian length followed by a three-character extension and the file's bytes, either straight through the carrier or spread over it with the tool's even-distribution option. BMP carriers use the low bit of every pixel byte: four-bit bitmaps use both nibbles (high then low), and eight- and 24-bit bitmaps use one byte per bit. Text, HTML and XML use the compatible method, which inserts eight tab/space characters before each line ending (tab is 1); the standard text method instead replaces spaces and NULs with the bits. PDF carriers put the same eight-character groups before every CR outside an obj...endobj pair. Auto detects a BMP by its BM signature, a PDF by %PDF, and otherwise tries the compatible text/HTML method before the standard text method. Carriers written with the password-protected Blowfish, Twofish, CAST or Rijndael layer are identified and refused, because that mode is not publicly documented; wbStego 2.x/3.x carriers are also refused. The recovered file keeps the three-character extension stored in the carrier, or .bin when it is empty.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "BMP", "Text (standard)", "Text/HTML (compatible)", "PDF"], defaultIndex: 0}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractWbStego(input, args[0]);
+        }
+    },
+    {
+        name: "StegCloak Extract",
+        group: "Steganography",
+        description: "Extracts a message hidden in text by StegCloak 1.1.1 (KuroLabs). StegCloak places a run of six invisible code points before one word of the cover text; each character carries two bits, and two of the six also replace repeated pairs in a Huffman pre-pass. The first character says whether the payload is encrypted and whether it carries an HMAC. Encrypted carriers derive 48 bytes from the password and an 8-byte salt with PBKDF2-HMAC-SHA512 (10,000 rounds): the first 16 bytes are the AES-256-CTR IV and the last 32 the key. With integrity, a 32-byte HMAC-SHA256 of the plaintext follows the salt. The recovered bytes are complemented and LZUTF8-decompressed to UTF-8 text. Enter the password used when hiding; leave it blank only for a carrier written with StegCloak's no-encryption option. A carrier encrypted without integrity has no authentication, so a wrong password can return garbage rather than a clean error. Use the text exactly as StegCloak produced it: trimming, reflowing or re-encoding it can remove or alter the invisible characters.",
+        args: [
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "string",
+        outputType: "string",
+        run: async function (input, args) {
+            return CF_STEGO.extractStegCloak(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
         name: "WavSteg Extract",
         group: "Steganography",
         description: "Extracts bytes hidden in a WAV by stego-lsb's WavSteg (the stegolsb wavsteg command, version 1.7.4). WavSteg overwrites the low bits of each interleaved PCM sample's raw little-endian byte group: for 16-, 24- and 32-bit audio that is the most-significant (last) byte, not the sample integer's low byte. It takes the last LSBs of each group and packs them most-significant-bit first. It reads 8-, 16-, 24- and 32-bit integer PCM RIFF/WAVE files, including WAVE_FORMAT_EXTENSIBLE PCM, with any channel count. WavSteg has no header, magic or length field, so give it the same LSBs per sample (-n) and exact byte count (-b) used when hiding; a byte count of 0 recovers the data chunk's entire LSB capacity, which can expose a payload with a known length but otherwise leaves trailing sample noise. There is no password or encryption layer. Use the WAV exactly as WavSteg wrote it, not a re-exported or converted copy, and note that the format cannot detect a wrong byte count.",

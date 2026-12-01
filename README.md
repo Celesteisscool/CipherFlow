@@ -31,8 +31,8 @@ those files are cached the app works offline.
 - **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
   Levels inspect containers and media. The Steganography category reads carriers written by
   OpenStego, JPHide / JPSeek, JSteg, F5, SilentEye, stegpy, SNOW, StegFS, OutGuess, StegoShare,
-  WavSteg, HiddenWave, Stegano, DeepSound, steghide and Stegify / Cloacked Pixel / LSBSteg, keeping
-  the recovered file's name where the carrier stores one.
+  WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, steghide and Stegify /
+  Cloacked Pixel / LSBSteg, keeping the recovered file's name where the carrier stores one.
 - **A verification lab.** Known-answer vectors from CyberChef's own test suite, live probes,
   graph-wiring checks, and a real vendor carrier for every steganography extractor, run from
   the flask button.

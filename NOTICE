@@ -55,10 +55,17 @@ the implementations possible.
   SNOW 20130616                Apache-2.0           Matthew Kwan
   HiddenWave 1.0               no licence stated    TechChip (techchipnet)
   Stegano 3.0.0                GPL-3.0              Cédric Bonhomme
+  wbStego4open 4.3             GPL                  Werner Bailer
+  StegCloak 1.1.1              MIT                  KuroLabs
+  LZUTF8 0.5.5                 MIT                  Rotem Dan
   stegpy 0.2.0                 MIT                  the stegpy authors
   stego-lsb 1.7.4              MIT                  Ryan Gibson
   steghide 0.5.1 / 0.6.0       GPL-2.0-or-later     Stefan Hetzl
   Twofish                      LGPL-2.1             Brian Gladman; Bruce Schneier et al.
+
+The StegCloak decoder follows KuroLabs' MIT-licensed StegCloak 1.1.1
+implementation and Rotem Dan's MIT-licensed LZUTF8 0.5.5 format. Both are
+acknowledged above.
 
 The steghide decoder is included in this release. The original project and
 copyright are acknowledged above; CipherFlow's JavaScript implementation is

@@ -1,0 +1,1 @@
+Even distribution test: wbStego4open 4.3 spreads these bytes across the bitmap.

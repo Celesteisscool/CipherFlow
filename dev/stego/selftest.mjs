@@ -200,6 +200,27 @@ bytes("AES-256 FIPS 197 decrypt vector",
     await throws("AES-256 CBC rejects a partial block", () => T.aes256CbcDecrypt(Buffer.alloc(15), key, iv));
 }
 
+// StegCloak's stream is LZUTF8-compressed UTF-8 text and AES-256-CTR. These
+// vectors come from the vendor lzutf8 package and Node's own OpenSSL, not from
+// the runtime being checked.
+{
+    const compressed = Buffer.from("53746567436c6f616b204c5a5554463820636f6d7072657373696f6e20746573742e20df23df23df23cc23636166c3a920e697a5e69cace8aa9e", "hex");
+    bytes("LZUTF8 decompression vector", T.lzutf8Decompress(compressed),
+        Buffer.from("StegCloak LZUTF8 compression test. ".repeat(4) + "café 日本語", "utf8"));
+
+    const key = crypto.randomBytes(32);
+    const iv = crypto.randomBytes(16);
+    const plain = crypto.randomBytes(333);
+    const cipher = crypto.createCipheriv("aes-256-ctr", key, iv);
+    const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+    bytes("AES-256 CTR (333 bytes)", T.stegcloakAesCtr(encrypted, key, iv), plain);
+
+    const salt = Buffer.from("0102030405060708", "hex");
+    bytes("PBKDF2-HMAC-SHA512 (10,000 rounds, 48 bytes)",
+        await T.pbkdf2Sha512(Buffer.from("stegcloak"), salt, 10000, 48),
+        crypto.pbkdf2Sync("stegcloak", salt, 10000, 48, "sha512"));
+}
+
 // The B_ (big-endian block) vectors from the bf.c self-test JPHS ships.
 for (const vector of [
     {key: "abcdefghijklmnopqrstuvwxyz", plain: "424c4f5746495348", cipher: "324ed0fef413a203"},
@@ -694,6 +715,134 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const blackImage = Buffer.alloc(16 * 16 * 4);
     await throws("Stegano rejects an image with no length prefix",
         () => runOp("Stegano Extract", PNG.sync.write({width: 16, height: 16, data: blackImage}), ["Default (identity)", 0, "UTF-8"]));
+}
+
+/* -------------------------------------------------------------- wbStego4open */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "wbStego4open Extract");
+    check("wbStego4open has vendor fixtures for BMP, text, HTML, PDF and even distribution",
+        fixtures.length >= 10 &&
+            fixtures.some(f => f.id === "wbstego-24") &&
+            fixtures.some(f => f.id === "wbstego-8") &&
+            fixtures.some(f => f.id === "wbstego-4") &&
+            fixtures.some(f => f.id === "wbstego-even") &&
+            fixtures.some(f => f.id === "wbstego-text") &&
+            fixtures.some(f => f.id === "wbstego-html") &&
+            fixtures.some(f => f.id === "wbstego-standard") &&
+            fixtures.some(f => f.id === "wbstego-pdf"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        if (fixture.protected) continue;
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const fixture = name => fs.readFileSync(new URL(name, fixtureDir));
+    const payload = name => fs.readFileSync(new URL(name, fixtureDir));
+    bytes("wbStego4open reads a 24-bit BMP with the BMP option",
+        await runOp("wbStego4open Extract", fixture("wbstego-24.bmp"), ["BMP"]),
+        payload("wbstego.payload.txt"));
+    bytes("wbStego4open reads an 8-bit BMP",
+        await runOp("wbStego4open Extract", fixture("wbstego-8.bmp"), ["BMP"]),
+        payload("wbstego.payload.bin"));
+    bytes("wbStego4open reads a 4-bit BMP",
+        await runOp("wbStego4open Extract", fixture("wbstego-4.bmp"), ["BMP"]),
+        payload("wbstego.payload.txt"));
+    bytes("wbStego4open undoes the even-distribution spacing",
+        await runOp("wbStego4open Extract", fixture("wbstego-even.bmp"), ["BMP"]),
+        payload("wbstego-even.payload.txt"));
+    bytes("wbStego4open reads the compatible text method",
+        await runOp("wbStego4open Extract", fixture("wbstego-text.txt"), ["Text/HTML (compatible)"]),
+        payload("wbstego-text.payload.txt"));
+    bytes("wbStego4open reads the compatible HTML method",
+        await runOp("wbStego4open Extract", fixture("wbstego-html.htm"), ["Text/HTML (compatible)"]),
+        payload("wbstego-html.payload.txt"));
+    bytes("wbStego4open reads the standard text method",
+        await runOp("wbStego4open Extract", fixture("wbstego-standard.txt"), ["Text (standard)"]),
+        payload("wbstego-standard.payload.txt"));
+    bytes("wbStego4open reads a PDF carrier",
+        await runOp("wbStego4open Extract", fixture("wbstego-pdf.pdf"), ["PDF"]),
+        payload("wbstego-pdf.payload.txt"));
+
+    const named = await runOpFile("wbStego4open Extract", fixture("wbstego-24.bmp"), ["Auto"]);
+    check("wbStego4open keeps the stored three-character extension", named.name === "wbstego.txt",
+        JSON.stringify(named.name));
+    const binaryNamed = await runOpFile("wbStego4open Extract", fixture("wbstego-8.bmp"), ["Auto"]);
+    check("wbStego4open names a binary payload from its stored extension", binaryNamed.name === "wbstego.bin",
+        JSON.stringify(binaryNamed.name));
+
+    await throws("wbStego4open rejects the standard reader on a compatible carrier",
+        () => runOp("wbStego4open Extract", fixture("wbstego-text.txt"), ["Text (standard)"]));
+    await throws("wbStego4open rejects the compatible reader on a standard carrier",
+        () => runOp("wbStego4open Extract", fixture("wbstego-standard.txt"), ["Text/HTML (compatible)"]));
+    await throws("wbStego4open rejects the PDF reader on a BMP",
+        () => runOp("wbStego4open Extract", fixture("wbstego-24.bmp"), ["PDF"]));
+    const blankBmp = Buffer.from("424d3a00000000000000360000002800000001000000010000000100180000000000040000000000000000000000000000000000000000000000", "hex");
+    await throws("wbStego4open rejects an ordinary BMP with no length header",
+        () => runOp("wbStego4open Extract", blankBmp, ["BMP"]));
+
+    try {
+        await runOp("wbStego4open Extract", fixture("wbstego-protected.bmp"), ["Auto"]);
+        report("wbStego4open rejects the protected Blowfish carrier", "did not throw");
+    } catch (err) {
+        check("wbStego4open rejects the protected Blowfish carrier",
+            /protected/i.test(String(err && err.message ? err.message : err)),
+            String(err && err.message ? err.message : err));
+    }
+}
+
+/* --------------------------------------------------------------- StegCloak */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "StegCloak Extract");
+    check("StegCloak has vendor fixtures for encrypted, HMAC, plaintext and UTF-8 carriers",
+        fixtures.length >= 4 &&
+            fixtures.some(f => f.id === "stegcloak-encrypted") &&
+            fixtures.some(f => f.id === "stegcloak-integrity") &&
+            fixtures.some(f => f.id === "stegcloak-plain") &&
+            fixtures.some(f => f.id === "stegcloak-unicode"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir), "utf8");
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir), "utf8");
+            const got = await runOp(fixture.operation, carrier, fixture.values);
+            check(`${fixture.id} · ${fixture.tool}`, got === expected, JSON.stringify(got));
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const fixture = name => fs.readFileSync(new URL(name, fixtureDir), "utf8");
+    const plain = fixture("stegcloak-plain.txt");
+    check("StegCloak ignores the password on a no-encryption carrier",
+        await runOp("StegCloak Extract", plain, ["ignored password"]) === fixture("stegcloak-plain.payload.txt"));
+    await throws("StegCloak rejects an encrypted carrier with no password",
+        () => runOp("StegCloak Extract", fixture("stegcloak-integrity.txt"), [""]));
+    await throws("StegCloak rejects a wrong HMAC password",
+        () => runOp("StegCloak Extract", fixture("stegcloak-integrity.txt"), ["not-the-password"]));
+
+    const chars = Array.from(fixture("stegcloak-integrity.txt"));
+    const invisible = /[\u200c\u200d\u2061-\u2064]/;
+    for (let i = chars.length - 1; i >= 0; i--) {
+        if (!invisible.test(chars[i])) continue;
+        chars[i] = chars[i] === "\u200c" ? "\u200d" : "\u200c";
+        break;
+    }
+    await throws("StegCloak rejects an altered carrier",
+        () => runOp("StegCloak Extract", chars.join(""), ["browser-stegcloak-hmac"]));
+    await throws("StegCloak rejects text with no invisible stream",
+        () => runOp("StegCloak Extract", "This is ordinary text with no StegCloak stream.", [""]));
+    await throws("StegCloak rejects a truncated invisible stream",
+        () => runOp("StegCloak Extract", "\u200c\u200d\u2061", [""]));
 }
 
 /* ------------------------------------------------------------------ WavSteg */

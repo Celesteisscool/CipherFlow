@@ -94,6 +94,8 @@ const STEGO_LAB_FIXTURES = {
     "WavSteg Extract": "wavsteg-8-mono",
     "HiddenWave Extract": "hiddenwave-wav16",
     "Stegano Extract": "stegano-lsb",
+    "wbStego4open Extract": "wbstego-24",
+    "StegCloak Extract": "stegcloak-integrity",
     "DeepSound Extract": "deepsound-dsc2-normal",
     "Steghide Extract": "steghide-jpeg",
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb"
@@ -108,7 +110,8 @@ const STEGO_LAB_NAMES = {
     "Stegpy Extract": "stegpy.payload.txt",
     "StegoShare Extract": "stegoshare-set.payload.txt",
     "DeepSound Extract": "deepsound.paylo.txt",
-    "Steghide Extract": "steghide.payload.txt"
+    "Steghide Extract": "steghide.payload.txt",
+    "wbStego4open Extract": "wbstego.txt"
 };
 const stegoLabChecks = new Map();
 {

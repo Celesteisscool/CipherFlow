@@ -1,0 +1,2 @@
+StegCloak keeps UTF-8 intact: café, 日本語, and 🧙‍♂️.
+Second line.

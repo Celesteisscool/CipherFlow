@@ -1,0 +1,2 @@
+StegCloak plaintext carrier.
+No password, no encryption.

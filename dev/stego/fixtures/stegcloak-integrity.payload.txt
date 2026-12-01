@@ -1,0 +1,2 @@
+StegCloak HMAC carrier.
+The password and the payload are both checked.

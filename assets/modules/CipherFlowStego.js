@@ -2900,6 +2900,12 @@ function putSample(target, offset, sample, width, modulus) {
  *   Stegano    Stegano 3.0's RGB LSB image carrier: an ASCII byte count and a
  *              colon, then the message in three bits per pixel, with the
  *              library's generator sequence and -s shift supplied by the caller.
+ *   wbStego4open 4.3's plaintext carriers: 4/8/24-bit BMP pixels, compatible
+ *              text/HTML and PDF tab/space groups, standard text spaces/NULs,
+ *              even distribution, and protected/legacy headers refused.
+ *   StegCloak  1.1.1's zero-width text carrier: a six-code-point alphabet,
+ *              LZUTF8 compression, byte complement, AES-256-CTR and an
+ *              optional HMAC-SHA256, keyed by PBKDF2-HMAC-SHA512.
  *   WavSteg    stego-lsb 1.7.4's headerless PCM layout: the low bits of the
  *              interleaved little-endian samples, MSB first, with the -n and
  *              -b settings supplied by the caller.
@@ -2921,8 +2927,11 @@ function putSample(target, offset, sample, width, modulus) {
  * (jpg.c, iterator.c, arc.c, golay.c), SNOW 20130616 (encode.c,
  * compress.c, encrypt.c, ice.c, huffcode.h), stego-lsb 1.7.4
  * (WavSteg.py, bit_manipulation.py), techchipnet's HiddenWave 1.0
- * (HiddenWave.py, ExWave.py), and Stegano 3.0.0 (tools.py, lsb/lsb.py,
- * lsb/generators.py).
+ * (HiddenWave.py, ExWave.py), Stegano 3.0.0 (tools.py, lsb/lsb.py,
+ * lsb/generators.py), wbStego4open 4.3 (BMPReplace.pas, ASCIIInsert.pas,
+ * ASCIIReplace.pas, PDFInsert.pas and DataFile.pas), StegCloak 1.1.1
+ * (message.js, compact.js, encrypt.js and util.js), and LZUTF8 0.5.5's
+ * Decompressor.
  */
 var CF_STEGO = (function () {
     "use strict";
@@ -7869,7 +7878,7 @@ var CF_STEGO = (function () {
 
     function webCryptoSubtle() {
         var webCrypto = typeof globalThis !== "undefined" ? globalThis.crypto : null;
-        if (!webCrypto || !webCrypto.subtle) fail("This browser cannot decrypt StegFS volumes (Web Crypto is missing).");
+        if (!webCrypto || !webCrypto.subtle) fail("This browser cannot run this steganography decoder (Web Crypto is missing).");
         return webCrypto.subtle;
     }
 
@@ -7886,6 +7895,15 @@ var CF_STEGO = (function () {
         var material = await subtle.importKey("raw", seed, "PBKDF2", false, ["deriveBits"]);
         return new Uint8Array(await subtle.deriveBits(
             {name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-256"},
+            material, length * 8
+        ));
+    }
+
+    async function pbkdf2Sha512(seed, salt, iterations, length) {
+        var subtle = webCryptoSubtle();
+        var material = await subtle.importKey("raw", seed, "PBKDF2", false, ["deriveBits"]);
+        return new Uint8Array(await subtle.deriveBits(
+            {name: "PBKDF2", salt: salt, iterations: iterations, hash: "SHA-512"},
             material, length * 8
         ));
     }
@@ -8801,6 +8819,464 @@ var CF_STEGO = (function () {
             }
         }
         fail("No Stegano length prefix was found in this image. Attach the PNG or BMP stegano-lsb wrote, and choose the same generator and shift used to hide the message.");
+    }
+
+    /* ---------------------------------------------------------- WBSTEGO4OPEN
+     * wbStego4open 4.3's plaintext carriers. The tool prepends a 24-bit
+     * little-endian length to the hidden file, where the length counts the
+     * three-byte extension plus the file bytes. It then either writes that
+     * stream straight into the carrier or spreads it with DataFile.Distribute's
+     * error-accumulator spacing. BMP carriers use the low bit of every pixel
+     * byte; four-bit bitmaps use both nibbles, high then low. The compatible
+     * text and HTML method inserts eight tab/space bytes before every line
+     * ending (tab = 1), and PDF does the same before every CR outside an
+     * obj...endobj pair. The standard text method replaces spaces and NULs with
+     * the bits instead. The protected v4 header is detected and refused: its
+     * Blowfish/Twofish/CAST/Rijndael layer is not publicly documented.
+     */
+    function wbStegoReadByte(reader) {
+        var value = 0;
+        for (var bit = 0; bit < 8; bit++) value = (value << 1) | reader.nextBit();
+        return value;
+    }
+
+    function wbStegoBmpReader(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 54 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("wbStego4open's BMP carrier must be a Windows bitmap with a BM signature.");
+        }
+        var dataOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        if (headerSize < 40) fail("This BMP uses an OS/2 header wbStego4open does not write.");
+        var width = readLE32(bytes, 18) | 0;
+        var height = readLE32(bytes, 22) | 0;
+        var bpp = readLE16(bytes, 28);
+        var compression = readLE32(bytes, 30);
+        if (!width || !height) fail("This BMP has no pixels.");
+        if (compression !== 0) {
+            fail("This BMP uses compression method " + compression +
+                "; wbStego4open writes its payload into uncompressed 4-, 8- or 24-bit bitmaps.");
+        }
+        if (bpp !== 4 && bpp !== 8 && bpp !== 24) {
+            fail("This BMP has " + bpp + " bits per pixel; wbStego4open's BMP carriers are 4-, 8- or 24-bit.");
+        }
+        var rowSize = Math.floor((bpp * width + 31) / 32) * 4;
+        var imageSize = rowSize * Math.abs(height);
+        if (dataOffset < 54 || dataOffset + imageSize > bytes.length) {
+            fail("This BMP is truncated before the end of its pixel bytes.");
+        }
+        var data = bytes.subarray(dataOffset);
+        var at = 0;
+        var high = true;
+        return {
+            capacity: Math.floor(data.length * (bpp === 4 ? 2 : 1) / 8),
+            nextBit: function () {
+                if (at >= data.length) fail("This BMP ended before the wbStego4open payload was complete.");
+                var bit;
+                if (bpp === 4) {
+                    bit = high ? ((data[at] >> 4) & 1) : (data[at] & 1);
+                    high = !high;
+                    if (high) at++;
+                } else {
+                    bit = data[at] & 1;
+                    at++;
+                }
+                return bit;
+            }
+        };
+    }
+
+    function wbStegoTextReader(input, pdf) {
+        var bytes = toBytes(input);
+        var lineEnds = [];
+        if (pdf) {
+            var inObject = false;
+            var tag = "";
+            for (var p = 0; p < bytes.length; p++) {
+                var b = bytes[p];
+                if (!inObject) {
+                    if (b === 0x0d) {
+                        lineEnds.push(p);
+                        tag = "";
+                    } else {
+                        tag = tag.length < 3 && (b | 0x20) === "obj".charCodeAt(tag.length)
+                            ? tag + "obj".charAt(tag.length) : "";
+                        if (tag === "obj") {
+                            inObject = true;
+                            tag = "";
+                        }
+                    }
+                } else {
+                    tag = tag.length < 6 && (b | 0x20) === "endobj".charCodeAt(tag.length)
+                        ? tag + "endobj".charAt(tag.length) : "";
+                    if (tag === "endobj") {
+                        inObject = false;
+                        tag = "";
+                    }
+                }
+            }
+        } else {
+            for (var i = 0; i < bytes.length; i++) {
+                if (bytes[i] === 0x0d) {
+                    lineEnds.push(i);
+                    if (i + 1 < bytes.length && bytes[i + 1] === 0x0a) i++;
+                } else if (bytes[i] === 0x0a) {
+                    lineEnds.push(i);
+                }
+            }
+        }
+
+        var line = 0;
+        var bitAt = 0;
+        var label = pdf ? "PDF" : "compatible text/HTML";
+        return {
+            capacity: lineEnds.length,
+            nextBit: function () {
+                if (line >= lineEnds.length) {
+                    fail("This " + label + " carrier has no more line endings; the wbStego4open payload is incomplete.");
+                }
+                var end = lineEnds[line];
+                if (end < 8) fail("This " + label + " carrier has a line ending too early for wbStego4open's eight-bit group.");
+                var value = bytes[end - 8 + bitAt];
+                if (value !== 0x09 && value !== 0x20) {
+                    fail("This is not a wbStego4open " + label + " carrier: the eight bytes before a line ending are not tabs and spaces.");
+                }
+                bitAt++;
+                if (bitAt === 8) {
+                    bitAt = 0;
+                    line++;
+                }
+                return value === 0x09 ? 1 : 0;
+            }
+        };
+    }
+
+    function wbStegoStandardReader(input) {
+        var bytes = toBytes(input);
+        var positions = [];
+        for (var i = 0; i < bytes.length; i++) {
+            if (bytes[i] === 0x00 || bytes[i] === 0x20) positions.push(i);
+        }
+        var at = 0;
+        return {
+            capacity: Math.floor(positions.length / 8),
+            nextBit: function () {
+                if (at >= positions.length) {
+                    fail("This text carrier has no more spaces or NULs; the wbStego4open payload is incomplete.");
+                }
+                return bytes[positions[at++]] === 0x20 ? 1 : 0;
+            }
+        };
+    }
+
+    function wbStegoReadPayload(reader) {
+        var b0 = wbStegoReadByte(reader);
+        var b1 = wbStegoReadByte(reader);
+        var b2 = wbStegoReadByte(reader);
+        if (b0 === 0x00 && b1 === 0xff) {
+            fail("This wbStego4open carrier is protected with a password. Only the tool's plaintext carriers are supported.");
+        }
+        var size = b0 | (b1 << 8) | (b2 << 16);
+        if (size < 3) {
+            fail("This file does not begin with a wbStego4open length: the first three bytes are " + size + ".");
+        }
+        if (size > MAX_OUTPUT) fail("The wbStego4open payload is larger than this page will decode.");
+        if (size + 3 > reader.capacity) {
+            fail("This file is not a wbStego4open carrier: its length asks for " + size +
+                " bytes plus the three-byte extension, but the carrier holds at most " + reader.capacity + ".");
+        }
+        var payload = new Uint8Array(size);
+        for (var i = 0; i < size; i++) payload[i] = wbStegoReadByte(reader);
+        return payload;
+    }
+
+    function wbStegoEnvelope(data) {
+        if (data.length < 3) fail("The wbStego4open header is shorter than its three-byte extension.");
+        if (data[0] === 0x00 && data[1] === 0xff) {
+            fail("This wbStego4open carrier is protected with a password. Only the tool's plaintext carriers are supported.");
+        }
+        var ext = "";
+        var plausible = true;
+        for (var i = 0; i < 3; i++) {
+            if (data[i] < 0x20 || data[i] > 0x7e || data[i] === 0x2a || data[i] === 0x3f) plausible = false;
+            else ext += String.fromCharCode(data[i]);
+        }
+        if (!plausible) {
+            fail("This file does not begin with a plausible wbStego4open three-character extension.");
+        }
+        var slash = ext.indexOf("/");
+        if (slash >= 0) ext = ext.slice(0, slash);
+        return {extension: ext || "bin", body: data.subarray(3)};
+    }
+
+    function wbStegoDecodePayload(payload, capacity) {
+        var directError;
+        try {
+            return wbStegoEnvelope(payload);
+        } catch (err) {
+            directError = err;
+        }
+        // A protected or pre-4.x header is a positive identification, not a
+        // reason to try the distributed interpretation and return noise.
+        if (/protected|2\.x\/3\.x/.test(directError.message)) throw directError;
+
+        if (payload.length >= 6) {
+            var innerSize = payload[0] | (payload[1] << 8) | (payload[2] << 16);
+            if (innerSize >= 3 && innerSize <= capacity - 3) {
+                var spacing = capacity / (innerSize + 5) - 1;
+                if (spacing > 0) {
+                    var plain = new Uint8Array(innerSize);
+                    var at = 0;
+                    var error = 0;
+                    for (var i = 3; i < payload.length && at < innerSize; i++) {
+                        if (error < 1) {
+                            plain[at++] = payload[i];
+                            error += spacing;
+                        } else {
+                            error -= 1;
+                        }
+                    }
+                    if (at === innerSize) {
+                        try {
+                            return wbStegoEnvelope(plain);
+                        } catch (err) { /* fall through to the direct error */ }
+                    }
+                }
+            }
+        }
+        // The 2.x/3.x control byte uses the top two bits. Check it only after
+        // both 4.x interpretations fail: an even-distributed 4.x payload can
+        // begin with a printable byte such as 0x53 followed by its inner size.
+        if (payload.length >= 3 && (payload[0] & 0xc0)) {
+            fail("This looks like a wbStego 2.x/3.x carrier. Only wbStego4open 4.3 plaintext carriers are supported.");
+        }
+        throw directError;
+    }
+
+    function wbStegoExtractWith(reader) {
+        var payload = wbStegoReadPayload(reader);
+        var envelope = wbStegoDecodePayload(payload, reader.capacity);
+        return toNamedFile(envelope.body, "wbstego." + envelope.extension, "wbstego.bin");
+    }
+
+    function wbStegoTry(input, mode) {
+        if (mode === "BMP") return wbStegoExtractWith(wbStegoBmpReader(input));
+        if (mode === "PDF") return wbStegoExtractWith(wbStegoTextReader(input, true));
+        if (mode === "Text/HTML (compatible)") return wbStegoExtractWith(wbStegoTextReader(input, false));
+        if (mode === "Text (standard)") return wbStegoExtractWith(wbStegoStandardReader(input));
+        fail("Choose Auto, BMP, Text (standard), Text/HTML (compatible) or PDF as the carrier.");
+    }
+
+    function extractWbStego(input, carrier) {
+        var bytes = toBytes(input);
+        var mode = String(carrier == null ? "Auto" : carrier);
+        if (mode === "Auto") {
+            if (bytes.length >= 54 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+                mode = "BMP";
+            } else if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 &&
+                    bytes[2] === 0x44 && bytes[3] === 0x46) {
+                mode = "PDF";
+            }
+        }
+        if (mode !== "Auto") return wbStegoTry(bytes, mode);
+
+        var firstError;
+        try {
+            return wbStegoTry(bytes, "Text/HTML (compatible)");
+        } catch (err) {
+            firstError = err;
+        }
+        try {
+            return wbStegoTry(bytes, "Text (standard)");
+        } catch (err) {
+            throw firstError;
+        }
+    }
+
+    /* ------------------------------------------------------------- StegCloak
+     * StegCloak 1.1.1 (KuroLabs, MIT) hides UTF-8 text in a run of six
+     * invisible code points placed before one word of the cover text:
+     * U+200C, U+200D, U+2061, U+2062, U+2063 and U+2064. Two bits per character
+     * use the first four; the last two replace repeated pairs in a Huffman
+     * pre-pass. The run starts with a mode flag: encrypted with an HMAC,
+     * encrypted, or plaintext. The message is LZUTF8-compressed UTF-8 text,
+     * byte-complemented, then encrypted. The password and an 8-byte salt are
+     * run through PBKDF2-HMAC-SHA512 (10,000 rounds, 48 bytes); the first 16
+     * bytes are the AES-256-CTR IV and the last 32 the key. With integrity, a
+     * 32-byte HMAC-SHA256 of the complemented compressed bytes follows the
+     * salt and precedes the ciphertext.
+     */
+    var STEGCLOAK_ZWC = ["\u200c", "\u200d", "\u2061", "\u2062", "\u2063", "\u2064"];
+    var STEGCLOAK_PAIRS = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+
+    function stegcloakDetach(input) {
+        var words = String(input).split(" ");
+        var detached = "";
+        for (var i = 0; i < words.length; i++) {
+            var word = words[i];
+            var hasInvisible = false;
+            for (var j = 0; j < word.length; j++) {
+                if (STEGCLOAK_ZWC.indexOf(word.charAt(j)) >= 0) {
+                    hasInvisible = true;
+                    break;
+                }
+            }
+            if (!hasInvisible) continue;
+            var limit = 0;
+            while (limit < word.length && STEGCLOAK_ZWC.indexOf(word.charAt(limit)) >= 0) limit++;
+            detached = word.slice(0, limit);
+        }
+        if (!detached) {
+            fail("No StegCloak invisible stream was found. Copy the cover text exactly as StegCloak produced it; trimming or reflowing it can remove the zero-width characters.");
+        }
+        return detached;
+    }
+
+    function stegcloakExpand(stream) {
+        var flag = stream.charAt(0);
+        var index = STEGCLOAK_ZWC.indexOf(flag);
+        if (index < 0 || index > 5) {
+            fail("This zero-width run is not a StegCloak carrier: its compression flag is not one of StegCloak's six characters.");
+        }
+        var pair = STEGCLOAK_PAIRS[index];
+        var out = stream.slice(1);
+        // StegCloak's recursiveReplace applies the last pattern first: the two
+        // extra symbols stand for doubled pairs of the flag's two characters.
+        out = out.split(STEGCLOAK_ZWC[5]).join(STEGCLOAK_ZWC[pair[1]] + STEGCLOAK_ZWC[pair[1]]);
+        out = out.split(STEGCLOAK_ZWC[4]).join(STEGCLOAK_ZWC[pair[0]] + STEGCLOAK_ZWC[pair[0]]);
+        return out;
+    }
+
+    function stegcloakData(stream) {
+        if (!stream) fail("The StegCloak stream is empty.");
+        var flag = STEGCLOAK_ZWC.indexOf(stream.charAt(0));
+        var mode;
+        if (flag === 0) mode = {encrypt: true, integrity: true};
+        else if (flag === 1) mode = {encrypt: true, integrity: false};
+        else if (flag === 2) mode = {encrypt: false, integrity: false};
+        else fail("This is not a StegCloak carrier: its first invisible character is not one of StegCloak's three mode flags.");
+
+        var body = stream.slice(1);
+        if (body.length % 4 !== 0) {
+            fail("This StegCloak zero-width stream is truncated: its bit characters do not form whole bytes.");
+        }
+        var out = new Uint8Array(body.length / 4);
+        for (var i = 0, at = 0; i < body.length; i += 4, at++) {
+            var a = STEGCLOAK_ZWC.indexOf(body.charAt(i));
+            var b = STEGCLOAK_ZWC.indexOf(body.charAt(i + 1));
+            var c = STEGCLOAK_ZWC.indexOf(body.charAt(i + 2));
+            var d = STEGCLOAK_ZWC.indexOf(body.charAt(i + 3));
+            if (a < 0 || a > 3 || b < 0 || b > 3 || c < 0 || c > 3 || d < 0 || d > 3) {
+                fail("This StegCloak zero-width stream is malformed: a data character is outside its four-symbol alphabet.");
+            }
+            out[at] = (a << 6) | (b << 4) | (c << 2) | d;
+        }
+        return {mode: mode, data: out};
+    }
+
+    function stegcloakAesCtr(data, key, iv) {
+        if (key.length !== 32) fail("StegCloak needs a 32-byte AES-256 key.");
+        if (iv.length !== 16) fail("StegCloak needs a 16-byte AES-CTR IV.");
+        var roundKeys = aesExpandKeySize(key);
+        var out = new Uint8Array(data.length);
+        var counter = new Uint8Array(iv);
+        for (var offset = 0; offset < data.length; offset += 16) {
+            var keystream = aesEncryptBlockRounds(counter, roundKeys, 14);
+            var limit = Math.min(16, data.length - offset);
+            for (var i = 0; i < limit; i++) out[offset + i] = data[offset + i] ^ keystream[i];
+            for (var c = 15; c >= 0; c--) {
+                counter[c] = (counter[c] + 1) & 0xff;
+                if (counter[c] !== 0) break;
+            }
+        }
+        return out;
+    }
+
+    function lzutf8Decompress(input) {
+        if (!input.length) return new Uint8Array(0);
+        var capacity = Math.min(Math.max(input.length * 4, 1024), MAX_OUTPUT);
+        var out = new Uint8Array(capacity);
+        var at = 0;
+
+        function emit(value) {
+            if (at >= MAX_OUTPUT) fail("The StegCloak message is larger than this page will decode.");
+            if (at === out.length) {
+                var grown = Math.min(out.length * 2, MAX_OUTPUT);
+                if (grown <= out.length) fail("The StegCloak message is larger than this page will decode.");
+                var bigger = new Uint8Array(grown);
+                bigger.set(out);
+                out = bigger;
+            }
+            out[at++] = value;
+        }
+
+        for (var read = 0; read < input.length; read++) {
+            var value = input[read];
+            if ((value >>> 6) !== 3) {
+                emit(value);
+                continue;
+            }
+
+            var sequence = value >>> 5;
+            if (read === input.length - 1 || (read === input.length - 2 && sequence === 7)) {
+                fail("This StegCloak carrier's LZUTF8 stream ends in a truncated back-reference.");
+            }
+            // A literal UTF-8 lead byte is followed by a continuation byte, so
+            // the next byte's top bit tells it apart from a match pointer.
+            if ((input[read + 1] >>> 7) === 1) {
+                emit(value);
+                continue;
+            }
+
+            var matchLength = value & 31;
+            var distance;
+            if (sequence === 6) {
+                distance = input[read + 1];
+                read += 1;
+            } else {
+                distance = (input[read + 1] << 8) | input[read + 2];
+                read += 2;
+            }
+            var from = at - distance;
+            if (!distance || from < 0) {
+                fail("This StegCloak carrier's LZUTF8 stream contains an invalid back-reference.");
+            }
+            for (var i = 0; i < matchLength; i++) emit(out[from + i]);
+        }
+        return out.subarray(0, at);
+    }
+
+    async function stegcloakPlain(data, password, encrypt, integrity) {
+        if (!encrypt) return data;
+        if (!password) {
+            fail("This StegCloak carrier is password-protected. Enter the password used to hide it, or leave the password empty only for a carrier written with StegCloak's no-encryption option.");
+        }
+        var header = 8 + (integrity ? 32 : 0);
+        if (data.length < header) fail("This StegCloak carrier is too short for its salt and encrypted payload.");
+        var salt = data.subarray(0, 8);
+        var mac = integrity ? data.subarray(8, 40) : null;
+        var ciphertext = data.subarray(header);
+        var derived = await pbkdf2Sha512(utf8Encode(password), salt, 10000, 48);
+        var iv = derived.subarray(0, 16);
+        var key = derived.subarray(16, 48);
+        var plain = stegcloakAesCtr(ciphertext, key, iv);
+        if (integrity) {
+            var expected = await hmacSha256(key, plain);
+            if (!equalBytes(expected, mac)) {
+                fail("StegCloak's HMAC does not match. Check the password, and use the carrier exactly as StegCloak produced it.");
+            }
+        }
+        return plain;
+    }
+
+    async function extractStegCloak(input, password) {
+        var stream = stegcloakExpand(stegcloakDetach(input == null ? "" : String(input)));
+        var decoded = stegcloakData(stream);
+        var plain = await stegcloakPlain(decoded.data, password == null ? "" : String(password),
+            decoded.mode.encrypt, decoded.mode.integrity);
+        var compressed = new Uint8Array(plain.length);
+        for (var i = 0; i < plain.length; i++) compressed[i] = (~plain[i]) & 0xff;
+        return utf8Decode(lzutf8Decompress(compressed));
     }
 
     /* --------------------------------------- STEGIFY / CLOACKED / LSBSTEG
@@ -10296,6 +10772,14 @@ var CF_STEGO = (function () {
         extractWavSteg: wavstegExtract,
         extractHiddenWave: hiddenWaveExtract,
         extractStegano: extractStegano,
+        extractWbStego: extractWbStego,
+        extractStegCloak: extractStegCloak,
+        stegcloakDetach: stegcloakDetach,
+        stegcloakExpand: stegcloakExpand,
+        stegcloakData: stegcloakData,
+        stegcloakAesCtr: stegcloakAesCtr,
+        lzutf8Decompress: lzutf8Decompress,
+        pbkdf2Sha512: pbkdf2Sha512,
         steganoGenerator: steganoGenerator,
         extractLsbFamily: extractLsbFamily,
         extractDeepSound: deepsoundExtract,
@@ -10467,6 +10951,28 @@ var CF_SPECS = [
         outputType: "string",
         run: function (input, args) {
             return CF_STEGO.extractStegano(input, args[0], args[1], args[2]);
+        }
+    },
+    {
+        name: "wbStego4open Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by wbStego4open 4.3 without its password layer. The tool stores a 24-bit little-endian length followed by a three-character extension and the file's bytes, either straight through the carrier or spread over it with the tool's even-distribution option. BMP carriers use the low bit of every pixel byte: four-bit bitmaps use both nibbles (high then low), and eight- and 24-bit bitmaps use one byte per bit. Text, HTML and XML use the compatible method, which inserts eight tab/space characters before each line ending (tab is 1); the standard text method instead replaces spaces and NULs with the bits. PDF carriers put the same eight-character groups before every CR outside an obj...endobj pair. Auto detects a BMP by its BM signature, a PDF by %PDF, and otherwise tries the compatible text/HTML method before the standard text method. Carriers written with the password-protected Blowfish, Twofish, CAST or Rijndael layer are identified and refused, because that mode is not publicly documented; wbStego 2.x/3.x carriers are also refused. The recovered file keeps the three-character extension stored in the carrier, or .bin when it is empty.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","BMP","Text (standard)","Text/HTML (compatible)","PDF"],"defaultIndex":0}],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractWbStego(input, args[0]);
+        }
+    },
+    {
+        name: "StegCloak Extract",
+        group: "Steganography",
+        description: "Extracts a message hidden in text by StegCloak 1.1.1 (KuroLabs). StegCloak places a run of six invisible code points before one word of the cover text; each character carries two bits, and two of the six also replace repeated pairs in a Huffman pre-pass. The first character says whether the payload is encrypted and whether it carries an HMAC. Encrypted carriers derive 48 bytes from the password and an 8-byte salt with PBKDF2-HMAC-SHA512 (10,000 rounds): the first 16 bytes are the AES-256-CTR IV and the last 32 the key. With integrity, a 32-byte HMAC-SHA256 of the plaintext follows the salt. The recovered bytes are complemented and LZUTF8-decompressed to UTF-8 text. Enter the password used when hiding; leave it blank only for a carrier written with StegCloak's no-encryption option. A carrier encrypted without integrity has no authentication, so a wrong password can return garbage rather than a clean error. Use the text exactly as StegCloak produced it: trimming, reflowing or re-encoding it can remove or alter the invisible characters.",
+        args: [{"name":"Password","type":"string","value":""}],
+        inputType: "string",
+        outputType: "string",
+        run: async function (input, args) {
+            return CF_STEGO.extractStegCloak(input, args[0] == null ? "" : args[0]);
         }
     },
     {

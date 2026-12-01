@@ -1,5 +1,5 @@
 {
-  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly. The steghide fixtures were written by the Debian 0.5.1-15 and 0.5.1+git20240220-3 builds (self-reporting 0.5.1 and 0.6.0) from a 240x180 JPEG of the same CC0 green tree python: the default carrier uses AES-256-CBC under the rijndael-128 block name, one uses -e none -Z, one uses -K -N, and one carries a 256-byte binary payload. Both builds read the carriers back byte-for-byte. The Phase 3 BMP, WAV and AU carriers use the same 240x180 green tree python bitmap, converted to uncompressed 24-, 8- and 4-bit BMPs, and procedurally generated audio (1-second 44.1 kHz 16-bit stereo WAV, 1-second 22.05 kHz 8-bit mono WAV, and AU files converted with ffmpeg to PCM16, mu-law and PCM8); each was embedded by 0.5.1 and read back byte-for-byte by 0.6.0.",
+  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly. The steghide fixtures were written by the Debian 0.5.1-15 and 0.5.1+git20240220-3 builds (self-reporting 0.5.1 and 0.6.0) from a 240x180 JPEG of the same CC0 green tree python: the default carrier uses AES-256-CBC under the rijndael-128 block name, one uses -e none -Z, one uses -K -N, and one carries a 256-byte binary payload. Both builds read the carriers back byte-for-byte. The Phase 3 BMP, WAV and AU carriers use the same 240x180 green tree python bitmap, converted to uncompressed 24-, 8- and 4-bit BMPs, and procedurally generated audio (1-second 44.1 kHz 16-bit stereo WAV, 1-second 22.05 kHz 8-bit mono WAV, and AU files converted with ffmpeg to PCM16, mu-law and PCM8); each was embedded by 0.5.1 and read back byte-for-byte by 0.6.0. The wbStego4open carriers are outputs of the vendor 4.3 source core (BMPReplace.pas, ASCIIInsert.pas, ASCIIReplace.pas and PDFInsert.pas) compiled unchanged with Free Pascal 3.2.2 through a small file-driven harness; their covers are procedural and not committed. Two extra BMPs (one plaintext, one even-distributed) come from zsteg's public wbStego sample corpus, and the protected BMP is zsteg's Blowfish sample, used only to check that the operation refuses the password layer. The StegCloak carriers are outputs of the released StegCloak 1.1.1 npm package: one AES-256-CTR carrier without integrity, one with HMAC-SHA256 integrity, one written with its no-encryption option, and one UTF-8 carrier with accented, CJK and emoji characters. Each was read back by the vendor reveal() with the same password, and the covers are procedural and not committed.",
   "imageLicenses": {
     "stegpy-gallery.png": {
       "title": "Morelia-viridis-1 (green tree python)",
@@ -1873,6 +1873,218 @@
       "cover": "procedurally generated 200x150 RGB PNG (smooth gradients with low-level noise); cover not committed",
       "command": "stegano-lsb hide -e UTF-32LE -i stegano-cover.png -m \"$(cat stegano-utf32.payload.txt)\" -o stegano-utf32.png",
       "verified": "stegano-lsb reveal -e UTF-32LE -i stegano-utf32.png printed the exact payload"
+    },
+    {
+      "id": "wbstego-24",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-24.bmp",
+      "payload": "wbstego.payload.txt",
+      "mime": "image/bmp",
+      "tool": "wbStego4open 4.3 vendor source core (BMPReplace.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally generated 64x64 24-bit BMP with smooth gradients and low-level noise; cover not committed",
+      "command": "wbsharness e bmp cover24.bmp wbstego-24.bmp wbstego.payload.txt txt",
+      "verified": "wbsharness d bmp wbstego-24.bmp verify.bin reported ext=txt and a 40-byte body; CipherFlow recovered the same 40 bytes"
+    },
+    {
+      "id": "wbstego-8",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-8.bmp",
+      "payload": "wbstego.payload.bin",
+      "mime": "image/bmp",
+      "binary": true,
+      "tool": "wbStego4open 4.3 vendor source core (BMPReplace.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally generated 64x64 8-bit BMP with an eight-colour palette; cover not committed",
+      "command": "wbsharness e bmp cover8.bmp wbstego-8.bmp wbstego.payload.bin bin",
+      "verified": "wbsharness d bmp wbstego-8.bmp verify.bin reported ext=bin and the 64 byte values 0..63"
+    },
+    {
+      "id": "wbstego-4",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-4.bmp",
+      "payload": "wbstego.payload.txt",
+      "mime": "image/bmp",
+      "tool": "wbStego4open 4.3 vendor source core (BMPReplace.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally generated 64x64 4-bit BMP with an eight-colour palette; cover not committed",
+      "command": "wbsharness e bmp cover4.bmp wbstego-4.bmp wbstego.payload.txt txt",
+      "verified": "wbsharness d bmp wbstego-4.bmp verify.bin reported ext=txt and a 40-byte body",
+      "also": "The vendor's 4-bit encoder rewrites the palette while embedding, so its own GetAvailSize can report 0 on the finished carrier; the decoder still reads the high- and low-nibble bits. CipherFlow derives capacity from the image bytes instead."
+    },
+    {
+      "id": "wbstego-even",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-even.bmp",
+      "payload": "wbstego-even.payload.txt",
+      "mime": "image/bmp",
+      "tool": "wbStego4open 4.3 vendor source core (BMPReplace.pas and DataFile.pas; Free Pascal 3.2.2)",
+      "cover": "the same 64x64 24-bit BMP as wbstego-24",
+      "command": "wbsharness e bmp cover24.bmp wbstego-even.bmp wbstego-even.payload.txt txt even",
+      "verified": "wbsharness d bmp wbstego-even.bmp verify.bin reported distributed=TRUE, ext=txt and the 80-byte body; CipherFlow's de-distribution recovered the same bytes"
+    },
+    {
+      "id": "wbstego-text",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-text.txt",
+      "payload": "wbstego-text.payload.txt",
+      "mime": "text/plain",
+      "tool": "wbStego4open 4.3 vendor source core (ASCIIInsert.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally generated 140-line CRLF text cover; cover not committed",
+      "command": "wbsharness e txt cover-text.txt wbstego-text.txt wbstego-text.payload.txt txt",
+      "verified": "wbsharness d txt wbstego-text.txt verify.bin reported ext=txt and the 53-byte body"
+    },
+    {
+      "id": "wbstego-html",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-html.htm",
+      "payload": "wbstego-html.payload.txt",
+      "mime": "text/html",
+      "tool": "wbStego4open 4.3 vendor source core (ASCIIInsert.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally generated HTML page with 140 CRLF lines; cover not committed",
+      "command": "wbsharness e txt cover.html wbstego-html.htm wbstego-html.payload.txt html",
+      "verified": "wbsharness d txt wbstego-html.htm verify.bin reported ext=htm and the 42-byte body"
+    },
+    {
+      "id": "wbstego-standard",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-standard.txt",
+      "payload": "wbstego-standard.payload.txt",
+      "mime": "text/plain",
+      "tool": "wbStego4open 4.3 vendor source core (ASCIIReplace.pas; Free Pascal 3.2.2)",
+      "cover": "the same 140-line CRLF text cover as wbstego-text, with runs of spaces in every line",
+      "command": "wbsharness e asc cover-text.txt wbstego-standard.txt wbstego-standard.payload.txt txt",
+      "verified": "wbsharness d asc wbstego-standard.txt verify.bin reported ext=txt and the 51-byte body"
+    },
+    {
+      "id": "wbstego-pdf",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-pdf.pdf",
+      "payload": "wbstego-pdf.payload.txt",
+      "mime": "application/pdf",
+      "tool": "wbStego4open 4.3 vendor source core (PDFInsert.pas; Free Pascal 3.2.2)",
+      "cover": "procedurally written 80-comment, one-page PDF with CRLF line endings; cover not committed",
+      "command": "wbsharness e pdf cover.pdf wbstego-pdf.pdf wbstego-pdf.payload.txt txt",
+      "verified": "wbsharness d pdf wbstego-pdf.pdf verify.bin reported ext=txt and the 41-byte body"
+    },
+    {
+      "id": "wbstego-zsteg",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-zsteg.bmp",
+      "payload": "wbstego-zsteg.payload.txt",
+      "mime": "image/bmp",
+      "tool": "wbStego4open 4.3 (plaintext BMP sample from zsteg's public test corpus)",
+      "cover": "zsteg sample wbsteg_noenc.bmp, 16x16 24-bit BMP",
+      "command": "downloaded from https://raw.githubusercontent.com/zed-0xff/zsteg/master/samples/wbstego/wbsteg_noenc.bmp",
+      "verified": "zsteg's WBStego checker reported size 22, extension txt and the payload SuperSecretMessage\\n; CipherFlow recovers the same 19 bytes"
+    },
+    {
+      "id": "wbstego-zsteg-even",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-zsteg-even.bmp",
+      "payload": "wbstego-zsteg.payload.txt",
+      "mime": "image/bmp",
+      "tool": "wbStego4open 4.3 (even-distributed plaintext BMP sample from zsteg's public test corpus)",
+      "cover": "zsteg sample wbsteg_noenc_even.bmp, 16x16 24-bit BMP",
+      "command": "downloaded from https://raw.githubusercontent.com/zed-0xff/zsteg/master/samples/wbstego/wbsteg_noenc_even.bmp",
+      "verified": "zsteg's WBStego checker reported the even-distribution header and the same payload; CipherFlow de-distributes it to the same 19 bytes"
+    },
+    {
+      "id": "wbstego-protected",
+      "operation": "wbStego4open Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "wbstego-protected.bmp",
+      "mime": "image/bmp",
+      "protected": true,
+      "tool": "wbStego4open 4.3 (Blowfish-protected sample from zsteg's public test corpus)",
+      "cover": "zsteg sample wbsteg_blowfish_pass_1.bmp; no plaintext payload is expected",
+      "command": "downloaded from https://raw.githubusercontent.com/zed-0xff/zsteg/master/samples/wbstego/wbsteg_blowfish_pass_1.bmp",
+      "verified": "CipherFlow identifies the protected header and refuses it rather than returning noise; the sample's password and payload are not public"
+    },
+    {
+      "id": "stegcloak-encrypted",
+      "operation": "StegCloak Extract",
+      "values": [
+        "browser-stegcloak-pass"
+      ],
+      "carrier": "stegcloak-encrypted.txt",
+      "payload": "stegcloak-encrypted.payload.txt",
+      "mime": "text/plain",
+      "tool": "StegCloak 1.1.1 (KuroLabs; npm package)",
+      "cover": "procedurally written harbour sentence (\"The old lighthouse keeper polished the brass lens every evening while the gulls wheeled above the quiet harbour.\"); cover not committed",
+      "command": "new StegCloak(true, false).hide(message, 'browser-stegcloak-pass', cover)",
+      "verified": "the vendor new StegCloak(true, false).reveal(carrier, 'browser-stegcloak-pass') returned the payload byte-for-byte"
+    },
+    {
+      "id": "stegcloak-integrity",
+      "operation": "StegCloak Extract",
+      "values": [
+        "browser-stegcloak-hmac"
+      ],
+      "carrier": "stegcloak-integrity.txt",
+      "payload": "stegcloak-integrity.payload.txt",
+      "mime": "text/plain",
+      "tool": "StegCloak 1.1.1 (KuroLabs; npm package)",
+      "cover": "the same procedural harbour sentence as stegcloak-encrypted; cover not committed",
+      "command": "new StegCloak(true, true).hide(message, 'browser-stegcloak-hmac', cover)",
+      "verified": "the vendor new StegCloak(true, true).reveal(carrier, 'browser-stegcloak-hmac') returned the payload and checked the HMAC"
+    },
+    {
+      "id": "stegcloak-plain",
+      "operation": "StegCloak Extract",
+      "values": [
+        ""
+      ],
+      "carrier": "stegcloak-plain.txt",
+      "payload": "stegcloak-plain.payload.txt",
+      "mime": "text/plain",
+      "tool": "StegCloak 1.1.1 (KuroLabs; npm package)",
+      "cover": "the same procedural harbour sentence as stegcloak-encrypted; cover not committed",
+      "command": "new StegCloak(false, false).hide(message, '', cover), the no-encryption path behind the CLI's -n option",
+      "verified": "the vendor new StegCloak(false, false).reveal(carrier, '') returned the payload byte-for-byte"
+    },
+    {
+      "id": "stegcloak-unicode",
+      "operation": "StegCloak Extract",
+      "values": [
+        "browser-stegcloak-unicode"
+      ],
+      "carrier": "stegcloak-unicode.txt",
+      "payload": "stegcloak-unicode.payload.txt",
+      "mime": "text/plain",
+      "tool": "StegCloak 1.1.1 (KuroLabs; npm package)",
+      "cover": "the same procedural harbour sentence as stegcloak-encrypted; cover not committed",
+      "command": "new StegCloak(true, true).hide(message, 'browser-stegcloak-unicode', cover)",
+      "verified": "the vendor reveal() returned the UTF-8 payload, including café, 日本語 and the emoji"
     }
   ]
 }

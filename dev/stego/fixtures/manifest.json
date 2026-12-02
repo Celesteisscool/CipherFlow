@@ -508,6 +508,19 @@
       "also": "The stream contains 23 U+200E and 72 U+200F marks, so Auto selects the full alphabet; the fixture passes 5-symbol (full) explicitly."
     },
     {
+      "id": "steg",
+      "operation": "Steg Extract",
+      "values": [],
+      "carrier": "steg.txt",
+      "payload": "steg.payload.txt",
+      "mime": "text/plain",
+      "tool": "Steg 1.0 (geezee; D language, GPL-3)",
+      "cover": "the same harbour sentence repeated 12 times with a trailing newline; cover not committed",
+      "command": "dmd -O -Jsrc -Isrc -ofbin/steg src/app.d src/bitstream.d src/decode.d src/encode.d src/helper.d; ./bin/steg -i steg.payload.txt -c steg-cover.txt -o steg.txt",
+      "verified": "./bin/steg -d -s steg.txt, dropping the CLI's final newline, matched steg.payload.txt byte-for-byte",
+      "also": "Vendor HEAD 7797236 built with DMD 2.114.0. The Makefile's old -o and linker switches fail on current DMD, so the sources were compiled directly. The carrier uses all eight space characters."
+    },
+    {
       "id": "wavsteg-8-mono",
       "operation": "WavSteg Extract",
       "values": [

@@ -10,7 +10,8 @@
  * /tmp/jphs-ref is present, over the JSteg fixture written by Upham's own
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
  * carriers written by SNOW 20130616 itself, over 3-symbol and full text
- * carriers written by the zwsp-steg 1.0.1 npm package, over WAVs written by
+ * carriers written by the zwsp-steg 1.0.1 npm package, over the text carrier
+ * written by geezee's Steg 1.0, over WAVs written by
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
@@ -777,6 +778,34 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("zwsp-steg Extract", "plain text", ["Auto"]));
     await throws("zwsp-steg rejects a truncated stream",
         () => T.zwspStegDecode("\u200b\u200c", false));
+}
+
+/* -------------------------------------------------------------------- Steg */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Steg Extract");
+    check("Steg has a vendor carrier", fixtures.some(f => f.id === "steg"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir), "utf8");
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir), "utf8");
+            const got = await runOp(fixture.operation, carrier, fixture.values);
+            check(`${fixture.id} · ${fixture.tool}`, got === expected,
+                `got ${JSON.stringify(got.slice(0, 100))}`);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const stegCarrier = fs.readFileSync(new URL("steg.txt", fixtureDir), "utf8");
+    const stegChars = [32, 160, 8195, 8194, 8192, 8196, 8197, 8200];
+    check("Steg fixture uses all eight space characters",
+        stegChars.every(code => [...stegCarrier].some(ch => ch.codePointAt(0) === code)));
+    await throws("Steg rejects text with no Steg space characters",
+        () => runOp("Steg Extract", "plain text", []));
+    await throws("Steg rejects a carrier too short for one byte",
+        () => runOp("Steg Extract", " ", []));
 }
 
 /* -------------------------------------------------------------- HiddenWave */

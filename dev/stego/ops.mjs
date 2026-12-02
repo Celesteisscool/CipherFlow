@@ -141,6 +141,17 @@ export const ops = [
         }
     },
     {
+        name: "Steg Extract",
+        group: "Steganography",
+        description: "Extracts ASCII or UTF-8 text hidden by geezee's Steg 1.0, a D-language text-to-text tool. Steg replaces each ASCII space in the cover with one of eight space-like characters: U+0020, U+00A0, U+2003, U+2002, U+2000, U+2004, U+2005 and U+2008. Each character carries three bits, most-significant bit first; the decoder scans every character, ignores all others, regroups the bits into bytes and stops at the first NUL. There is no password, header, length field or checksum. The encoder replaces cover spaces in place and appends whitespace when the cover is too short, so paste the carrier exactly as written and do not normalise its spaces. Any text containing spaces can decode to empty or arbitrary bytes because the format has no signature; binary data is not framed and is not supported.",
+        args: [],
+        inputType: "string",
+        outputType: "string",
+        run: function (input) {
+            return CF_STEGO.extractSteg(input);
+        }
+    },
+    {
         name: "StegFS Extract",
         group: "Steganography",
         description: "Extracts one hidden file from a StegFS volume image. StegFS is a FUSE steganographic filesystem that stores each file's encrypted blocks in the free space of a volume; there is no visible directory listing. Attach the volume image, then give the file's path inside it (for example /notes.txt or /docs/notes.txt) and the password used when it was stored. The node derives the inode locations from the path and name, tries each of the volume's copies, decrypts the AES-256-CBC blocks and verifies their SHA-256 checksums. It reads the released 2015.08 format and the current 202X.XX format, with the default AES-256 (RIJNDAEL256), CBC and SHA-256 settings. Volumes made with a different cipher, mode or hash are reported, not guessed. The recovered file keeps the name from its path.",

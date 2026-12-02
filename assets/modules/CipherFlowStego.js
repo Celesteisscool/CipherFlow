@@ -8589,6 +8589,45 @@ var CF_STEGO = (function () {
         return zwspStegDecode(input, zwspStegMode(input, mode) === "5");
     }
 
+    /* ------------------------------------------------------------------- Steg
+     * geezee's Steg 1.0 (D, GPL-3) replaces each ASCII space in the cover with
+     * one of eight space-like characters: U+0020, U+00A0, U+2003, U+2002,
+     * U+2000, U+2004, U+2005 and U+2008. Each character carries three bits,
+     * most-significant bit first. Decoding scans every character in the input,
+     * ignores all others, regroups the three-bit values into bytes and stops at
+     * the first NUL. There is no header, length, password or checksum.
+     */
+    var STEG_SPACES = [32, 160, 8195, 8194, 8192, 8196, 8197, 8200];
+
+    function geezeeStegExtract(input) {
+        var text = input == null ? "" : String(input);
+        var bits = [];
+        for (var i = 0; i < text.length; i++) {
+            var code = text.codePointAt(i);
+            if (code > 0xffff) i++;
+            var index = STEG_SPACES.indexOf(code);
+            if (index >= 0) bits.push((index >>> 2) & 1, (index >>> 1) & 1, index & 1);
+        }
+        if (!bits.length) {
+            fail("No Steg space characters were found. Paste the carrier text exactly as the tool wrote it; copying it through a normaliser can replace the eight space-like characters with plain spaces.");
+        }
+        if (bits.length < 8) {
+            fail("The Steg carrier is too short to contain a message.");
+        }
+        var out = [];
+        for (var at = 0; at < bits.length; at += 8) {
+            var value = 0;
+            for (var n = 0; n < 8 && at + n < bits.length; n++) value = (value << 1) | bits[at + n];
+            if (value === 0) break;
+            if (out.length >= MAX_OUTPUT) fail("The Steg message is larger than this page will decode.");
+            out.push(value & 0xff);
+        }
+        if (!out.length) {
+            fail("The Steg whitespace decoded to an empty message. Check that this is a Steg carrier and that its space characters were preserved.");
+        }
+        return utf8Decode(Uint8Array.from(out));
+    }
+
     /* --------------------------------------------------------------- WavSteg
      * stego-lsb 1.7.4's WavSteg hides payload bytes in the least-significant
      * bits of the interleaved PCM samples. Its bit reader walks each sample's
@@ -12203,6 +12242,7 @@ var CF_STEGO = (function () {
         extractZwspSteg: extractZwspSteg,
         zwspStegMode: zwspStegMode,
         zwspStegDecode: zwspStegDecode,
+        extractSteg: geezeeStegExtract,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
         outguessFromJpeg: outguessFromJpeg,
@@ -14663,6 +14703,17 @@ var CF_SPECS = [
         outputType: "string",
         run: function (input, args) {
             return CF_STEGO.extractZwspSteg(input, args[0] == null ? "Auto" : args[0]);
+        }
+    },
+    {
+        name: "Steg Extract",
+        group: "Steganography",
+        description: "Extracts ASCII or UTF-8 text hidden by geezee's Steg 1.0, a D-language text-to-text tool. Steg replaces each ASCII space in the cover with one of eight space-like characters: U+0020, U+00A0, U+2003, U+2002, U+2000, U+2004, U+2005 and U+2008. Each character carries three bits, most-significant bit first; the decoder scans every character, ignores all others, regroups the bits into bytes and stops at the first NUL. There is no password, header, length field or checksum. The encoder replaces cover spaces in place and appends whitespace when the cover is too short, so paste the carrier exactly as written and do not normalise its spaces. Any text containing spaces can decode to empty or arbitrary bytes because the format has no signature; binary data is not framed and is not supported.",
+        args: [],
+        inputType: "string",
+        outputType: "string",
+        run: function (input) {
+            return CF_STEGO.extractSteg(input);
         }
     },
     {

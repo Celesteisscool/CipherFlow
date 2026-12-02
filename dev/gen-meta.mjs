@@ -90,6 +90,7 @@ const STEGO_LAB_FIXTURES = {
     "Stegpy Extract": "stegpy-jpeg",
     "SNOW Extract": "snow-ascii",
     "zwsp-steg Extract": "zwsp-steg-3",
+    "Steg Extract": "steg",
     "StegFS Extract": "stegfs-gallery",
     "OutGuess Extract": "outguess-04-default",
     "StegoShare Extract": "stegoshare-set",

@@ -132,6 +132,7 @@ self.CipherFlowStegoTest = {
     extractZwspSteg: CF_STEGO.extractZwspSteg,
     zwspStegMode: CF_STEGO.zwspStegMode,
     zwspStegDecode: CF_STEGO.zwspStegDecode,
+    extractSteg: CF_STEGO.extractSteg,
     wavStegParse: CF_STEGO.wavStegParse,
     wavStegFromWav: CF_STEGO.wavStegFromWav,
     extractHiddenWave: CF_STEGO.extractHiddenWave,

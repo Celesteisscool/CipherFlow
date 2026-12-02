@@ -102,9 +102,9 @@ export const ops = [
     {
         name: "Stegpy Extract",
         group: "Steganography",
-        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). PNG, BMP and WebP carriers use each pixel's red, green and blue bytes; WAV uses every byte after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote. The recovered file keeps the name stored in the stegv3 header.",
+        description: "Extracts a message or file hidden by stegpy 0.2.0 (stegv3). Video reads stegpy's MP4/MOV H.264 frame-DCT mode with the browser's WebCodecs decoder; MKV, WebM and AVI are refused. PNG, BMP and WebP use each pixel's RGB bytes; WAV uses bytes after the first 10,000; JPEG uses quantised DCT coefficients with each block's DC term skipped. The first carrier value holds the bit count. A password adds stegpy's Fernet layer (PBKDF2-HMAC-SHA256, AES-128-CBC). GIF is refused, so use the carrier stegpy wrote. The recovered file keeps the name stored in the stegv3 header.",
         args: [
-            {name: "Carrier", type: "option", value: ["Auto", "PNG", "BMP", "WebP", "WAV", "JPEG"], defaultIndex: 0},
+            {name: "Carrier", type: "option", value: ["Auto", "PNG", "BMP", "WebP", "WAV", "JPEG", "Video"], defaultIndex: 0},
             {name: "Password", type: "string", value: ""}
         ],
         inputType: "ArrayBuffer",
@@ -382,6 +382,23 @@ export const ops = [
         outputType: "List<File>",
         run: function (input, args) {
             return CF_STEGO.extractStegX(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "StegX (Delta-Sec) Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by StegX 2.x (Delta-Sec) in a PNG. This is a different project from StegX 1.1.0 (Heisenberk). The carrier stores a password-shuffled LSB stream: a 16-byte HMAC sentinel, a v2 (56-byte) or v3 (90-byte plus optional KMS wrap) header, and an AES-256-GCM ciphertext, optionally wrapped in ChaCha20-Poly1305. The password derives the pixel permutation with Argon2id, and v3 shuffles the ciphertext region a second time. The operation also reads matrix-Hamming carriers and StegX's real-half and decoy-half layouts, decompresses zlib, Brotli, zstd and bzip2 payloads, and lists every member of a tar bundle. Raw-LZMA2 and zstd-dictionary payloads, keyfile and YubiKey carriers, and adaptive HILL (--adaptive-mode hill) carriers are refused with a clear error; the default Laplacian adaptive mode is read. Legacy v1 (PBKDF2-HMAC-SHA256, 390,000 rounds) is off by default because it has no version marker. Use the PNG StegX wrote, not a re-saved or re-compressed copy, and enter the exact password (StegX has no empty-password mode).",
+        args: [
+            {name: "Password", type: "string", value: ""},
+            {name: "Try legacy v1", type: "boolean", value: false}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            var files = await CF_STEGX.extract(input, args[0] == null ? "" : args[0], Boolean(args[1]));
+            return files.map(function (file) {
+                return new File([file.bytes], file.name);
+            });
         }
     },
     {

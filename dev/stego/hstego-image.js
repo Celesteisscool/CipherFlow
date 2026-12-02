@@ -219,7 +219,14 @@ var CF_HSTEGO_IMAGE = (function () {
             }
             planes.push(red, green, blue);
         }
-        return {format: "PNG", width: width, height: height, planes: planes};
+        return {
+            format: "PNG",
+            width: width,
+            height: height,
+            planes: planes,
+            mode: channels === 1 ? (hasAlpha ? "LA" : "L") : (hasAlpha ? "RGBA" : "RGB"),
+            hasAlpha: hasAlpha
+        };
     }
 
     function pgmToken(bytes, state) {

@@ -2330,7 +2330,10 @@
     {
       "id": "hstego-png",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase3-password"],
+      "values": [
+        "Auto",
+        "phase3-password"
+      ],
       "carrier": "hstego-phase3/gray-text.png",
       "payload": "hstego-phase3/text.txt",
       "mime": "image/png",
@@ -2342,7 +2345,10 @@
     {
       "id": "hstego-pgm",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase3-password"],
+      "values": [
+        "Auto",
+        "phase3-password"
+      ],
       "carrier": "hstego-phase3/gray-text.pgm",
       "payload": "hstego-phase3/text.txt",
       "mime": "image/x-portable-graymap",
@@ -2354,7 +2360,10 @@
     {
       "id": "hstego-jpeg-baseline",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase4-password"],
+      "values": [
+        "Auto",
+        "phase4-password"
+      ],
       "carrier": "hstego-phase4/gray-baseline.jpg",
       "payload": "hstego-phase4/text.txt",
       "mime": "image/jpeg",
@@ -2366,7 +2375,10 @@
     {
       "id": "hstego-jpeg-420",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase4-password"],
+      "values": [
+        "Auto",
+        "phase4-password"
+      ],
       "carrier": "hstego-phase4/rgb-420.jpg",
       "payload": "hstego-phase4/binary.bin",
       "mime": "image/jpeg",
@@ -2379,7 +2391,10 @@
     {
       "id": "hstego-jpeg-odd",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase4-password"],
+      "values": [
+        "Auto",
+        "phase4-password"
+      ],
       "carrier": "hstego-phase4/rgb-420-odd.jpg",
       "payload": "hstego-phase4/text.txt",
       "mime": "image/jpeg",
@@ -2391,7 +2406,10 @@
     {
       "id": "hstego-tiff-gray",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase6-password"],
+      "values": [
+        "Auto",
+        "phase6-password"
+      ],
       "carrier": "hstego-phase6/gray-text.tif",
       "payload": "hstego-phase6/text.txt",
       "mime": "image/tiff",
@@ -2403,7 +2421,10 @@
     {
       "id": "hstego-tiff-rgb",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase6-password"],
+      "values": [
+        "Auto",
+        "phase6-password"
+      ],
       "carrier": "hstego-phase6/rgb-binary.tif",
       "payload": "hstego-phase6/binary.bin",
       "mime": "image/tiff",
@@ -2416,7 +2437,10 @@
     {
       "id": "hstego-tiff-rgba",
       "operation": "HStego Extract",
-      "values": ["Auto", "phase6-password"],
+      "values": [
+        "Auto",
+        "phase6-password"
+      ],
       "carrier": "hstego-phase6/rgba-text.tif",
       "payload": "hstego-phase6/text.txt",
       "mime": "image/tiff",
@@ -2457,7 +2481,10 @@
     {
       "id": "stegx-avi-junk",
       "operation": "StegX Extract",
-      "values": ["AVI", "stegx-avi-pass"],
+      "values": [
+        "AVI",
+        "stegx-avi-pass"
+      ],
       "carrier": "stegx-avi-junk.avi",
       "payload": "stegx-avi.payload.txt",
       "mime": "video/x-msvideo",
@@ -2469,7 +2496,10 @@
     {
       "id": "stegx-avi-open",
       "operation": "StegX Extract",
-      "values": ["AVI", ""],
+      "values": [
+        "AVI",
+        ""
+      ],
       "carrier": "stegx-avi-open.avi",
       "payload": "stegx-open.payload.txt",
       "mime": "video/x-msvideo",
@@ -2481,7 +2511,10 @@
     {
       "id": "stegx-flv-eof",
       "operation": "StegX Extract",
-      "values": ["FLV", "stegx-flv-eof-pass"],
+      "values": [
+        "FLV",
+        "stegx-flv-eof-pass"
+      ],
       "carrier": "stegx-flv-eof.flv",
       "payload": "stegx-flv-eof.payload.txt",
       "mime": "video/x-flv",
@@ -2493,7 +2526,10 @@
     {
       "id": "stegx-flv-eoc",
       "operation": "StegX Extract",
-      "values": ["FLV", "stegx-flv-eoc-pass"],
+      "values": [
+        "FLV",
+        "stegx-flv-eoc-pass"
+      ],
       "carrier": "stegx-flv-eoc.flv",
       "payload": "stegx-flv-eoc.payload.txt",
       "mime": "video/x-flv",
@@ -2506,7 +2542,10 @@
     {
       "id": "stegx-bmp-lsb-random",
       "operation": "StegX Extract",
-      "values": ["BMP", "stegx-bmp-pass"],
+      "values": [
+        "BMP",
+        "stegx-bmp-pass"
+      ],
       "carrier": "stegx-bmp-lsb-random.bmp",
       "payload": "stegx-bmp-lsb.payload.txt",
       "mime": "image/bmp",
@@ -2518,7 +2557,10 @@
     {
       "id": "stegx-bmp-lsb-seq",
       "operation": "StegX Extract",
-      "values": ["BMP", "stegx-bmp-pass"],
+      "values": [
+        "BMP",
+        "stegx-bmp-pass"
+      ],
       "carrier": "stegx-bmp-lsb-seq.bmp",
       "payload": "stegx-bmp-lsb-seq.payload.txt",
       "mime": "image/bmp",
@@ -2531,7 +2573,10 @@
     {
       "id": "stegx-bmp-eof",
       "operation": "StegX Extract",
-      "values": ["BMP", "stegx-bmp-pass"],
+      "values": [
+        "BMP",
+        "stegx-bmp-pass"
+      ],
       "carrier": "stegx-bmp-eof.bmp",
       "payload": "stegx-bmp-eof.payload.txt",
       "mime": "image/bmp",
@@ -2543,7 +2588,10 @@
     {
       "id": "stegx-bmp-metadata",
       "operation": "StegX Extract",
-      "values": ["BMP", "stegx-bmp-pass"],
+      "values": [
+        "BMP",
+        "stegx-bmp-pass"
+      ],
       "carrier": "stegx-bmp-metadata.bmp",
       "payload": "stegx-bmp-metadata.payload.txt",
       "mime": "image/bmp",
@@ -2556,7 +2604,10 @@
     {
       "id": "stegx-png-eof",
       "operation": "StegX Extract",
-      "values": ["PNG", "stegx-png-pass"],
+      "values": [
+        "PNG",
+        "stegx-png-pass"
+      ],
       "carrier": "stegx-png-eof.png",
       "payload": "stegx-png-eof.payload.txt",
       "mime": "image/png",
@@ -2569,7 +2620,10 @@
     {
       "id": "stegx-png-metadata",
       "operation": "StegX Extract",
-      "values": ["PNG", "stegx-png-pass"],
+      "values": [
+        "PNG",
+        "stegx-png-pass"
+      ],
       "carrier": "stegx-png-metadata.png",
       "payload": "stegx-png-metadata.payload.txt",
       "mime": "image/png",
@@ -2582,7 +2636,10 @@
     {
       "id": "stegx-wav-lsb",
       "operation": "StegX Extract",
-      "values": ["WAV", "stegx-wav-pass"],
+      "values": [
+        "WAV",
+        "stegx-wav-pass"
+      ],
       "carrier": "stegx-wav-lsb.wav",
       "payload": "stegx-wav-lsb.payload.txt",
       "mime": "audio/wav",
@@ -2595,7 +2652,10 @@
     {
       "id": "stegx-wav-eof",
       "operation": "StegX Extract",
-      "values": ["WAV", "stegx-wav-pass"],
+      "values": [
+        "WAV",
+        "stegx-wav-pass"
+      ],
       "carrier": "stegx-wav-eof.wav",
       "payload": "stegx-wav-eof.payload.txt",
       "mime": "audio/wav",
@@ -2607,7 +2667,10 @@
     {
       "id": "stegx-wav-eof-float",
       "operation": "StegX Extract",
-      "values": ["WAV", "stegx-wav-pass"],
+      "values": [
+        "WAV",
+        "stegx-wav-pass"
+      ],
       "carrier": "stegx-wav-eof-float.wav",
       "payload": "stegx-wav-eof-float.payload.txt",
       "mime": "audio/wav",
@@ -2620,7 +2683,10 @@
     {
       "id": "stegx-mp3-lsb",
       "operation": "StegX Extract",
-      "values": ["MP3", "stegx-mp3-pass"],
+      "values": [
+        "MP3",
+        "stegx-mp3-pass"
+      ],
       "carrier": "stegx-mp3-lsb.mp3",
       "payload": "stegx-mp3-lsb.payload.txt",
       "mime": "audio/mpeg",
@@ -2633,7 +2699,10 @@
     {
       "id": "stegx-mp3-eof",
       "operation": "StegX Extract",
-      "values": ["MP3", "stegx-mp3-pass"],
+      "values": [
+        "MP3",
+        "stegx-mp3-pass"
+      ],
       "carrier": "stegx-mp3-eof.mp3",
       "payload": "stegx-mp3-eof.payload.txt",
       "mime": "audio/mpeg",
@@ -2645,7 +2714,10 @@
     {
       "id": "stegx-mp3-id3v1-lsb",
       "operation": "StegX Extract",
-      "values": ["MP3", "stegx-mp3-pass"],
+      "values": [
+        "MP3",
+        "stegx-mp3-pass"
+      ],
       "carrier": "stegx-mp3-id3v1-lsb.mp3",
       "payload": "stegx-mp3-id3v1-lsb.payload.txt",
       "mime": "audio/mpeg",
@@ -2658,7 +2730,10 @@
     {
       "id": "stegx-mp3-id3v1-eof",
       "operation": "StegX Extract",
-      "values": ["MP3", "stegx-mp3-pass"],
+      "values": [
+        "MP3",
+        "stegx-mp3-pass"
+      ],
       "carrier": "stegx-mp3-id3v1-eof.mp3",
       "payload": "stegx-mp3-id3v1-eof.payload.txt",
       "mime": "audio/mpeg",
@@ -2671,7 +2746,9 @@
     {
       "id": "mobistego",
       "operation": "MobiStego Extract",
-      "values": [""],
+      "values": [
+        ""
+      ],
       "carrier": "mobistego.png",
       "payload": "mobistego.payload.txt",
       "mime": "image/png",
@@ -2683,7 +2760,9 @@
     {
       "id": "mobistego-password",
       "operation": "MobiStego Extract",
-      "values": ["mobistego-pass"],
+      "values": [
+        "mobistego-pass"
+      ],
       "carrier": "mobistego-password.png",
       "payload": "mobistego-password.payload.txt",
       "mime": "image/png",
@@ -2695,7 +2774,9 @@
     {
       "id": "mobistego-utf8",
       "operation": "MobiStego Extract",
-      "values": [""],
+      "values": [
+        ""
+      ],
       "carrier": "mobistego-utf8.png",
       "payload": "mobistego-utf8.payload.txt",
       "mime": "image/png",
@@ -2703,6 +2784,314 @@
       "cover": "procedural 512x512 RGB cover; cover not committed",
       "command": "vendor LSB2bit.encodeMessage over a procedural cover, compiled with desktop stubs for android.graphics.Bitmap, android.graphics.Color and android.util.Log and driven by a Java 17 harness",
       "verified": "vendor LSB2bit.decodeMessage returned mobistego-utf8.payload.txt"
+    },
+    {
+      "id": "stegx-delta-rgb",
+      "carrier": "stegx-delta-rgb.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f payload.txt -o stegx-delta-rgb.png -p stegx-pass",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "v3 header, Argon2id, AES-256-GCM, raw LSB replacement, real-full region.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-rgba",
+      "carrier": "stegx-delta-rgba.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGBA cover; cover not committed",
+      "command": "stegx encode -i cover-rgba.png -f payload.txt -o stegx-delta-rgba.png -p stegx-pass",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "RGBA carrier; alpha is not used, RGB channels only.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-l",
+      "carrier": "stegx-delta-l.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 grayscale cover; cover not committed",
+      "command": "stegx encode -i cover-l.png -f payload.txt -o stegx-delta-l.png -p stegx-pass",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "8-bit grayscale carrier.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-fast",
+      "carrier": "stegx-delta-fast.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f payload.txt -o stegx-delta-fast.png -p stegx-pass --kdf pbkdf2",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "PBKDF2-HMAC-SHA256 header KDF instead of Argon2id.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-matrix",
+      "carrier": "stegx-delta-matrix.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f payload.txt -o stegx-delta-matrix.png -p stegx-pass --matrix-embedding",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "Matrix Hamming(7,3) ciphertext region.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-dual",
+      "carrier": "stegx-delta-dual.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f payload.txt -o stegx-delta-dual.png -p stegx-pass --dual-cipher",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "AES-256-GCM wrapped in ChaCha20-Poly1305.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-brotli",
+      "carrier": "stegx-delta-brotli.png",
+      "payload": "stegx-delta-big.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f big.txt -o stegx-delta-brotli.png -p stegx-pass (with Brotli installed)",
+      "verified": "vendor stegx extract returned big.txt byte-for-byte",
+      "also": "Brotli-compressed 4,320-byte payload.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "big.txt"
+    },
+    {
+      "id": "stegx-delta-v2",
+      "carrier": "stegx-delta-v2.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "vendor stegx.steganography.embed_v2 with a v2-header encrypt_data shim (same AES-GCM/KDF, no header salt)",
+      "verified": "vendor extract_v2 returned payload.txt byte-for-byte",
+      "also": "56-byte v2 header, no body reshuffle.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-tar",
+      "carrier": "stegx-delta-tar.png",
+      "payload": "stegx-delta-bundle-one.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "stegx encode -i cover.png -f bundle-one.txt bundle-two.txt -o stegx-delta-tar.png -p stegx-pass",
+      "verified": "vendor stegx extract listed bundle-one.txt and bundle-two.txt with matching bytes",
+      "also": "tar bundle member listing; zstd-compressed tar.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "stegx-bundle-one.txt"
+    },
+    {
+      "id": "stegx-delta-zstd",
+      "carrier": "stegx-delta-zstd.png",
+      "payload": "stegx-delta-big.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "vendor stegx.utils.create_payload_from_bytes with a forced zstd compressor, then embed_v2",
+      "verified": "vendor stegx extract returned big.txt byte-for-byte",
+      "also": "zstd-compressed payload.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "big.txt"
+    },
+    {
+      "id": "stegx-delta-bz2",
+      "carrier": "stegx-delta-bz2.png",
+      "payload": "stegx-delta-big.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "vendor stegx.utils.create_payload_from_bytes with a forced bzip2 compressor, then embed_v2",
+      "verified": "vendor stegx extract returned big.txt byte-for-byte",
+      "also": "bzip2-compressed payload.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "big.txt"
+    },
+    {
+      "id": "stegx-delta-none",
+      "carrier": "stegx-delta-none.png",
+      "payload": "stegx-delta-big.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "vendor stegx.utils.create_payload_from_bytes with compress=False, then embed_v2",
+      "verified": "vendor stegx extract returned big.txt byte-for-byte",
+      "also": "Uncompressed payload.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "mime": "image/png",
+      "storedName": "big.txt"
+    },
+    {
+      "id": "stegx-delta-legacy",
+      "carrier": "stegx-delta-legacy.png",
+      "payload": "stegx-delta.payload.txt",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed",
+      "command": "vendor legacy v1 layout: PBKDF2 seed, STEGX_EOD suffix, AES-256-GCM, written by a Python harness",
+      "verified": "vendor _try_extract_legacy_v1 returned the payload byte-for-byte",
+      "also": "Legacy v1 carrier; requires the Try legacy v1 toggle.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        true
+      ],
+      "mime": "image/png",
+      "storedName": "payload.txt"
+    },
+    {
+      "id": "stegx-delta-adaptive",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "carrier": "stegx-delta-adaptive.png",
+      "payload": "stegx-delta.payload.txt",
+      "storedName": "payload.txt",
+      "mime": "image/png",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 96x96 RGB cover; cover not committed",
+      "command": "stegx encode -i cover-rgb.png -f payload.txt -o stegx-delta-adaptive.png -p stegx-pass --adaptive",
+      "verified": "vendor stegx extract returned payload.txt byte-for-byte",
+      "also": "Default Laplacian adaptive mask."
+    },
+    {
+      "id": "stegx-delta-split",
+      "carrier": "stegx-delta-split.png",
+      "storedName": "payload.txt",
+      "command": "vendor embed_v2 with always_split_cover=True, then extract_v2_with_region",
+      "verified": "vendor extraction returned real-half and payload.txt byte-for-byte",
+      "also": "Real payload in the second half; the real-full candidate misses.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "payload": "stegx-delta.payload.txt",
+      "mime": "image/png",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed"
+    },
+    {
+      "id": "stegx-delta-decoy",
+      "carrier": "stegx-delta-decoy.png",
+      "storedName": "payload.txt",
+      "command": "vendor embed_v2 with decoy_file_bytes, decoy_filename=decoy.txt and decoy_password=decoy-pass",
+      "verified": "vendor extraction returned real-half for stegx-pass and decoy-half for decoy-pass",
+      "also": "Real and decoy payloads; the decoy password reads decoy.txt.",
+      "operation": "StegX (Delta-Sec) Extract",
+      "values": [
+        "stegx-pass",
+        false
+      ],
+      "payload": "stegx-delta.payload.txt",
+      "mime": "image/png",
+      "tool": "StegX 2.0.1 (Delta-Sec; MIT), vendor HEAD 77ab32ebdd8e924d9d3311047726d949cf32d58f",
+      "cover": "procedural 320x240 RGB cover; cover not committed"
+    },
+    {
+      "id": "stegpy-video",
+      "operation": "Stegpy Extract",
+      "values": [
+        "Video",
+        ""
+      ],
+      "carrier": "stegpy-video.mp4",
+      "payload": "stegpy-video.payload.txt",
+      "mime": "video/mp4",
+      "storedName": "video-note.txt",
+      "selftest": false,
+      "tool": "stegpy video (izcoser master b98b44b; MIT)",
+      "cover": "ffmpeg testsrc2 320x240 at 12 fps, 24 frames, libx264 CRF 20 yuv420p; cover not committed",
+      "command": "ffmpeg -f lavfi -i testsrc2=size=320x240:rate=12 -t 2 -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p host.mp4; vendor stegpy.video.encode_payload(host, format_message(b'stegpy video fixture: decoded frame DCT.\\n', filename='video-note.txt'))",
+      "verified": "vendor stegpy.video.decode_payload read the formatted message byte-for-byte back from this carrier"
+    },
+    {
+      "id": "stegpy-video-encrypted",
+      "operation": "Stegpy Extract",
+      "values": [
+        "Auto",
+        "stegpy-video-pass"
+      ],
+      "carrier": "stegpy-video-encrypted.mp4",
+      "payload": "stegpy-video-encrypted.payload.bin",
+      "mime": "video/mp4",
+      "binary": true,
+      "preview": "hex",
+      "storedName": "secret.bin",
+      "selftest": false,
+      "tool": "stegpy video (izcoser master b98b44b; MIT)",
+      "cover": "ffmpeg testsrc2 320x240 at 12 fps, 24 frames, libx264 CRF 20 yuv420p; cover not committed",
+      "command": "same host; vendor stegpy.video.encode_payload with stegpy.crypt.encrypt_info('stegpy-video-pass', stegv3 payload for secret.bin)",
+      "verified": "vendor stegpy.video.decode_payload + stegpy.crypt.decrypt_embedded_info read the 32-byte payload byte-for-byte back"
     }
   ]
 }

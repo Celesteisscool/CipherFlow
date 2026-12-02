@@ -1,8 +1,8 @@
 # Steganography operations — names and links
 
-Date: 2026-11-30 (updated 2026-12-01)
+Date: 2026-11-30 (updated 2026-12-02)
 
-All 27 extraction operations in `dev/stego/ops.mjs`, plus the open shortlist.
+All 29 extraction operations in `dev/stego/ops.mjs`, plus the open shortlist.
 CipherFlow only extracts; it does not hide data.
 
 ## Operations
@@ -14,6 +14,7 @@ CipherFlow only extracts; it does not hide data.
 - **JPHide / JPSeek** — <https://github.com/h3xx/jphs>
 - **JSteg** — <http://amithlon.aminet.net/package/util/crypt/jstegsrc>
 - **JSteg-Shell** — <https://web.archive.org/web/20020402223953/http://www.tiac.net/users/korejwa/jsteg.htm>
+- **MobiStego** — <https://github.com/paspao/MobiStego>
 - **MP3Stego** — <https://www.petitcolas.net/steganography/mp3stego>
 - **OpenStego** — <https://github.com/syvaidya/openstego>
 - **OutGuess** — <https://www.outguess.org/>
@@ -29,14 +30,13 @@ CipherFlow only extracts; it does not hide data.
 - **Stegify / Cloacked Pixel / LSBSteg** — <https://github.com/DimitarPetrov/stegify> · <https://github.com/livz/cloacked-pixel> · <https://github.com/RobinDavid/LSB-Steganography>
 - **StegoShare** — <https://stegoshare.sourceforge.net/>
 - **StegoSuite** — <https://codeberg.org/tob/stegosuite>
-- **Stegpy** — <https://github.com/izcoser/stegpy>
+- **Stegpy** — <https://github.com/izcoser/stegpy> (the `Stegpy Extract` Video carrier reads stegpy master's MP4/MOV frame-DCT mode in Chromium)
 - **StegX** — <https://github.com/Heisenberk/StegX>
+- **StegX (Delta-Sec)** — <https://github.com/Delta-Sec/StegX>
 - **WavSteg** — <https://github.com/ragibson/Steganography>
 - **wbStego4open** — <https://bailer.at/wbstego/pr_4ixopen.htm>
 - **zwsp-steg** — <https://github.com/offdev/zwsp-steg-js>
 
 ## Incomplete
 
-- **MobiStego** — <https://github.com/paspao/MobiStego>
-- **StegX (Delta-Sec)** — <https://github.com/Delta-Sec/StegX>
-- **stegpy video** — <https://github.com/izcoser/stegpy>
+None.

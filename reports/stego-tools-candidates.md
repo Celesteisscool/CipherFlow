@@ -1,12 +1,14 @@
 # Stego tools — research shortlist
 
-Date: 2026-12-01
+Date: 2026-12-02
 Scope: extraction decoders for the **Steganography** category.
 
 This began as desk research. It now records the completed JSteg-Shell, StegX,
-zwsp-steg, Steg, PDFStego and pdf_hide work and the remaining shortlist. The
-baseline below is 27 operations in the working tree (24 at 1.0.4.6 plus Steg,
-PDFStego and pdf_hide).
+zwsp-steg, Steg, PDFStego, pdf_hide, MobiStego, StegX (Delta-Sec) and stegpy
+video work and the remaining shortlist. The baseline below is 29 operations in
+the working tree (24 at 1.0.4.6 plus Steg, PDFStego, pdf_hide, MobiStego and
+StegX (Delta-Sec)); stegpy video is a carrier option on `Stegpy Extract`, not a
+new operation.
 
 Difficulty follows the existing checklist: **Easy** = small format, no crypto ·
 **Medium** = one carrier plus light crypto/generators · **Hard** = new codec or
@@ -18,32 +20,33 @@ Already shipped (24 operations at 1.0.4.6): OpenStego, JPHide/JPSeek, JSteg,
 JSteg-Shell, F5, SilentEye, Stegpy, SNOW, StegFS, OutGuess, StegoShare,
 WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, Steghide,
 Stegify/Cloacked Pixel/LSBSteg, StegoSuite, HStego, MP3Stego, StegX and
-zwsp-steg. The working tree adds Steg as the 25th, PDFStego as the 26th and
-pdf_hide as the 27th.
+zwsp-steg. The working tree adds Steg as the 25th, PDFStego as the 26th,
+pdf_hide as the 27th, MobiStego as the 28th and StegX (Delta-Sec) as the 29th.
 
 Every image, audio and PDF format with a mainstream open-source tool is
 covered, including two independent PDF text-layer formats (base64 AES-GCM via
-PDFStego, `TJ` kerning via pdf_hide). The remaining gaps are **video/FLV
-containers**, **mobile-app LSB variants** and **more text alphabets**.
+PDFStego, `TJ` kerning via pdf_hide), and stegpy's frame-DCT video mode is read
+in Chromium. The remaining gaps are **video containers other than stegpy's
+MP4/MOV output** and **more text alphabets**; mobile-app LSB coverage is now
+MobiStego plus the PNG/JPEG paths already in the catalog.
 
 ## Candidates
 
-| Tool | Carrier / method | Source & license | Difficulty | Fixture path | Verdict |
-|---|---|---|---|---|---|
-| **MobiStego** (paspao) | PNG: RGB two-LSB, password, downsampling | Android, open source | Medium–Hard | APK or vendor-source harness | Only for mobile-app coverage |
-| **StegX** (Delta-Sec) | PNG LSB: Argon2id + AES-256-GCM/ChaCha20, documented 57-byte v2 header | Python, MIT, maintained in 2026 | Hard (Argon2id primitive) | `pip install stegx-cli` | Modern-tool option; format is still v2/v3 |
-| **stegpy video** (master) | Frame-DCT carrier in MP4/MKV/AVI | Python, MIT | Hard | Needs full H.264 decode (WebCodecs) | **Not recommended** — browser-dependent and only decodes stegpy's own encoder |
+No open candidates remain from the original shortlist.
 
 ### Completed
 
 | Tool | Carrier / method | Source & license | Completed in |
 |---|---|---|---|
+| **stegpy video** (master) | MP4/MOV H.264 frame DCT: one bit per 8x8 luminance block, nine repeats, stegv3/Fernet | Python, MIT | **working tree** — `Stegpy Extract` Video carrier; vendor plain and encrypted MP4 fixtures pass in Chromium WebCodecs; MKV, WebM and AVI are refused |
+| **StegX (Delta-Sec)** | PNG LSB: Argon2id/PBKDF2, v2/v3 AES-256-GCM, optional ChaCha20, matrix, Laplacian adaptive, tar | Python, MIT | **working tree** — added as `StegX (Delta-Sec) Extract`; v2/v3, KDF, matrix, dual, adaptive, codec, tar, split/decoy and legacy fixtures |
 | **StegX** (Heisenberk) | AVI JUNK chunk, FLV EOF/EOC, MP3 LSB/EOF, BMP/PNG/WAV LSB/EOF/metadata | C++/Qt, GPL-3, CLI + GUI + library, 588 commits | **1.0.4.4** — shipped as `StegX Extract`; every carrier is decoded |
 | **JSteg-Shell** (Korejwa) | JSteg JPEG walk with optional RC4-40, stored filename and `korejwa`/`cMk4`/`cMk5` trailer | Freeware VB4 UI over BSD-like JSteg; format documented by Provos and the 2.0 extraction code | **1.0.4.5** — shipped as `JSteg-Shell Extract`; legacy, RC4-40, cMk4 and cMk5 fixtures |
 | **zwsp-steg** (offdev) | Text: 3-symbol (`ZWSP`/`ZWNJ`/`ZWJ`) or 5-symbol zero-width alphabet, no crypto | Pure JS, Apache-2.0, npm package | **working tree** — added as `zwsp-steg Extract`; 3- and 5-symbol fixtures |
 | **Steg** (geezee) | Text: eight space-like characters, three bits each | D language, GPL-3 | **working tree** — added as `Steg Extract`; vendor CLI fixture covers all eight characters |
 | **PDFStego** (aagallag) | PDF text layer: AES-128-GCM ciphertext as base64 | C++/PoDoFo, GPL-3 | **working tree** — added as `PDFStego Extract`; vendor CLI fixture |
 | **pdf_hide** (ncanceill) | PDF: payload in `TJ` operator kerning values | Python, GPL-3 | **working tree** — added as `pdf_hide Extract`; vendor fixtures cover the original logistic-map, `-i` and `-i --custom-range` modes |
+| **MobiStego** (paspao) | PNG: RGB two-LSB, password, downsampling | Android, open source | **working tree** — added as `MobiStego Extract`; APK-derived fixtures for plaintext, password and UTF-8 |
 
 ### StegX (Heisenberk)
 
@@ -144,25 +147,20 @@ byte-for-byte.
 
 ### MobiStego
 
-An open-source Android app that writes two LSBs per RGB channel with a password
-and downsamples the cover. Interesting because it is a real mobile-app format,
-but fixtures require running the APK or porting the vendor source, which is a
-large harness for one carrier.
-
-### StegX (Delta-Sec) — name collision
-
-Unrelated to Heisenberk's StegX. Modern Python tool with a documented 57-byte
-v2 header (magic `0x58`, version, KDF id, flags, packed KDF params, salt, AES
-nonce, ChaCha nonce, inner length) and an Argon2id → HKDF → AES-256-GCM /
-ChaCha20-Poly1305 stack. Extraction is well specified; the cost is adding
-Argon2id to the worker, which currently has scrypt but no Argon2.
+Shipped in the working tree as `MobiStego Extract`. The Android app writes two
+LSBs per RGB channel with an optional AES layer and downsamples the cover; the
+fixtures were produced by the vendor LSB2bit classes through a Java harness,
+not by this runtime.
 
 ### stegpy video
 
-Not a new tool — an extension of the existing `Stegpy Extract`. Encoding uses
-decoded-frame DCT with repetition, so decoding requires a full H.264 decode.
-WebCodecs could do it in Chromium but not reliably across browsers, so this is
-not a good fit for the worker.
+Shipped in the working tree as the `Video` carrier option on `Stegpy Extract`.
+stegpy master decodes its host to RGB frames and writes one bit into the order
+of the (1,2) and (2,1) luminance DCT coefficients of each 8x8 block, repeating
+each bit nine times. CipherFlow demuxes the MP4 sample table and uses the
+browser's WebCodecs H.264 decoder, so it works in Chromium and reports a clear
+error where `VideoDecoder` is unavailable. stegpy always writes its output as
+MP4; re-encoded MKV, WebM and AVI carriers are not demuxed here.
 
 ## Skipped
 

@@ -14,8 +14,8 @@ those files are cached the app works offline.
 
 ## What's in it
 
-- **727 operations.** CyberChef 11.5.0's catalogue, plus 195 operations recreated in the style
-  of dCode and CacheSleuth and 28 extractors for real steganography tools' carriers. Every
+- **728 operations.** CyberChef 11.5.0's catalogue, plus 195 operations recreated in the style
+  of dCode and CacheSleuth and 29 extractors for real steganography tools' carriers. Every
   operation argument gets its own port, so a key, IV, password, number or dropdown can be typed
   in or wired from another node.
 - **Bundles and functions.** A bundle carries a list on one wire; operations downstream run once
@@ -30,7 +30,7 @@ those files are cached the app works offline.
   or type it in.
 - **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
   Levels inspect containers and media. The Steganography category reads carriers written by
-  OpenStego, JPHide / JPSeek, JSteg, JSteg-Shell, F5, SilentEye, stegpy, SNOW, zwsp-steg, Steg, PDFStego, pdf_hide, StegFS,
+  OpenStego, JPHide / JPSeek, JSteg, JSteg-Shell, F5, SilentEye, stegpy (including its MP4 video mode), SNOW, zwsp-steg, Steg, PDFStego, pdf_hide, StegFS,
   OutGuess, StegoShare, WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound,
   steghide, StegoSuite, HStego, MP3Stego, StegX and Stegify / Cloacked Pixel / LSBSteg,
   keeping the recovered file's name where the carrier stores one.

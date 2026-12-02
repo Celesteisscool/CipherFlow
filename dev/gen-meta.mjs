@@ -108,6 +108,7 @@ const STEGO_LAB_FIXTURES = {
     "HStego Extract": ["hstego-png", "hstego-tiff-gray", "hstego-tiff-rgb", "hstego-tiff-rgba"],
     "MP3Stego Extract": "mp3stego-mono",
     "StegX Extract": ["stegx-avi-junk", "stegx-flv-eoc", "stegx-bmp-lsb-random", "stegx-png-metadata", "stegx-wav-lsb", "stegx-mp3-lsb", "stegx-mp3-id3v1-eof"],
+    "StegX (Delta-Sec) Extract": ["stegx-delta-rgb", "stegx-delta-matrix", "stegx-delta-brotli", "stegx-delta-adaptive", "stegx-delta-legacy"],
     "MobiStego Extract": ["mobistego", "mobistego-password", "mobistego-utf8"]
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
@@ -148,7 +149,7 @@ const stegoLabChecks = new Map();
                 expectedSize: payload.length,
                 expected: payload.toString("utf8"),
                 recipe: [{op, args: fixture.values}],
-                expectedName: STEGO_LAB_NAMES[op],
+                expectedName: fixture.storedName || STEGO_LAB_NAMES[op],
                 tool: fixture.tool
             });
         }

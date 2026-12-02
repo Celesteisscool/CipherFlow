@@ -8134,6 +8134,453 @@ var CF_STEGO = (function () {
         return stegpyDecodeFixed(values.subarray(1), bits, password);
     }
 
+    /* ---------------------------------------------------------- STEGPY VIDEO
+     * stegpy's video carrier is not a byte container: the tool decodes the host
+     * to RGB frames, takes each 8x8 luminance block's (1,2) and (2,1) DCT
+     * coefficients, and stores one bit by their order. The bit stream is
+     * repeated nine times and majority-voted, then the same stegv3/Fernet
+     * message layer is read. The browser supplies the H.264 decode through
+     * WebCodecs; this code only demuxes the MP4 sample table and reads the Y
+     * plane of each decoded frame. stegpy itself writes a plain MP4 with one
+     * AVC video track, so no other container is claimed here.
+     */
+    function stegpyVideoBe16(bytes, offset) {
+        return (bytes[offset] << 8) | bytes[offset + 1];
+    }
+
+    function stegpyVideoBe32(bytes, offset) {
+        return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) |
+            (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+    }
+
+    function stegpyVideoBe64(bytes, offset) {
+        var high = stegpyVideoBe32(bytes, offset);
+        if (high > 0x1fffff) fail("This MP4 box is too large for the browser's frame decoder.");
+        return high * 4294967296 + stegpyVideoBe32(bytes, offset + 4);
+    }
+
+    function stegpyVideoFourCC(bytes, offset) {
+        return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+    }
+
+    function stegpyVideoBoxes(bytes, start, end) {
+        var boxes = [];
+        var at = start;
+        while (at + 8 <= end) {
+            var size = stegpyVideoBe32(bytes, at);
+            var type = stegpyVideoFourCC(bytes, at + 4);
+            var header = 8;
+            if (size === 1) {
+                if (at + 16 > end) break;
+                size = stegpyVideoBe64(bytes, at + 8);
+                header = 16;
+            } else if (size === 0) {
+                size = end - at;
+            }
+            if (size < header || at + size > end) break;
+            boxes.push({type: type, start: at, data: at + header, end: at + size});
+            at += size;
+        }
+        return boxes;
+    }
+
+    function stegpyVideoChild(bytes, parent, type) {
+        var boxes = stegpyVideoBoxes(bytes, parent.data, parent.end);
+        for (var i = 0; i < boxes.length; i++) {
+            if (boxes[i].type === type) return boxes[i];
+        }
+        return null;
+    }
+
+    function stegpyVideoPath(bytes, parent, types) {
+        var box = parent;
+        for (var i = 0; i < types.length; i++) {
+            box = stegpyVideoChild(bytes, box, types[i]);
+            if (!box) return null;
+        }
+        return box;
+    }
+
+    function stegpyVideoParseMp4(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 12 || stegpyVideoFourCC(bytes, 4) !== "ftyp") {
+            fail("Stegpy's video carrier must be an MP4 or MOV file (no ftyp box).");
+        }
+        var top = stegpyVideoBoxes(bytes, 0, bytes.length);
+        var moov = null;
+        for (var i = 0; i < top.length; i++) {
+            if (top[i].type === "moov") moov = top[i];
+        }
+        if (!moov) fail("This MP4 has no movie box, so its video samples cannot be read.");
+
+        var tracks = stegpyVideoBoxes(bytes, moov.data, moov.end);
+        var video = null;
+        for (i = 0; i < tracks.length; i++) {
+            if (tracks[i].type !== "trak") continue;
+            var hdlr = stegpyVideoPath(bytes, tracks[i], ["mdia", "hdlr"]);
+            if (hdlr && stegpyVideoFourCC(bytes, hdlr.data + 8) === "vide") {
+                video = tracks[i];
+                break;
+            }
+        }
+        if (!video) fail("This MP4 has no video track.");
+
+        var mdhd = stegpyVideoPath(bytes, video, ["mdia", "mdhd"]);
+        var stbl = stegpyVideoPath(bytes, video, ["mdia", "minf", "stbl"]);
+        if (!mdhd || !stbl) fail("This MP4's video track has no sample table.");
+        var mdhdVersion = bytes[mdhd.data];
+        var timescale = stegpyVideoBe32(bytes, mdhd.data + (mdhdVersion === 1 ? 20 : 12));
+        if (!timescale) fail("This MP4's video track has no valid timescale.");
+
+        var stsd = stegpyVideoChild(bytes, stbl, "stsd");
+        if (!stsd) fail("This MP4 has no sample description box.");
+        var entries = stegpyVideoBoxes(bytes, stsd.data + 8, stsd.end);
+        var entry = entries.length ? entries[0] : null;
+        if (!entry || (entry.type !== "avc1" && entry.type !== "avc3")) {
+            fail("This MP4's video track is not AVC/H.264. Stegpy's video carrier uses H.264, and other codecs are not read here.");
+        }
+        if (entry.end - entry.data < 78) fail("This MP4's AVC sample entry is truncated.");
+        var width = stegpyVideoBe16(bytes, entry.data + 24);
+        var height = stegpyVideoBe16(bytes, entry.data + 26);
+        var avcc = null;
+        var entryChildren = stegpyVideoBoxes(bytes, entry.data + 78, entry.end);
+        for (i = 0; i < entryChildren.length; i++) {
+            if (entryChildren[i].type === "avcC") avcc = entryChildren[i];
+        }
+        if (!avcc || avcc.end - avcc.data < 4) fail("This MP4's AVC track has no decoder configuration.");
+        if (!width || !height) fail("This MP4's AVC track has no frame dimensions.");
+        var codec = entry.type + "." + [bytes[avcc.data + 1], bytes[avcc.data + 2], bytes[avcc.data + 3]]
+            .map(function (value) { return (value < 16 ? "0" : "") + value.toString(16); }).join("");
+
+        var stts = stegpyVideoChild(bytes, stbl, "stts");
+        var stsc = stegpyVideoChild(bytes, stbl, "stsc");
+        var stsz = stegpyVideoChild(bytes, stbl, "stsz");
+        var stco = stegpyVideoChild(bytes, stbl, "stco") || stegpyVideoChild(bytes, stbl, "co64");
+        var ctts = stegpyVideoChild(bytes, stbl, "ctts");
+        var stss = stegpyVideoChild(bytes, stbl, "stss");
+        if (!stts || !stsc || !stsz || !stco) {
+            fail("This MP4 uses a fragmented or unusual sample layout that this extractor does not read.");
+        }
+
+        var sampleSize = stegpyVideoBe32(bytes, stsz.data + 4);
+        var sampleCount = stegpyVideoBe32(bytes, stsz.data + 8);
+        if (!sampleCount) fail("This MP4 has no video samples.");
+        if (sampleCount > 10000000) fail("This MP4 has too many video samples for this page to decode.");
+        var sizes = new Array(sampleCount);
+        for (i = 0; i < sampleCount; i++) {
+            sizes[i] = sampleSize || stegpyVideoBe32(bytes, stsz.data + 12 + i * 4);
+            if (!sizes[i]) fail("This MP4 contains an empty video sample.");
+        }
+
+        var chunkCount = stegpyVideoBe32(bytes, stco.data + 4);
+        var chunkOffsets = new Array(chunkCount);
+        for (i = 0; i < chunkCount; i++) {
+            chunkOffsets[i] = stco.type === "co64"
+                ? stegpyVideoBe64(bytes, stco.data + 8 + i * 8)
+                : stegpyVideoBe32(bytes, stco.data + 8 + i * 4);
+        }
+        var stscCount = stegpyVideoBe32(bytes, stsc.data + 4);
+        var stscEntries = [];
+        for (i = 0; i < stscCount; i++) {
+            stscEntries.push({
+                first: stegpyVideoBe32(bytes, stsc.data + 8 + i * 12),
+                count: stegpyVideoBe32(bytes, stsc.data + 12 + i * 12)
+            });
+        }
+        if (!stscEntries.length) fail("This MP4 has an empty sample-to-chunk table.");
+        var offsets = new Array(sampleCount);
+        var sampleAt = 0;
+        for (var chunk = 0; chunk < chunkCount; chunk++) {
+            var chosen = stscEntries[0];
+            for (i = 0; i < stscEntries.length; i++) {
+                if (stscEntries[i].first <= chunk + 1) chosen = stscEntries[i];
+            }
+            var chunkAt = chunkOffsets[chunk];
+            for (var sample = 0; sample < chosen.count; sample++) {
+                if (sampleAt >= sampleCount) fail("This MP4's chunk table has more samples than its size table.");
+                offsets[sampleAt++] = chunkAt;
+                chunkAt += sizes[sampleAt - 1];
+            }
+        }
+        if (sampleAt !== sampleCount) fail("This MP4's chunk table does not cover every sample.");
+
+        var durations = new Array(sampleCount);
+        var dts = new Array(sampleCount);
+        var sttsCount = stegpyVideoBe32(bytes, stts.data + 4);
+        var at = 0;
+        var tick = 0;
+        for (i = 0; i < sttsCount; i++) {
+            var count = stegpyVideoBe32(bytes, stts.data + 8 + i * 8);
+            var delta = stegpyVideoBe32(bytes, stts.data + 12 + i * 8);
+            for (var n = 0; n < count; n++) {
+                if (at >= sampleCount) fail("This MP4's timing table has too many samples.");
+                dts[at] = tick;
+                durations[at] = delta;
+                tick += delta;
+                at++;
+            }
+        }
+        if (at !== sampleCount) fail("This MP4's timing table does not cover every sample.");
+
+        var composition = new Array(sampleCount);
+        for (i = 0; i < sampleCount; i++) composition[i] = 0;
+        if (ctts) {
+            var cttsCount = stegpyVideoBe32(bytes, ctts.data + 4);
+            var cttsAt = 0;
+            for (i = 0; i < cttsCount; i++) {
+                var cttsSamples = stegpyVideoBe32(bytes, ctts.data + 8 + i * 8);
+                var cttsOffset = stegpyVideoBe32(bytes, ctts.data + 12 + i * 8);
+                if (bytes[ctts.data] === 0 && cttsOffset >= 0x80000000) cttsOffset -= 0x100000000;
+                for (n = 0; n < cttsSamples; n++) {
+                    if (cttsAt >= sampleCount) fail("This MP4's composition table has too many samples.");
+                    composition[cttsAt++] = cttsOffset;
+                }
+            }
+        }
+
+        var sync = null;
+        if (stss) {
+            sync = {};
+            var syncCount = stegpyVideoBe32(bytes, stss.data + 4);
+            for (i = 0; i < syncCount; i++) sync[stegpyVideoBe32(bytes, stss.data + 8 + i * 4)] = true;
+        }
+        var samples = new Array(sampleCount);
+        for (i = 0; i < sampleCount; i++) {
+            if (!sizes[i] || offsets[i] < 0 || offsets[i] + sizes[i] > bytes.length) {
+                fail("This MP4 has a video sample outside the file.");
+            }
+            samples[i] = {
+                index: i,
+                offset: offsets[i],
+                size: sizes[i],
+                dts: dts[i],
+                pts: dts[i] + composition[i],
+                duration: durations[i],
+                key: sync ? Boolean(sync[i + 1]) : true
+            };
+        }
+        if (!samples[0].key) fail("This MP4 does not begin with a keyframe, so it cannot be decoded from the start.");
+
+        return {
+            bytes: bytes,
+            width: width,
+            height: height,
+            timescale: timescale,
+            codec: codec,
+            description: bytes.subarray(avcc.data, avcc.end),
+            samples: samples
+        };
+    }
+
+    var STEGPY_VIDEO_DCT = (function () {
+        var matrix = [];
+        for (var u = 0; u < 8; u++) {
+            matrix[u] = [];
+            for (var x = 0; x < 8; x++) {
+                matrix[u][x] = (u === 0 ? Math.sqrt(1 / 8) : Math.sqrt(2 / 8)) *
+                    Math.cos(Math.PI * (2 * x + 1) * u / 16);
+            }
+        }
+        return matrix;
+    })();
+
+    function stegpyVideoLumaBits(data, width, height, stride, start) {
+        var blocksX = Math.floor(width / 8);
+        var blocksY = Math.floor(height / 8);
+        if (!blocksX || !blocksY) fail("This video's frames are too small for an 8x8 DCT block.");
+        var bits = new Uint8Array(blocksX * blocksY);
+        var at = 0;
+        var matrix = STEGPY_VIDEO_DCT;
+        for (var top = 0; top < blocksY * 8; top += 8) {
+            for (var left = 0; left < blocksX * 8; left += 8) {
+                var first = 0;
+                var second = 0;
+                for (var i = 0; i < 8; i++) {
+                    var row = start + (top + i) * stride + left;
+                    for (var j = 0; j < 8; j++) {
+                        var value = data[row + j] - 128;
+                        first += matrix[1][i] * matrix[2][j] * value;
+                        second += matrix[2][i] * matrix[1][j] * value;
+                    }
+                }
+                bits[at++] = first > second ? 1 : 0;
+            }
+        }
+        return bits;
+    }
+
+    async function stegpyVideoFrameLuma(frame) {
+        var format = String(frame.format || "");
+        var buffer;
+        var layout;
+        try {
+            buffer = new ArrayBuffer(frame.allocationSize());
+            layout = await frame.copyTo(buffer);
+        } catch (err) {
+            fail("Could not read a decoded video frame: " + (err && err.message ? err.message : err));
+        }
+        var data = new Uint8Array(buffer);
+        var rect = frame.visibleRect || {x: 0, y: 0, width: frame.codedWidth, height: frame.codedHeight};
+        var x = rect.x || 0;
+        var y = rect.y || 0;
+        var width = rect.width | 0;
+        var height = rect.height | 0;
+        var plane = layout && layout[0] ? layout[0] : {offset: 0, stride: frame.codedWidth};
+        var stride = plane.stride || frame.codedWidth;
+        var start = (plane.offset || 0) + y * stride + x;
+
+        if (format === "I420" || format === "I422" || format === "I444" ||
+            format === "I420A" || format === "NV12" || format === "NV21") {
+            return {data: data, width: width, height: height, stride: stride, start: start};
+        }
+        if (format === "RGBA" || format === "RGBX" || format === "BGRA" || format === "BGRX") {
+            var luma = new Uint8Array(width * height);
+            var bgr = format.charAt(0) === "B";
+            for (var row = 0; row < height; row++) {
+                for (var col = 0; col < width; col++) {
+                    var at = start + row * stride + col * 4;
+                    var r = bgr ? data[at + 2] : data[at];
+                    var g = data[at + 1];
+                    var b = bgr ? data[at] : data[at + 2];
+                    luma[row * width + col] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+                }
+            }
+            return {data: luma, width: width, height: height, stride: width, start: 0};
+        }
+        fail("This browser decoded the video to " + (format || "an unknown") +
+            " pixels; Stegpy's video extractor needs a YUV or RGB frame.");
+    }
+
+    async function stegpyVideoExtract(input, password) {
+        if (typeof VideoDecoder !== "function" || typeof EncodedVideoChunk !== "function") {
+            fail("Stegpy's video carrier needs the browser's WebCodecs VideoDecoder (Chromium supports it); this browser does not provide it. Use stegpy itself for this carrier.");
+        }
+        var video = stegpyVideoParseMp4(input);
+        var config = {codec: video.codec, description: video.description};
+        var support = null;
+        try {
+            support = await VideoDecoder.isConfigSupported(config);
+        } catch (err) {
+            support = null;
+        }
+        if (!support || !support.supported) {
+            fail("This browser cannot decode the MP4's " + video.codec +
+                " video. Stegpy's video extractor needs H.264 WebCodecs support.");
+        }
+
+        var pass = password == null ? "" : String(password);
+        var message = [];
+        var done = false;
+        var decodeError = null;
+        var repeated = 0;
+        var repeatedCount = 0;
+        var byteValue = 0;
+        var bitCount = 0;
+
+        function acceptByte(value) {
+            message.push(value);
+            if (!pass && message.length === 6) {
+                var magic = "";
+                for (var i = 0; i < 6; i++) magic += String.fromCharCode(message[i]);
+                if (magic !== STEGPY_MAGIC) {
+                    fail("No stegpy video message was found: the frame bits do not start with \"stegv3\". Use the video stegpy wrote, and check that the carrier is not a re-encoded or trimmed copy.");
+                }
+            }
+            if (!pass && message.length >= 11) {
+                var length = readBE32(message, 6);
+                var nameLength = message[10];
+                if (length > MAX_OUTPUT) fail("The stegpy video payload is larger than this page will decode.");
+                var total = 11 + nameLength + length;
+                if (total > MAX_OUTPUT + 4096) fail("The stegpy video payload is larger than this page will decode.");
+                if (message.length >= total) done = true;
+            }
+            if (pass && message.length >= 16 + 73) {
+                var equals = message.indexOf(0x3d, 16);
+                if (equals >= 0 && (message.length - 16) % 4 === 0) done = true;
+            }
+            if (message.length > MAX_OUTPUT + 4096) {
+                fail("The stegpy video payload is larger than this page will decode.");
+            }
+        }
+
+        function acceptBit(bit) {
+            repeated += bit;
+            repeatedCount++;
+            if (repeatedCount < 9) return;
+            var value = repeated > 4 ? 1 : 0;
+            repeated = 0;
+            repeatedCount = 0;
+            byteValue = (byteValue << 1) | value;
+            bitCount++;
+            if (bitCount === 8) {
+                acceptByte(byteValue);
+                byteValue = 0;
+                bitCount = 0;
+            }
+        }
+
+        var decoder = null;
+        var chain = Promise.resolve();
+        decoder = new VideoDecoder({
+            output: function (frame) {
+                if (done) {
+                    frame.close();
+                    return;
+                }
+                chain = chain.then(async function () {
+                    if (done) {
+                        frame.close();
+                        return;
+                    }
+                    try {
+                        var luma = await stegpyVideoFrameLuma(frame);
+                        if (!decodeError && !done) {
+                            var bits = stegpyVideoLumaBits(luma.data, luma.width, luma.height, luma.stride, luma.start);
+                            for (var i = 0; i < bits.length && !done; i++) acceptBit(bits[i]);
+                        }
+                    } catch (err) {
+                        decodeError = err;
+                    } finally {
+                        frame.close();
+                    }
+                });
+            },
+            error: function (err) {
+                decodeError = err;
+            }
+        });
+        try {
+            decoder.configure(config);
+        } catch (err) {
+            fail("Could not configure the browser's video decoder: " + (err && err.message ? err.message : err));
+        }
+
+        try {
+            for (var i = 0; i < video.samples.length; i++) {
+                var sample = video.samples[i];
+                decoder.decode(new EncodedVideoChunk({
+                    type: sample.key ? "key" : "delta",
+                    timestamp: sample.index,
+                    duration: sample.duration,
+                    data: video.bytes.subarray(sample.offset, sample.offset + sample.size)
+                }));
+                if (done) break;
+            }
+            if (!done) await decoder.flush();
+        } catch (err) {
+            decodeError = err;
+        }
+        if (decoder.state !== "closed") decoder.close();
+        await chain.catch(function (err) { decodeError = err; });
+        if (decodeError) {
+            fail("Could not decode the video frames: " + (decodeError.message || decodeError));
+        }
+        if (!message.length) {
+            fail("No stegpy video message was found in this carrier's frame data.");
+        }
+        return stegpyOpenMessage(Uint8Array.from(message), pass);
+    }
+
     async function stegpyExtract(input, carrierArg, password) {
         var bytes = toBytes(input);
         var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
@@ -8143,24 +8590,31 @@ var CF_STEGO = (function () {
         var isWebp = bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WEBP";
         var isBmp = bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
         var isGif = bytes.length > 4 && wavFourCC(bytes, 0) === "GIF8";
+        var isMp4 = bytes.length > 12 && wavFourCC(bytes, 4) === "ftyp";
 
         if (carrier === "AUTO") {
-            if (isPng) carrier = "PNG";
+            if (isMp4) carrier = "VIDEO";
+            else if (isPng) carrier = "PNG";
             else if (isJpeg) carrier = "JPEG";
             else if (isWav) carrier = "WAV";
             else if (isWebp) carrier = "WEBP";
             else if (isBmp) carrier = "BMP";
             else if (isGif) carrier = "GIF";
-            else fail("Stegpy Extract needs a PNG, BMP, WebP, WAV or JPEG carrier (this file is none of them).");
+            else fail("Stegpy Extract needs a PNG, BMP, WebP, WAV, JPEG or stegpy video carrier (this file is none of them).");
         }
         if (carrier === "WAVE") carrier = "WAV";
-        if (carrier !== "PNG" && carrier !== "BMP" && carrier !== "WEBP" && carrier !== "WAV" && carrier !== "JPEG" && carrier !== "GIF") {
-            fail("Choose Auto, PNG, BMP, WebP, WAV or JPEG as the stegpy carrier type.");
+        if (carrier !== "PNG" && carrier !== "BMP" && carrier !== "WEBP" && carrier !== "WAV" && carrier !== "JPEG" && carrier !== "GIF" && carrier !== "VIDEO") {
+            fail("Choose Auto, PNG, BMP, WebP, WAV, JPEG or Video as the stegpy carrier type.");
+        }
+        var pass = password == null ? "" : String(password);
+        if (carrier === "VIDEO") {
+            if (!isMp4) fail("Stegpy Extract was set to Video, but this file is not an MP4 or MOV container.");
+            var videoResult = await stegpyVideoExtract(bytes, pass);
+            return toNamedFile(videoResult.data, videoResult.fileName, "stegpy-video.bin");
         }
         if (carrier === "GIF") {
             fail("stegpy's GIF carriers keep the message in palette indices, which the browser's RGBA decode does not expose. Convert the GIF to PNG without changing its colours, or use stegpy itself for that carrier.");
         }
-        var pass = password == null ? "" : String(password);
 
         if (carrier === "JPEG") {
             if (!isJpeg) fail("Stegpy Extract was set to JPEG, but this file is not a JPEG.");
@@ -9927,6 +10381,8 @@ var CF_STEGO = (function () {
         apeDecode: cfApeDecode,
         extractStegpy: stegpyExtract,
         stegpyExtract: stegpyExtract,
+        stegpyVideoParseMp4: stegpyVideoParseMp4,
+        stegpyVideoLumaBits: stegpyVideoLumaBits,
         stegpyFromJpeg: stegpyFromJpeg,
         stegpyJpegValues: stegpyJpegValues,
         stegpyDecodeFixed: stegpyDecodeFixed,

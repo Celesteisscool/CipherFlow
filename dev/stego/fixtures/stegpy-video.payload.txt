@@ -1,0 +1,1 @@
+stegpy video fixture: decoded frame DCT.

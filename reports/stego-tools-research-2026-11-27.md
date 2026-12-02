@@ -1,9 +1,13 @@
 # Steganography tool candidates for CipherFlow — feasibility research
 
 Date: 2026-11-27
-Updated: 2026-11-30
+Updated: 2026-12-01
 Status: research plus implementation status. All shipped operations are
 **extraction-only**; CipherFlow does not hide data.
+
+> **2026-12-01 update:** JSteg-Shell extraction shipped in 1.0.4.5 as
+> `JSteg-Shell Extract`. The JSteg note below records the earlier state; see
+> [the live shortlist](stego-tools-candidates.md) for current status.
 Scope: which stego tools are now in the **Steganography** category, how they
 were built, and what is still missing.
 
@@ -70,8 +74,8 @@ Two constraints still shape new work:
 - JPEG DCT carrier; no password. Five bits give the length-field width, then the
   length, then the file bytes.
 - Reuses the existing coefficient scan. One op, one fixture.
-- JSteg-Shell's filename and RC4-40 layer is deliberately **not** implemented;
-  the description says so.
+- JSteg-Shell's filename and RC4-40 layer is now handled by the separate
+  `JSteg-Shell Extract` operation added in 1.0.4.5; see the live shortlist.
 
 ### 2.2 SNOW — DONE
 - Text carrier; trailing whitespace groups of up to seven spaces carry three

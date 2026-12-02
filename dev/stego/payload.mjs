@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
 
 export function allOps() {
     return ops;
@@ -36,6 +36,7 @@ export function renderModule(options = {}) {
 // Self-test hook: never present unless dev/stego/selftest.mjs asks for it.
 self.CipherFlowStegoTest = {
     hstego: CF_HSTEGO,
+    stegxDelta: CF_STEGX,
     mp3stego: CF_MP3STEGO,
     jpegCoefficients: cfDecodeJpegCoefficients,
     md5: CF_STEGO.md5,
@@ -124,6 +125,8 @@ self.CipherFlowStegoTest = {
     silentEyeJpegStegoTable: CF_STEGO.silentEyeJpegStegoTable,
     silentEyeJpegFromRgba: CF_STEGO.silentEyeJpegFromRgba,
     stegpyExtract: CF_STEGO.stegpyExtract,
+    stegpyVideoParseMp4: CF_STEGO.stegpyVideoParseMp4,
+    stegpyVideoLumaBits: CF_STEGO.stegpyVideoLumaBits,
     stegpyFromJpeg: CF_STEGO.stegpyFromJpeg,
     stegpyJpegValues: CF_STEGO.stegpyJpegValues,
     stegpyDecodeFixed: CF_STEGO.stegpyDecodeFixed,

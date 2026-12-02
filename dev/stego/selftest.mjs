@@ -1567,6 +1567,52 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("Stegpy Extract", fs.readFileSync(new URL("stegpy.wav", fixtureDir)), ["PNG", ""]));
     await throws("stegpy rejects a truncated WAV",
         () => runOp("Stegpy Extract", Buffer.from("RIFF\0\0\0\0WAVEfmt ", "latin1"), ["WAV", ""]));
+
+    // The video path needs WebCodecs, which Node does not provide. Check the
+    // MP4 demux and the DCT sign here; the browser test decodes the fixtures.
+    const videoCarrier = fs.readFileSync(new URL("stegpy-video.mp4", fixtureDir));
+    const video = T.stegpyVideoParseMp4(videoCarrier);
+    check("stegpy video demuxes the vendor MP4",
+        video.width === 320 && video.height === 240 && video.codec === "avc1.64000c" &&
+            video.samples.length === 24 && video.samples[0].key === true,
+        JSON.stringify({width: video.width, height: video.height, codec: video.codec, samples: video.samples.length}));
+    check("stegpy video keeps the first sample's NAL offset",
+        video.samples[0].offset === 1138 && video.samples[0].size === 9324,
+        JSON.stringify(video.samples[0]));
+    check("stegpy video finds the first keyframe and a delta sample",
+        video.samples[0].key && !video.samples[1].key,
+        JSON.stringify(video.samples.slice(0, 2)));
+    await throws("stegpy video rejects a non-MP4 carrier",
+        () => T.stegpyVideoParseMp4(Buffer.from("not a video")));
+    await throws("stegpy video rejects a truncated MP4",
+        () => T.stegpyVideoParseMp4(videoCarrier.subarray(0, 200)));
+
+    // Build two blocks from the DCT basis directly: one with (1,2) above
+    // (2,1), one with the opposite sign. The extractor must return 1, 0.
+    const dct = Array.from({length: 8}, (_, u) => Array.from({length: 8}, (_, x) =>
+        (u === 0 ? Math.sqrt(1 / 8) : Math.sqrt(2 / 8)) * Math.cos(Math.PI * (2 * x + 1) * u / 16)));
+    function blockFor(first, second) {
+        const c = Array.from({length: 8}, () => Array(8).fill(0));
+        c[1][2] = first; c[2][1] = second;
+        const block = [];
+        for (let y = 0; y < 8; y++) {
+            block[y] = [];
+            for (let x = 0; x < 8; x++) {
+                let value = 0;
+                for (let u = 0; u < 8; u++) for (let v = 0; v < 8; v++) value += dct[u][y] * c[u][v] * dct[v][x];
+                block[y][x] = Math.max(0, Math.min(255, Math.round(value + 128)));
+            }
+        }
+        return block;
+    }
+    const luma = new Uint8Array(16 * 8);
+    for (const [offset, first, second] of [[0, 10, -10], [8, -10, 10]]) {
+        const block = blockFor(first, second);
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) luma[y * 16 + offset + x] = block[y][x];
+    }
+    check("stegpy video reads the two luminance DCT coefficient signs",
+        Array.from(T.stegpyVideoLumaBits(luma, 16, 8, 16, 0)).join("") === "10",
+        Array.from(T.stegpyVideoLumaBits(luma, 16, 8, 16, 0)).join(""));
 }
 
 /* --------------------------------------------------------------- StegoSuite */
@@ -1773,6 +1819,73 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["MP3", "stegx-wav-pass"]));
     await throws("StegX rejects the FLV reader on an AVI carrier",
         () => runOp("StegX Extract", avi, ["FLV", "stegx-avi-pass"]));
+}
+
+/* ------------------------------------------------ StegX (Delta-Sec) */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "StegX (Delta-Sec) Extract");
+    check("StegX (Delta-Sec) has v2/v3, RGB/RGBA/L, KDF, matrix, dual-cipher, codec, tar and legacy fixtures",
+        fixtures.length >= 13 &&
+            fixtures.some(f => f.id === "stegx-delta-v2") &&
+            fixtures.some(f => f.id === "stegx-delta-rgba") &&
+            fixtures.some(f => f.id === "stegx-delta-l") &&
+            fixtures.some(f => f.id === "stegx-delta-fast") &&
+            fixtures.some(f => f.id === "stegx-delta-matrix") &&
+            fixtures.some(f => f.id === "stegx-delta-dual") &&
+            fixtures.some(f => f.id === "stegx-delta-brotli") &&
+            fixtures.some(f => f.id === "stegx-delta-zstd") &&
+            fixtures.some(f => f.id === "stegx-delta-bz2") &&
+            fixtures.some(f => f.id === "stegx-delta-none") &&
+            fixtures.some(f => f.id === "stegx-delta-adaptive") &&
+            fixtures.some(f => f.id === "stegx-delta-split") &&
+            fixtures.some(f => f.id === "stegx-delta-decoy") &&
+            fixtures.some(f => f.id === "stegx-delta-tar") &&
+            fixtures.some(f => f.id === "stegx-delta-legacy"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        if (fixture.id === "stegx-delta-tar") continue;
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const got = await runOpFile(fixture.operation, carrier, fixture.values);
+            check(`${fixture.id} · ${fixture.tool}`,
+                got.name === (fixture.storedName || fixture.payload.split("/").pop()) && got.bytes.equals(expected),
+                `${JSON.stringify(got.name)} (${got.bytes.length} B)`);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    try {
+        const files = await T.stegxDelta.extract(
+            fs.readFileSync(new URL("stegx-delta-tar.png", fixtureDir)), "stegx-pass", false);
+        const one = fs.readFileSync(new URL("stegx-delta-bundle-one.txt", fixtureDir));
+        const two = fs.readFileSync(new URL("stegx-delta-bundle-two.txt", fixtureDir));
+        check("StegX (Delta-Sec) lists every tar bundle member",
+            files.length === 2 &&
+                files[0].name === "stegx-bundle-one.txt" && Buffer.from(files[0].bytes).equals(one) &&
+                files[1].name === "stegx-bundle-two.txt" && Buffer.from(files[1].bytes).equals(two),
+            JSON.stringify(files.map(f => f.name)));
+    } catch (err) {
+        report("StegX (Delta-Sec) tar bundle", String(err && err.message ? err.message : err));
+    }
+    try {
+        const files = await T.stegxDelta.extract(
+            fs.readFileSync(new URL("stegx-delta-decoy.png", fixtureDir)), "decoy-pass", false);
+        check("StegX (Delta-Sec) opens the decoy half with the decoy password",
+            files.length === 1 && files[0].name === "decoy.txt" &&
+                Buffer.from(files[0].bytes).equals(fs.readFileSync(new URL("stegx-delta-decoy.txt", fixtureDir))),
+            JSON.stringify(files.map(f => f.name)));
+    } catch (err) {
+        report("StegX (Delta-Sec) decoy half", String(err && err.message ? err.message : err));
+    }
+    await throws("StegX (Delta-Sec) rejects the wrong password",
+        () => runOpFile("StegX (Delta-Sec) Extract", fs.readFileSync(new URL("stegx-delta-rgb.png", fixtureDir)), ["wrong-stegx-delta-pass", false]));
+    await throws("StegX (Delta-Sec) rejects a plain PNG",
+        () => runOpFile("StegX (Delta-Sec) Extract", fs.readFileSync(new URL("stegify.png", fixtureDir)), ["stegx-pass", false]));
+    await throws("StegX (Delta-Sec) needs the legacy toggle for a v1 carrier",
+        () => runOpFile("StegX (Delta-Sec) Extract", fs.readFileSync(new URL("stegx-delta-legacy.png", fixtureDir)), ["stegx-pass", false]));
 }
 
 /* --------------------------------------------------------------- MobiStego */

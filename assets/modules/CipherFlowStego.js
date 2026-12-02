@@ -8530,6 +8530,65 @@ var CF_STEGO = (function () {
         return utf8Decode(Uint8Array.from(output));
     }
 
+    /* --------------------------------------------------------------- zwsp-steg
+     * zwsp-steg 1.0.1 (Pascal Severin, Apache-2.0) maps each UTF-16 code unit
+     * to a fixed number of base-N digits: 11 base-3 digits with U+200B/U+200C/
+     * U+200D, or 7 base-5 digits with U+200E/U+200F added in full mode.
+     * Decoding concatenates every alphabet character in the input, ignores all
+     * other characters (a visible cover can surround the stream), and converts
+     * each group back with String.fromCharCode. There is no header, length,
+     * terminator, password or checksum.
+     */
+    var ZWSPSTEG_3 = ["\u200b", "\u200c", "\u200d"];
+    var ZWSPSTEG_5 = ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f"];
+
+    function zwspStegDigits(input, full) {
+        var alphabet = full ? ZWSPSTEG_5 : ZWSPSTEG_3;
+        var text = input == null ? "" : String(input);
+        var digits = "";
+        for (var i = 0; i < text.length; i++) {
+            var index = alphabet.indexOf(text.charAt(i));
+            if (index >= 0) digits += index;
+        }
+        return digits;
+    }
+
+    function zwspStegMode(input, mode) {
+        var name = String(mode == null ? "Auto" : mode);
+        if (/3-symbol|ZWSP/i.test(name)) return "3";
+        if (/5-symbol|full/i.test(name)) return "5";
+        var text = input == null ? "" : String(input);
+        var three = zwspStegDigits(text, false).length;
+        var five = zwspStegDigits(text, true).length;
+        if (three === 0 && five === 0) {
+            fail("No zwsp-steg zero-width characters were found. Paste the carrier text exactly as the tool produced it; trimming or re-encoding can remove them.");
+        }
+        if (/[\u200e\u200f]/.test(text)) return "5";
+        if (three % 11 !== 0 && five % 7 === 0) return "5";
+        return "3";
+    }
+
+    function zwspStegDecode(input, full) {
+        var digits = zwspStegDigits(input, full);
+        var padding = full ? 7 : 11;
+        var base = full ? 5 : 3;
+        if (!digits.length) {
+            fail("No zwsp-steg zero-width characters were found. Paste the carrier text exactly as the tool produced it; trimming or re-encoding can remove them.");
+        }
+        if (digits.length % padding !== 0) {
+            fail("This zero-width stream is not a whole number of zwsp-steg code units. Check the Mode setting: the 3-symbol alphabet uses 11 digits per character and the full alphabet uses 7.");
+        }
+        var out = "";
+        for (var i = 0; i < digits.length; i += padding) {
+            out += String.fromCharCode(parseInt(digits.slice(i, i + padding), base));
+        }
+        return out;
+    }
+
+    function extractZwspSteg(input, mode) {
+        return zwspStegDecode(input, zwspStegMode(input, mode) === "5");
+    }
+
     /* --------------------------------------------------------------- WavSteg
      * stego-lsb 1.7.4's WavSteg hides payload bytes in the least-significant
      * bits of the interleaved PCM samples. Its bit reader walks each sample's
@@ -12141,6 +12200,9 @@ var CF_STEGO = (function () {
         stegpyFernetOpen: stegpyFernetOpen,
         stegpyBase64UrlDecode: stegpyBase64UrlDecode,
         extractSnow: snowExtract,
+        extractZwspSteg: extractZwspSteg,
+        zwspStegMode: zwspStegMode,
+        zwspStegDecode: zwspStegDecode,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
         outguessFromJpeg: outguessFromJpeg,
@@ -14590,6 +14652,17 @@ var CF_SPECS = [
         outputType: "string",
         run: function (input, args) {
             return CF_STEGO.extractSnow(input, args[0] == null ? "" : args[0], Boolean(args[1]));
+        }
+    },
+    {
+        name: "zwsp-steg Extract",
+        group: "Steganography",
+        description: "Extracts text hidden by zwsp-steg 1.0.1, Pascal Severin's zero-width-space npm package. It maps each UTF-16 code unit to a fixed run of invisible characters: 11 base-3 digits using U+200B, U+200C and U+200D, or 7 base-5 digits in full mode with U+200E and U+200F added. Decoding joins every alphabet character in the input and ignores the visible cover, so paste the whole carrier text. There is no password, header, length field, terminator or checksum. Auto selects full mode when U+200E or U+200F is present and otherwise the 3-symbol alphabet; choose the mode explicitly if a full-mode carrier happens to use only the three shared characters. Trimming, reflowing or re-encoding the text can drop the invisible characters. The result is text: zwsp-steg encodes UTF-16 code units, not arbitrary binary files.",
+        args: [{"name":"Mode","type":"option","value":["Auto","3-symbol (ZWSP)","5-symbol (full)"],"defaultIndex":0}],
+        inputType: "string",
+        outputType: "string",
+        run: function (input, args) {
+            return CF_STEGO.extractZwspSteg(input, args[0] == null ? "Auto" : args[0]);
         }
     },
     {

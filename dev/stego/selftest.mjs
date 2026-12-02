@@ -9,7 +9,8 @@
  * JPEG hidden by the reference jphide from the original JPHS package when
  * /tmp/jphs-ref is present, over the JSteg fixture written by Upham's own
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
- * carriers written by SNOW 20130616 itself, over WAVs written by
+ * carriers written by SNOW 20130616 itself, over 3-symbol and full text
+ * carriers written by the zwsp-steg 1.0.1 npm package, over WAVs written by
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
@@ -740,6 +741,42 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("SNOW Extract", fs.readFileSync(new URL("snow-cover.txt", fixtureDir)), ["", false]));
     await throws("SNOW rejects a group of more than seven spaces",
         () => runOp("SNOW Extract", "text\t        \n", ["", false]));
+}
+
+/* --------------------------------------------------------------- zwsp-steg */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "zwsp-steg Extract");
+    check("zwsp-steg fixtures cover the 3-symbol and full alphabets",
+        fixtures.some(f => f.id === "zwsp-steg-3") && fixtures.some(f => f.id === "zwsp-steg-5"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir), "utf8");
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir), "utf8");
+            const got = await runOp(fixture.operation, carrier, fixture.values);
+            check(`${fixture.id} · ${fixture.tool}`, got === expected,
+                `got ${JSON.stringify(got.slice(0, 100))}`);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const fullFixture = fixtures.find(f => f.id === "zwsp-steg-5");
+    if (fullFixture) {
+        try {
+            const carrier = fs.readFileSync(new URL(fullFixture.carrier, fixtureDir), "utf8");
+            const expected = fs.readFileSync(new URL(fullFixture.payload, fixtureDir), "utf8");
+            check("zwsp-steg Auto selects full mode from U+200E/U+200F",
+                await runOp("zwsp-steg Extract", carrier, ["Auto"]) === expected);
+        } catch (err) {
+            report("zwsp-steg Auto selects full mode from U+200E/U+200F", String(err && err.message ? err.message : err));
+        }
+    }
+    await throws("zwsp-steg rejects text with no zero-width characters",
+        () => runOp("zwsp-steg Extract", "plain text", ["Auto"]));
+    await throws("zwsp-steg rejects a truncated stream",
+        () => T.zwspStegDecode("\u200b\u200c", false));
 }
 
 /* -------------------------------------------------------------- HiddenWave */

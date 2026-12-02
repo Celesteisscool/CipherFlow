@@ -478,6 +478,36 @@
       "verified": "./snow -Q -C -p snow-pass snow-ascii.txt verify.txt (byte-for-byte match with snow-ascii.payload.txt)"
     },
     {
+      "id": "zwsp-steg-3",
+      "operation": "zwsp-steg Extract",
+      "values": [
+        "3-symbol (ZWSP)"
+      ],
+      "carrier": "zwsp-steg-3.txt",
+      "payload": "zwsp-steg.payload.txt",
+      "mime": "text/plain",
+      "tool": "zwsp-steg 1.0.1 (Pascal Severin, offdev; Apache-2.0 npm package)",
+      "cover": "The old lighthouse keeper polished the brass lens every evening while the gulls wheeled above the quiet harbour. (visible cover, harness-added; the invisible stream after it is vendor-encoded)",
+      "command": "npm pack zwsp-steg@1.0.1 && tar -xzf zwsp-steg-1.0.1.tgz; node -e \"const z=require('./package');const fs=require('fs');const p=fs.readFileSync('zwsp-steg.payload.txt','utf8');fs.writeFileSync('zwsp-steg-3.txt','The old lighthouse keeper polished the brass lens every evening while the gulls wheeled above the quiet harbour. '+z.encode(p,z.MODE_ZWSP)+'\\n')\"",
+      "verified": "node -e \"const z=require('./package');const fs=require('fs');const c=fs.readFileSync('zwsp-steg-3.txt','utf8');if(z.decode(c,z.MODE_ZWSP)!==fs.readFileSync('zwsp-steg.payload.txt','utf8'))throw Error('mismatch');console.log('match')\"",
+      "also": "The stream uses only U+200B/U+200C/U+200D, so Auto selects the 3-symbol alphabet."
+    },
+    {
+      "id": "zwsp-steg-5",
+      "operation": "zwsp-steg Extract",
+      "values": [
+        "5-symbol (full)"
+      ],
+      "carrier": "zwsp-steg-5.txt",
+      "payload": "zwsp-steg.payload.txt",
+      "mime": "text/plain",
+      "tool": "zwsp-steg 1.0.1 (Pascal Severin, offdev; Apache-2.0 npm package)",
+      "cover": "The old lighthouse keeper polished the brass lens every evening while the gulls wheeled above the quiet harbour. (visible cover, harness-added; the invisible stream after it is vendor-encoded)",
+      "command": "npm pack zwsp-steg@1.0.1 && tar -xzf zwsp-steg-1.0.1.tgz; node -e \"const z=require('./package');const fs=require('fs');const p=fs.readFileSync('zwsp-steg.payload.txt','utf8');fs.writeFileSync('zwsp-steg-5.txt','The old lighthouse keeper polished the brass lens every evening while the gulls wheeled above the quiet harbour. '+z.encode(p,z.MODE_FULL)+'\\n')\"",
+      "verified": "node -e \"const z=require('./package');const fs=require('fs');const c=fs.readFileSync('zwsp-steg-5.txt','utf8');if(z.decode(c,z.MODE_FULL)!==fs.readFileSync('zwsp-steg.payload.txt','utf8'))throw Error('mismatch');console.log('match')\"",
+      "also": "The stream contains 23 U+200E and 72 U+200F marks, so Auto selects the full alphabet; the fixture passes 5-symbol (full) explicitly."
+    },
+    {
       "id": "wavsteg-8-mono",
       "operation": "WavSteg Extract",
       "values": [

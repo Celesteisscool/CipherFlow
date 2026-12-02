@@ -128,6 +128,19 @@ export const ops = [
         }
     },
     {
+        name: "zwsp-steg Extract",
+        group: "Steganography",
+        description: "Extracts text hidden by zwsp-steg 1.0.1, Pascal Severin's zero-width-space npm package. It maps each UTF-16 code unit to a fixed run of invisible characters: 11 base-3 digits using U+200B, U+200C and U+200D, or 7 base-5 digits in full mode with U+200E and U+200F added. Decoding joins every alphabet character in the input and ignores the visible cover, so paste the whole carrier text. There is no password, header, length field, terminator or checksum. Auto selects full mode when U+200E or U+200F is present and otherwise the 3-symbol alphabet; choose the mode explicitly if a full-mode carrier happens to use only the three shared characters. Trimming, reflowing or re-encoding the text can drop the invisible characters. The result is text: zwsp-steg encodes UTF-16 code units, not arbitrary binary files.",
+        args: [
+            {name: "Mode", type: "option", value: ["Auto", "3-symbol (ZWSP)", "5-symbol (full)"], defaultIndex: 0}
+        ],
+        inputType: "string",
+        outputType: "string",
+        run: function (input, args) {
+            return CF_STEGO.extractZwspSteg(input, args[0] == null ? "Auto" : args[0]);
+        }
+    },
+    {
         name: "StegFS Extract",
         group: "Steganography",
         description: "Extracts one hidden file from a StegFS volume image. StegFS is a FUSE steganographic filesystem that stores each file's encrypted blocks in the free space of a volume; there is no visible directory listing. Attach the volume image, then give the file's path inside it (for example /notes.txt or /docs/notes.txt) and the password used when it was stored. The node derives the inode locations from the path and name, tries each of the volume's copies, decrypts the AES-256-CBC blocks and verifies their SHA-256 checksums. It reads the released 2015.08 format and the current 202X.XX format, with the default AES-256 (RIJNDAEL256), CBC and SHA-256 settings. Volumes made with a different cipher, mode or hash are reported, not guessed. The recovered file keeps the name from its path.",

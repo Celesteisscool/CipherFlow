@@ -89,6 +89,7 @@ const STEGO_LAB_FIXTURES = {
     "SilentEye Extract": "silenteye-wav8",
     "Stegpy Extract": "stegpy-jpeg",
     "SNOW Extract": "snow-ascii",
+    "zwsp-steg Extract": "zwsp-steg-3",
     "StegFS Extract": "stegfs-gallery",
     "OutGuess Extract": "outguess-04-default",
     "StegoShare Extract": "stegoshare-set",

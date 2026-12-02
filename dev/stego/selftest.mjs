@@ -12,7 +12,8 @@
  * carriers written by SNOW 20130616 itself, over 3-symbol and full text
  * carriers written by the zwsp-steg 1.0.1 npm package, over the text carrier
  * written by geezee's Steg 1.0, over the PDF carrier written by aagallag's
- * PDFStego, over WAVs written by
+ * PDFStego, over PDFs written by pdf_hide's original, improved and custom-range
+ * modes, over WAVs written by
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
@@ -833,6 +834,60 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("PDFStego Extract",
             Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"),
             ["pdfstego-pass"]));
+}
+
+/* --------------------------------------------------------------- pdf_hide */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "pdf_hide Extract");
+    check("pdf_hide has default, improved and custom-range carriers",
+        fixtures.some(f => f.id === "pdfhide") &&
+            fixtures.some(f => f.id === "pdfhide-improved") &&
+            fixtures.some(f => f.id === "pdfhide-custom-range"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            const wrong = fixture.values.slice();
+            wrong[0] = "wrong-pdf-hide-pass";
+            await wrongSecret(`${fixture.id} does not reveal the payload with a wrong key`,
+                () => runOp(fixture.operation, carrier, wrong), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    {
+        // CPython 3.14: [random.Random(k).random() for _ in range(8)]
+        const expected = [
+            0.2807114156368399, 0.2676609638894464, 0.655555125306274,
+            0.8873191948863154, 0.09983198919042746, 0.42374282465127733,
+            0.7648337759214012, 0.6633602311258872
+        ];
+        const prng = await T.pdfHidePythonRandom("browser-pdf-hide-pass");
+        const got = expected.map(() => prng.random());
+        check("pdf_hide reproduces Python random.Random(str)",
+            got.every((value, i) => value === expected[i]), JSON.stringify(got));
+        const unicodeExpected = [
+            0.3161450824789953, 0.8799216776948924, 0.30959477294755033,
+            0.7886133598324562, 0.3357434222152216, 0.5046115164400159
+        ];
+        const unicodePrng = await T.pdfHidePythonRandom("café");
+        const unicodeGot = unicodeExpected.map(() => unicodePrng.random());
+        check("pdf_hide seeds Python random from UTF-8",
+            unicodeGot.every((value, i) => value === unicodeExpected[i]), JSON.stringify(unicodeGot));
+    }
+    await throws("pdf_hide rejects a non-PDF carrier",
+        () => runOp("pdf_hide Extract", Buffer.from("not a PDF"), ["browser-pdf-hide-pass", "4", 0.1, false, false]));
+    await throws("pdf_hide rejects a PDF with no TJ arrays",
+        () => runOp("pdf_hide Extract",
+            Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"),
+            ["browser-pdf-hide-pass", "4", 0.1, false, false]));
+    const defaultCarrier = fs.readFileSync(new URL("pdfhide.pdf", fixtureDir));
+    await throws("pdf_hide rejects a default carrier with Improvements enabled",
+        () => runOp("pdf_hide Extract", defaultCarrier, ["browser-pdf-hide-pass", "4", 0.1, true, false]));
 }
 
 /* -------------------------------------------------------------- HiddenWave */
@@ -1718,6 +1773,32 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["MP3", "stegx-wav-pass"]));
     await throws("StegX rejects the FLV reader on an AVI carrier",
         () => runOp("StegX Extract", avi, ["FLV", "stegx-avi-pass"]));
+}
+
+/* --------------------------------------------------------------- MobiStego */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "MobiStego Extract");
+    check("MobiStego has vendor fixtures", fixtures.length >= 3, JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir), "utf8");
+            const got = await runOp(fixture.operation, carrier, fixture.values);
+            check(`${fixture.id} · ${fixture.tool}`, got === expected, JSON.stringify(got));
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const plain = fs.readFileSync(new URL("mobistego.png", fixtureDir));
+    const encrypted = fs.readFileSync(new URL("mobistego-password.png", fixtureDir));
+    await throws("MobiStego rejects an image with no markers",
+        () => runOp("MobiStego Extract", fs.readFileSync(new URL("stegify.png", fixtureDir)), [""]));
+    await throws("MobiStego rejects the wrong password",
+        () => runOp("MobiStego Extract", encrypted, ["wrong-mobistego-pass"]));
+    await throws("MobiStego rejects a password on a plaintext carrier",
+        () => runOp("MobiStego Extract", plain, ["mobistego-pass"]));
 }
 
 /* ---------------------------------------------------- stored filenames */

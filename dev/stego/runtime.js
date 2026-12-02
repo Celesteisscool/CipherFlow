@@ -41,6 +41,8 @@
  *              optional HMAC-SHA256, keyed by PBKDF2-HMAC-SHA512.
  *   PDFStego   aagallag's AES-128-GCM PDF text carrier: base64 in a PDF
  *              literal or hex string, keyed by PBKDF2-HMAC-SHA1.
+ *   pdf_hide   Nicolas Canceill's TJ-kerning carrier: SHA-1 numerals,
+ *              logistic/Python-random selection, CheckStr and FlagStr.
  *   WavSteg    stego-lsb 1.7.4's headerless PCM layout: the low bits of the
  *              interleaved little-endian samples, MSB first, with the -n and
  *              -b settings supplied by the caller.
@@ -66,7 +68,8 @@
  * lsb/generators.py), wbStego4open 4.3 (BMPReplace.pas, ASCIIInsert.pas,
  * ASCIIReplace.pas, PDFInsert.pas and DataFile.pas), StegCloak 1.1.1
  * (message.js, compact.js, encrypt.js and util.js), LZUTF8 0.5.5's
- * Decompressor, and aagallag's PDFStego (stegolib.cpp, pdfstego.cpp).
+ * Decompressor, aagallag's PDFStego (stegolib.cpp, pdfstego.cpp), and
+ * Nicolas Canceill's PDF HIDE 0.0 (pdf_algo.py, encoding.py, chaos.py).
  */
 var CF_STEGO = (function () {
     "use strict";
@@ -5941,6 +5944,296 @@ var CF_STEGO = (function () {
         fail("No PDFStego payload could be decrypted. Check the password, and use the PDF exactly as PDFStego wrote it; GCM rejects a wrong key or an altered payload.");
     }
 
+    /* --------------------------------------------------------------- pdf_hide
+     * Nicolas Canceill's PDF HIDE 0.0 hides n-bit numerals in the numeric
+     * operands of a content stream's TJ kerning arrays. After qpdf rewrites the
+     * PDF in QDF mode, the encoder walks every line holding a TJ array. With the
+     * original algorithm it seeds a logistic map from SHA-1(key) and only uses
+     * values that are non-zero and at most 2^nbits; values below the redundancy
+     * threshold are skipped. The first 20 used numerals are SHA-1(payload), the
+     * next carry the payload and the last 20 are SHA-1(key); the decoder finds
+     * that key marker, rebuilds the bits and verifies the payload hash.
+     *
+     * The -i improvement mode replaces the logistic map with Python's
+     * random.Random(key), accepts any non-zero TJ value rather than only the
+     * n-bit range, and normally shifts by zero instead of one. With
+     * --custom-range it also restricts values to the LaTeX kerning range.
+     * The key controls the sequence and marker, not encryption; a wrong key
+     * normally fails the marker search, and a wrong setting fails CheckStr.
+     */
+    var PDFHIDE_STREAM_LIMIT = 64 * 1024 * 1024;
+
+    function pdfHideDigestNums(bytes, nbits) {
+        var digest = f5Sha1(bytes);
+        var modulus = Math.pow(2, nbits);
+        var nums = [];
+        for (var i = 0; i < 20; i++) nums.push(digest[i] % modulus);
+        return nums;
+    }
+
+    function pdfHideChaotic(flagNums) {
+        var digits = "";
+        for (var i = 0; i < flagNums.length; i++) digits += String(flagNums[i]);
+        var x = parseFloat("0." + digits);
+        return {
+            next: function () {
+                x = 3.8 * x * (1 - x);
+                return x;
+            }
+        };
+    }
+
+    // Python's random.Random(str) seeds MT19937 from the UTF-8 string appended
+    // to its SHA-512 digest. Python's seed conversion is version 2, then
+    // init_by_array consumes the big-endian integer as little-endian words.
+    async function pdfHidePythonRandom(seedText) {
+        var seedBytes = utf8Encode(seedText);
+        var digest = await sha512(seedBytes);
+        var material = new Uint8Array(seedBytes.length + digest.length);
+        material.set(seedBytes, 0);
+        material.set(digest, seedBytes.length);
+        var key = [];
+        // int.from_bytes is big-endian, but init_by_array wants little-endian
+        // 32-bit words. Read each group from the end in big-endian order; the
+        // final short group at the front is a small high word, not shifted up.
+        for (var end = material.length; end > 0;) {
+            var start = Math.max(0, end - 4);
+            var word = 0;
+            for (var n = start; n < end; n++) word = (word << 8) | material[n];
+            key.push(word >>> 0);
+            end = start;
+        }
+        while (key.length && key[key.length - 1] === 0) key.pop();
+        if (!key.length) key.push(0);
+
+        var mt = new Uint32Array(624);
+        var index = 624;
+
+        function initGenrand(seed) {
+            mt[0] = seed >>> 0;
+            for (var j = 1; j < 624; j++) {
+                var previous = mt[j - 1];
+                mt[j] = (Math.imul(1812433253, previous ^ (previous >>> 30)) + j) >>> 0;
+            }
+            index = 624;
+        }
+
+        function initByArray(words) {
+            initGenrand(19650218);
+            var i = 1;
+            var j = 0;
+            var k = Math.max(624, words.length);
+            for (; k; k--) {
+                var previous = mt[i - 1];
+                mt[i] = ((mt[i] ^ Math.imul(previous ^ (previous >>> 30), 1664525)) +
+                    words[j] + j) >>> 0;
+                i++;
+                j++;
+                if (i >= 624) {
+                    mt[0] = mt[623];
+                    i = 1;
+                }
+                if (j >= words.length) j = 0;
+            }
+            for (k = 623; k; k--) {
+                previous = mt[i - 1];
+                mt[i] = ((mt[i] ^ Math.imul(previous ^ (previous >>> 30), 1566083941)) - i) >>> 0;
+                i++;
+                if (i >= 624) {
+                    mt[0] = mt[623];
+                    i = 1;
+                }
+            }
+            mt[0] = 0x80000000;
+            index = 624;
+        }
+
+        function twist() {
+            for (var i = 0; i < 624; i++) {
+                var y = (mt[i] & 0x80000000) | (mt[(i + 1) % 624] & 0x7fffffff);
+                mt[i] = (mt[(i + 397) % 624] ^ (y >>> 1) ^
+                    ((y & 1) ? 0x9908b0df : 0)) >>> 0;
+            }
+            index = 0;
+        }
+
+        function int32() {
+            if (index >= 624) twist();
+            var y = mt[index++];
+            y ^= y >>> 11;
+            y ^= (y << 7) & 0x9d2c5680;
+            y ^= (y << 15) & 0xefc60000;
+            y ^= y >>> 18;
+            return y >>> 0;
+        }
+
+        initByArray(key);
+        return {
+            random: function () {
+                var a = int32() >>> 5;
+                var b = int32() >>> 6;
+                return (a * 67108864 + b) / 9007199254740992;
+            }
+        };
+    }
+
+    function pdfHideLmgt(nbits, limit) {
+        var m = 0;
+        var n = Math.pow(2, nbits);
+        var l = Math.abs(limit);
+        while (m * n < l) m++;
+        return limit < 0 ? -(m * n) : m * n;
+    }
+
+    function pdfHideGmlt(nbits, limit) {
+        var m = 0;
+        var n = Math.pow(2, nbits);
+        var l = Math.abs(limit);
+        while (m * n < l) m++;
+        return limit < 0 ? -(m - 1) * n : (m - 1) * n;
+    }
+
+    function pdfHideInCustomRange(value, nbits) {
+        return (value <= pdfHideLmgt(nbits, -250) && value > pdfHideGmlt(nbits, -333)) ||
+            (value <= pdfHideLmgt(nbits, -334) && value > pdfHideGmlt(nbits, -450));
+    }
+
+    function pdfHideSameNums(a, b) {
+        if (!a || !b || a.length !== b.length) return false;
+        for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+
+    function pdfHideScanLines(text, onValue) {
+        var at = 0;
+        while (at <= text.length) {
+            var end = text.indexOf("\n", at);
+            if (end < 0) end = text.length;
+            var line = text.slice(at, end);
+            if (line.charAt(line.length - 1) === "\r") line = line.slice(0, -1);
+            // The vendor scans the whole line only when it holds a TJ array.
+            if (/\[(.*)\][ ]?TJ/.test(line)) {
+                var pattern = /[>)](-?[0-9]+)[<(]/g;
+                var match;
+                while ((match = pattern.exec(line)) !== null) onValue(Number(match[1]));
+            }
+            if (end === text.length) break;
+            at = end + 1;
+        }
+    }
+
+    function pdfHideBinary(nums, nbits) {
+        var bits = "";
+        var modulus = Math.pow(2, nbits);
+        for (var i = 0; i < nums.length; i++) {
+            bits += (nums[i] % modulus).toString(2).padStart(nbits, "0");
+        }
+        var remainder = bits.length % 8;
+        if (remainder) {
+            if (parseInt(bits.slice(0, remainder), 2) > 0) {
+                bits = "0".repeat(8 - remainder) + bits;
+            } else {
+                bits = bits.slice(remainder);
+            }
+        }
+        var out = new Uint8Array(bits.length / 8);
+        for (var j = 0; j < out.length; j++) {
+            out[j] = parseInt(bits.slice(j * 8, j * 8 + 8), 2);
+        }
+        return out;
+    }
+
+    async function pdfHideExtract(input, keyArg, nbitsArg, redundancyArg, improveArg, customArg) {
+        var bytes = toBytes(input);
+        if (bytes.length < 5 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]) !== "%PDF-") {
+            fail("pdf_hide's carrier must be a PDF file (the input does not start with %PDF-).");
+        }
+        var decoder = new TextDecoder("latin1");
+        var text = decoder.decode(bytes);
+        if (/\/Encrypt\b/.test(text)) {
+            fail("This PDF is encrypted. pdf_hide writes its payload into an unencrypted PDF; remove the PDF's own encryption first.");
+        }
+
+        var key = keyArg == null ? "" : String(keyArg);
+        var improve = Boolean(improveArg);
+        var wantCustom = Boolean(customArg);
+        var nbits = Number(nbitsArg == null ? 4 : nbitsArg);
+        if (!Number.isFinite(nbits) || nbits !== Math.floor(nbits) || nbits < 1 || nbits > 8) {
+            fail("pdf_hide's bit depth (-n) must be a whole number from 1 to 8.");
+        }
+        // The vendor CLI clamps --custom-range to six bits before constructing
+        // the decoder, although the range itself is only applied with -i.
+        if (wantCustom) nbits = Math.min(nbits, 6);
+        var redundancy = Number(redundancyArg == null ? 0.1 : redundancyArg);
+        if (!Number.isFinite(redundancy) || redundancy < 0 || redundancy > 1) {
+            fail("pdf_hide's redundancy (-r) must be between 0 and 1.");
+        }
+        var customrange = improve && wantCustom;
+        var nums = pdfHideDigestNums(utf8Encode(key), nbits);
+        var ch = improve ? await pdfHidePythonRandom(key) : pdfHideChaotic(nums);
+        var modulus = Math.pow(2, nbits);
+        var tjs = [];
+
+        function scanValue(value) {
+            var draw;
+            if (improve) {
+                do {
+                    draw = ch.random();
+                } while (draw === 0);
+            } else {
+                draw = ch.next();
+            }
+            if ((!improve && Math.abs(value) > modulus) || value === 0 ||
+                draw < redundancy || (customrange && !pdfHideInCustomRange(value, nbits))) {
+                return;
+            }
+            tjs.push(Math.abs(value));
+        }
+
+        var ranges = pdfStegoStreamRanges(text);
+        for (var r = 0; r < ranges.length; r++) {
+            var range = ranges[r];
+            var data = bytes.subarray(range.start, range.end);
+            var streamText = decoder.decode(data);
+            if (/\/FlateDecode\b/.test(range.dictionary) && data.length <= PDFHIDE_STREAM_LIMIT) {
+                var inflated = await pdfStegoInflate(data);
+                if (inflated) streamText = decoder.decode(inflated);
+            }
+            pdfHideScanLines(streamText, scanValue);
+        }
+        if (!tjs.length) {
+            fail("No pdf_hide TJ numerals were found. Use the PDF exactly as pdf_hide wrote it; this operation reads uncompressed content streams and Flate-compressed streams.");
+        }
+
+        var normalrange = customrange ? 0 : 1;
+        for (var i = 0; i < tjs.length; i++) {
+            tjs[i] = ((tjs[i] - normalrange) % modulus + modulus) % modulus;
+        }
+
+        var doubled = tjs.concat(tjs);
+        var found = -1;
+        for (var c = 0, at = 20; c < tjs.length; c++, at++) {
+            if (pdfHideSameNums(doubled.slice(at, at + 20), nums)) {
+                found = at;
+                break;
+            }
+        }
+        if (found < 0) {
+            fail("No pdf_hide FlagStr was found. Check the key, bit depth, redundancy, Improvements and Custom range settings; the carrier must be the PDF pdf_hide wrote.");
+        }
+
+        var checkstr = doubled.slice(0, 20);
+        var embedded = doubled.slice(20, found);
+        var payload = pdfHideBinary(embedded, nbits);
+        if (payload.length > MAX_OUTPUT) {
+            fail("The pdf_hide payload is larger than this page will decode.");
+        }
+        if (!pdfHideSameNums(checkstr, pdfHideDigestNums(payload, nbits))) {
+            fail("The pdf_hide CheckStr does not match. Check the key and settings, and use the PDF exactly as pdf_hide wrote it; re-saving or re-compressing the text layer can change the TJ values.");
+        }
+        return toByteArray(payload);
+    }
+
     /* --------------------------------------------------------------- WavSteg
      * stego-lsb 1.7.4's WavSteg hides payload bytes in the least-significant
      * bits of the interleaved PCM samples. Its bit reader walks each sample's
@@ -9434,6 +9727,94 @@ var CF_STEGO = (function () {
         return toNamedFile(flvData, flvSignature.name, "stegx.payload.bin");
     }
 
+    /* ------------------------------------------------------------- MobiStego
+     * The Android app writes two message bits into the low two bits of every
+     * red, green and blue channel, row-major: four channels per byte, most
+     * significant bits first. The text is framed by "@!#" and "#!@". A password
+     * adds SHA-256(password) with AES-256-ECB/PKCS#5, stored as base64 with
+     * Android's 76-column wrapping; the app's 512-pixel blocks change only how
+     * the pixels are read, not their order.
+     */
+    var MOBISTEGO_START = [0x40, 0x21, 0x23];
+    var MOBISTEGO_END = [0x23, 0x21, 0x40];
+
+    function mobiStegoBase64Decode(text) {
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        var bits = "";
+        var padding = 0;
+        for (var i = 0; i < text.length; i++) {
+            var c = text.charAt(i);
+            if (c === "\r" || c === "\n" || c === " " || c === "\t") continue;
+            if (c === "=") { padding++; continue; }
+            if (padding) fail("MobiStego's encrypted message has data after its base64 padding.");
+            var at = alphabet.indexOf(c);
+            if (at < 0) fail("MobiStego's encrypted message is not valid base64.");
+            bits += at.toString(2).padStart(6, "0");
+        }
+        if (padding > 2) fail("MobiStego's encrypted message has too much base64 padding.");
+        var usable = bits.length - (bits.length % 8);
+        var out = new Uint8Array(usable / 8);
+        for (var b = 0; b < usable; b += 8) out[b / 8] = parseInt(bits.slice(b, b + 8), 2);
+        return out;
+    }
+
+    async function mobiStegoExtract(input, passwordArg) {
+        var image = lsbImageRgba(await decodeImage(toBytes(input), {
+            premultiplyAlpha: "none",
+            colorSpaceConversion: "none"
+        }));
+        var data = image.data;
+        var bytes = [];
+        var acc = 0;
+        var count = 0;
+        var ended = false;
+        for (var p = 0; p < data.length && !ended; p += 4) {
+            for (var c = 0; c < 3; c++) {
+                acc = (acc << 2) | (data[p + c] & 3);
+                count += 2;
+                if (count === 8) {
+                    bytes.push(acc);
+                    acc = 0;
+                    count = 0;
+                    var n = bytes.length;
+                    if (n >= 3 && bytes[n - 3] === MOBISTEGO_END[0] &&
+                        bytes[n - 2] === MOBISTEGO_END[1] && bytes[n - 1] === MOBISTEGO_END[2]) {
+                        ended = true;
+                    }
+                }
+            }
+        }
+        if (!ended) {
+            fail("No MobiStego message was found (the #!@ marker is missing). Use the PNG MobiStego saved, not its JPEG copy or a re-saved image.");
+        }
+        if (bytes.length < 6 || bytes[0] !== MOBISTEGO_START[0] ||
+            bytes[1] !== MOBISTEGO_START[1] || bytes[2] !== MOBISTEGO_START[2]) {
+            fail("This image has MobiStego's bit layout but not its @!# marker.");
+        }
+
+        var text = utf8Decode(new Uint8Array(bytes.slice(3, bytes.length - 3)));
+        var password = passwordArg == null ? "" : String(passwordArg);
+        if (!password) return text;
+
+        var ciphertext = mobiStegoBase64Decode(text);
+        if (!ciphertext.length || ciphertext.length % 16) {
+            fail("MobiStego's encrypted message is not a whole number of AES blocks.");
+        }
+        var key = await sha256(utf8Encode(password));
+        var roundKeys = aesExpandKey(key);
+        var plain = new Uint8Array(ciphertext.length);
+        for (var offset = 0; offset < ciphertext.length; offset += 16) {
+            plain.set(aesDecryptBlock(ciphertext.subarray(offset, offset + 16), roundKeys), offset);
+        }
+        var pad = plain[plain.length - 1];
+        var valid = pad >= 1 && pad <= 16 && pad <= plain.length;
+        for (var k = 0; valid && k < pad; k++) {
+            if (plain[plain.length - 1 - k] !== pad) valid = false;
+        }
+        if (!valid) fail("Could not decrypt the MobiStego message. Check the password, or leave it empty for a carrier that has none.");
+        return utf8Decode(plain.subarray(0, plain.length - pad));
+    }
+
     return {
         toBytes: toBytes,
         extractStegX: stegxExtract,
@@ -9557,6 +9938,8 @@ var CF_STEGO = (function () {
         zwspStegDecode: zwspStegDecode,
         extractSteg: geezeeStegExtract,
         extractPdfStego: pdfStegoExtract,
+        extractPdfHide: pdfHideExtract,
+        pdfHidePythonRandom: pdfHidePythonRandom,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
         outguessFromJpeg: outguessFromJpeg,
@@ -9581,6 +9964,7 @@ var CF_STEGO = (function () {
         stegosuiteF5FromCoefficients: stegosuiteF5FromCoefficients,
         stegosuiteF5FromJpeg: stegosuiteF5FromJpeg,
         stegosuiteDecodePayload: stegosuiteDecodePayload,
-        extractStegoSuite: stegosuiteExtract
+        extractStegoSuite: stegosuiteExtract,
+        extractMobiStego: mobiStegoExtract
     };
 })();

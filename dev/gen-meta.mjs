@@ -92,6 +92,7 @@ const STEGO_LAB_FIXTURES = {
     "zwsp-steg Extract": "zwsp-steg-3",
     "Steg Extract": "steg",
     "PDFStego Extract": "pdfstego",
+    "pdf_hide Extract": "pdfhide",
     "StegFS Extract": "stegfs-gallery",
     "OutGuess Extract": "outguess-04-default",
     "StegoShare Extract": "stegoshare-set",
@@ -106,7 +107,8 @@ const STEGO_LAB_FIXTURES = {
     "StegoSuite Extract": "stegosuite-png",
     "HStego Extract": ["hstego-png", "hstego-tiff-gray", "hstego-tiff-rgb", "hstego-tiff-rgba"],
     "MP3Stego Extract": "mp3stego-mono",
-    "StegX Extract": ["stegx-avi-junk", "stegx-flv-eoc", "stegx-bmp-lsb-random", "stegx-png-metadata", "stegx-wav-lsb", "stegx-mp3-lsb", "stegx-mp3-id3v1-eof"]
+    "StegX Extract": ["stegx-avi-junk", "stegx-flv-eoc", "stegx-bmp-lsb-random", "stegx-png-metadata", "stegx-wav-lsb", "stegx-mp3-lsb", "stegx-mp3-id3v1-eof"],
+    "MobiStego Extract": ["mobistego", "mobistego-password", "mobistego-utf8"]
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
 // It is not always the fixture's payload filename (SilentEye's is the message

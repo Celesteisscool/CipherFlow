@@ -1,0 +1,216 @@
+# Stego tools — research shortlist
+
+Date: 2026-12-01
+Scope: extraction decoders for the **Steganography** category.
+
+This began as desk research. It now records the completed JSteg-Shell, StegX,
+zwsp-steg, Steg, PDFStego and pdf_hide work and the remaining shortlist. The
+baseline below is 27 operations in the working tree (24 at 1.0.4.6 plus Steg,
+PDFStego and pdf_hide).
+
+Difficulty follows the existing checklist: **Easy** = small format, no crypto ·
+**Medium** = one carrier plus light crypto/generators · **Hard** = new codec or
+several carriers · **XL** = substantial decoder work.
+
+## Baseline
+
+Already shipped (24 operations at 1.0.4.6): OpenStego, JPHide/JPSeek, JSteg,
+JSteg-Shell, F5, SilentEye, Stegpy, SNOW, StegFS, OutGuess, StegoShare,
+WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, Steghide,
+Stegify/Cloacked Pixel/LSBSteg, StegoSuite, HStego, MP3Stego, StegX and
+zwsp-steg. The working tree adds Steg as the 25th, PDFStego as the 26th and
+pdf_hide as the 27th.
+
+Every image, audio and PDF format with a mainstream open-source tool is
+covered, including two independent PDF text-layer formats (base64 AES-GCM via
+PDFStego, `TJ` kerning via pdf_hide). The remaining gaps are **video/FLV
+containers**, **mobile-app LSB variants** and **more text alphabets**.
+
+## Candidates
+
+| Tool | Carrier / method | Source & license | Difficulty | Fixture path | Verdict |
+|---|---|---|---|---|---|
+| **MobiStego** (paspao) | PNG: RGB two-LSB, password, downsampling | Android, open source | Medium–Hard | APK or vendor-source harness | Only for mobile-app coverage |
+| **StegX** (Delta-Sec) | PNG LSB: Argon2id + AES-256-GCM/ChaCha20, documented 57-byte v2 header | Python, MIT, maintained in 2026 | Hard (Argon2id primitive) | `pip install stegx-cli` | Modern-tool option; format is still v2/v3 |
+| **stegpy video** (master) | Frame-DCT carrier in MP4/MKV/AVI | Python, MIT | Hard | Needs full H.264 decode (WebCodecs) | **Not recommended** — browser-dependent and only decodes stegpy's own encoder |
+
+### Completed
+
+| Tool | Carrier / method | Source & license | Completed in |
+|---|---|---|---|
+| **StegX** (Heisenberk) | AVI JUNK chunk, FLV EOF/EOC, MP3 LSB/EOF, BMP/PNG/WAV LSB/EOF/metadata | C++/Qt, GPL-3, CLI + GUI + library, 588 commits | **1.0.4.4** — shipped as `StegX Extract`; every carrier is decoded |
+| **JSteg-Shell** (Korejwa) | JSteg JPEG walk with optional RC4-40, stored filename and `korejwa`/`cMk4`/`cMk5` trailer | Freeware VB4 UI over BSD-like JSteg; format documented by Provos and the 2.0 extraction code | **1.0.4.5** — shipped as `JSteg-Shell Extract`; legacy, RC4-40, cMk4 and cMk5 fixtures |
+| **zwsp-steg** (offdev) | Text: 3-symbol (`ZWSP`/`ZWNJ`/`ZWJ`) or 5-symbol zero-width alphabet, no crypto | Pure JS, Apache-2.0, npm package | **working tree** — added as `zwsp-steg Extract`; 3- and 5-symbol fixtures |
+| **Steg** (geezee) | Text: eight space-like characters, three bits each | D language, GPL-3 | **working tree** — added as `Steg Extract`; vendor CLI fixture covers all eight characters |
+| **PDFStego** (aagallag) | PDF text layer: AES-128-GCM ciphertext as base64 | C++/PoDoFo, GPL-3 | **working tree** — added as `PDFStego Extract`; vendor CLI fixture |
+| **pdf_hide** (ncanceill) | PDF: payload in `TJ` operator kerning values | Python, GPL-3 | **working tree** — added as `pdf_hide Extract`; vendor fixtures cover the original logistic-map, `-i` and `-i --custom-range` modes |
+
+### StegX (Heisenberk)
+
+Shipped in 1.0.4.4 as `StegX Extract`. It covers AVI through JUNK chunks, FLV
+through EOF and end-of-chunk variants, MP3 LSB/EOF, and the BMP/PNG/WAV LSB,
+EOF and metadata modes. The LSB and EOF paths reuse walks the worker already
+has; the new work was RIFF/AVI and FLV container parsing.
+
+The exact framing inside JUNK chunks and FLV EOC was **not in the README**, so
+it was read from the vendor source before implementation. The vendor CLI
+produced and round-tripped all 17 fixtures.
+
+### JSteg-Shell
+
+Shipped in 1.0.4.5 as `JSteg-Shell Extract`. It adds the three things `JSteg
+Extract` leaves out: optional RC4-40 (a five-byte XOR-folded key), an optional
+stored filename, and a final `korejwa`, `cMk4` or `cMk5` trailer. The JSteg
+length header remains the framing; the trailer is the password check.
+
+The four fixtures cover legacy `korejwa`, RC4-40, `cMk4` and `cMk5`. The JPEG
+layer came from Upham's `jpeg-jsteg-v4` `cjpeg`; the Shell wrapper was built by
+a Python harness because the 1.0A/2.0 Windows GUI cannot run headlessly. The
+manifest records the framing and the 64-bit `getrepwidth()` fix needed to build
+the vendor encoder on LP64. The `cMk4`/`cMk5` filename layouts are inferred from
+the 2.0 extraction code, not from a recovered GUI-written carrier.
+
+### zwsp-steg
+
+Added as `zwsp-steg Extract` (working tree; the version is not bumped yet). The
+vendor maps each UTF-16 code unit to a fixed run of invisible characters: 11
+base-3 digits using U+200B/U+200C/U+200D, or 7 base-5 digits in full mode with
+U+200E/U+200F added. Decoding concatenates every alphabet character and ignores
+the visible cover. There is no header, length, terminator, password or
+checksum; Auto chooses full mode when U+200E or U+200F is present, otherwise
+the 3-symbol alphabet.
+
+The two fixtures were encoded by the npm package at 1.0.1. A harness added the
+same visible harbour sentence before each vendor stream; the vendor decoder
+round-tripped both carriers byte-for-byte. The 5-symbol fixture contains both
+full-mode marks, so Auto is covered as well as the explicit mode.
+
+### Steg (geezee)
+
+Added as `Steg Extract` (working tree; the version is not bumped yet). The
+vendor replaces ASCII spaces in a cover with eight space-like characters;
+each carries three bits, so the message is ASCII or UTF-8 text. Decoding scans
+every character, ignores non-spaces, groups the bits into bytes and stops at
+the first NUL. There is no header, length, password or checksum.
+
+The fixture was built from vendor HEAD 7797236 with DMD 2.114.0, compiling the
+sources directly because the Makefile's old link flags fail on current DMD.
+The vendor decoder round-tripped the carrier byte-for-byte after dropping the
+CLI's final newline. The carrier uses all eight characters; its cover is not
+committed.
+
+### PDFStego
+
+`PDFStego` is shipped in the working tree as `PDFStego Extract`. It hides an
+AES-128-GCM ciphertext as base64 in the PDF text layer, and extraction is base64
++ GCM once the text is found. The vendor CLI writes the base64 as a hex string
+at font size 0 in a Flate-compressed content stream; the decoder inflates the
+streams, decodes literal and hex strings, and verifies the GCM tag.
+
+### pdf_hide
+
+Added as `pdf_hide Extract` (working tree; the version is not bumped yet). It is
+a genuinely different PDF format from `PDFStego`: the payload is not a string in
+the text layer but a sequence of `TJ` kerning operands. The decoder scans
+Flate-compressed and uncompressed content streams and takes the numeric operands
+that sit between strings inside each `[...]TJ` array, then maps them back to
+bits; 1–8 bits per operand are supported.
+
+The key is hashed with SHA-1; its first 20 digest bytes, each reduced modulo
+`2^nbits`, are the vendor's key numerals. Concatenated as `0.<digits>`, they
+seed the carrier's logistic map (`x → 3.8·x·(1−x)`). Every draw picks the next
+`TJ` operand; zero values and draws below the redundancy threshold are
+skipped, as are values wider than `2^nbits` outside `-i`. `-i` replaces the
+map with CPython's `random.Random(key)`, and `-i --custom-range` keeps only
+LaTeX-style kerning values in `-450..-334` and `-333..-250` (the vendor CLI
+clamps `nbits` to 6).
+
+The payload is framed by two 20-numeral markers: the first 20 bytes of
+SHA-1(payload) reduced modulo `2^nbits` open the carrier as `CheckStr`, the
+payload's `nbits`-wide numerals sit between the markers, and the key numerals
+close it as `FlagStr`. Decoding finds `FlagStr`, unpacks the numerals before
+it and verifies `CheckStr`.
+
+The `-i` path reproduces CPython's `random.seed(str)`, including the 64-bit
+seed-word order, and was verified against CPython 3.14 draws. Three fixtures
+cover the original, `-i` and `-i --custom-range` (`nbits=6`) modes with a
+shared 66-byte payload.
+
+The fixtures come from the vendor's `pdf_algo.PDF_stego` embed driven by a
+Python harness. The vendor CLI shells out to `qpdf` to uncompress and recompress
+the content stream; because `qpdf` is not installed those copy-equivalent steps
+were patched. The vendor's own `PDF_stego.extract` returned each payload
+byte-for-byte.
+
+### MobiStego
+
+An open-source Android app that writes two LSBs per RGB channel with a password
+and downsamples the cover. Interesting because it is a real mobile-app format,
+but fixtures require running the APK or porting the vendor source, which is a
+large harness for one carrier.
+
+### StegX (Delta-Sec) — name collision
+
+Unrelated to Heisenberk's StegX. Modern Python tool with a documented 57-byte
+v2 header (magic `0x58`, version, KDF id, flags, packed KDF params, salt, AES
+nonce, ChaCha nonce, inner length) and an Argon2id → HKDF → AES-256-GCM /
+ChaCha20-Poly1305 stack. Extraction is well specified; the cost is adding
+Argon2id to the worker, which currently has scrypt but no Argon2.
+
+### stegpy video
+
+Not a new tool — an extension of the existing `Stegpy Extract`. Encoding uses
+decoded-frame DCT with repetition, so decoding requires a full H.264 decode.
+WebCodecs could do it in Chromium but not reliably across browsers, so this is
+not a good fit for the worker.
+
+## Skipped
+
+- **OpenPuff** — carrier layer is closed even though libObfuscate source is
+  published; the other video/FLV/PDF route.
+- **StegoApp, QuickStego, SSuite Picsel** — closed or custom insertion methods.
+- **CryptoStego v3** — current release is a neural-network codec (AGPL plus
+  model files); only the older v1.8 LSB/DCT mode is rule-based.
+- **PixelKnot** — an F5 clone for Android; the F5 op already covers the
+  interesting part.
+- **StegoForge** — a 20-method toolkit, not one carrier format.
+- **StegoVeritas, zsteg, stegdetect** — detectors/steganalysis, not payload
+  formats.
+- **AppendX** — plain EOF append, no vendor framing to reproduce.
+
+## Recommended order
+
+1. **MobiStego** — only if mobile-app coverage is wanted; the fixture harness is
+   the expensive part.
+
+No other entry here is worth the fixture cost: with `pdf_hide` shipped the
+project has two independent PDF text-layer formats, a second PDF format is
+redundant, and the rest are closed formats or video codecs the worker cannot
+decode reliably.
+
+## Caveats
+
+- The AVI/FLV framing details were not documented in StegX's README; they were
+  read from the vendor source before implementation.
+- StegX (Heisenberk) and PDFStego are GPL-3, so reimplementing from the
+  documented format matters more than with the MIT tools.
+- The two StegX projects are unrelated; keep the vendor name in the operation
+  description if either is added.
+- No vendor tool was run and no fixture was produced for the remaining
+  candidates above. The completed JSteg-Shell, StegX, Steg, PDFStego and
+  pdf_hide entries are backed by fixtures; JSteg-Shell's Shell wrapper and
+  pdf_hide's carrier are harness-built rather than GUI-produced (pdf_hide
+  because `qpdf` is not installed).
+
+## Sources
+
+- <https://github.com/Heisenberk/StegX>
+- <https://github.com/Delta-Sec/StegX>
+- <https://github.com/offdev/zwsp-steg-js>
+- <https://github.com/geezee/steg>
+- <https://github.com/aagallag/PDFStego>
+- <https://github.com/ncanceill/pdf_hide>
+- <https://github.com/paspao/MobiStego>
+- <https://github.com/izcoser/stegpy>
+- <https://daniellerch.me/stego/intro/tools-en>
+- Provos & Honeyman, *Detecting Steganographic Content on the Internet* (2001)

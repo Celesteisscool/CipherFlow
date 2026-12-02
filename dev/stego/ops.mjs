@@ -154,6 +154,23 @@ export const ops = [
         }
     },
     {
+        name: "pdf_hide Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by Nicolas Canceill's PDF HIDE 0.0 in a PDF. pdf_hide rewrites the PDF with qpdf, then hides numerals in the numeric operands of TJ kerning arrays. The original algorithm seeds a logistic map from SHA-1(key), keeps non-zero values up to 2^nbits, skips the fraction below the redundancy threshold, and marks the data with 20 SHA-1(payload) numerals and 20 SHA-1(key) numerals. Improvements (-i) replaces the map with Python's random.Random(key), accepts any non-zero TJ operand and is the vendor's recommended mode. Custom range (--custom-range), which is only applied with Improvements, restricts values to the LaTeX kerning ranges and forces the bit depth to at most 6. Give the key and the same Bit depth, Redundancy, Improvements and Custom range settings used to hide. The key selects the numerals and marker; it is not encryption, but a wrong key normally fails the FlagStr search, and a wrong setting fails the payload's SHA-1 check. The operation returns the original file bytes. Use the PDF exactly as pdf_hide wrote it.",
+        args: [
+            {name: "Key", type: "string", value: ""},
+            {name: "Bit depth (-n)", type: "option", value: ["1", "2", "3", "4", "5", "6", "7", "8"], defaultIndex: 3},
+            {name: "Redundancy (-r)", type: "number", value: 0.1},
+            {name: "Improvements (-i)", type: "boolean", value: false},
+            {name: "Custom range (--custom-range)", type: "boolean", value: false}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractPdfHide(input, args[0], args[1], args[2], args[3], args[4]);
+        }
+    },
+    {
         name: "Steg Extract",
         group: "Steganography",
         description: "Extracts ASCII or UTF-8 text hidden by geezee's Steg 1.0, a D-language text-to-text tool. Steg replaces each ASCII space in the cover with one of eight space-like characters: U+0020, U+00A0, U+2003, U+2002, U+2000, U+2004, U+2005 and U+2008. Each character carries three bits, most-significant bit first; the decoder scans every character, ignores all others, regroups the bits into bytes and stops at the first NUL. There is no password, header, length field or checksum. The encoder replaces cover spaces in place and appends whitespace when the cover is too short, so paste the carrier exactly as written and do not normalise its spaces. Any text containing spaces can decode to empty or arbitrary bytes because the format has no signature; binary data is not framed and is not supported.",
@@ -365,6 +382,19 @@ export const ops = [
         outputType: "List<File>",
         run: function (input, args) {
             return CF_STEGO.extractStegX(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
+    },
+    {
+        name: "MobiStego Extract",
+        group: "Steganography",
+        description: "Extracts a text message hidden by MobiStego 2.0.16, Pasquale Paola's Android app. It writes two message bits into the low two bits of every red, green and blue channel, row-major: four channels per byte, most-significant bits first, with @!# before the text and #!@ after it. The app splits the image into 512-pixel blocks to save memory; that does not change the pixel order, so the whole image is scanned in one pass. Leave Password empty for a carrier written without one. If the app encrypted the message, enter the same password: MobiStego derives a 32-byte AES key with SHA-256 of the password and stores AES-256-ECB (PKCS#5 padding) as base64, wrapped at 76 columns. Use the PNG the app saved; its JPEG copy and any re-saved or re-compressed image have lost the low bits. MobiStego has no header or checksum beyond the two markers, so a wrong password or an altered carrier is rejected rather than returning garbage. A UTF-8 message is returned as text.",
+        args: [
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: async function (input, args) {
+            return CF_STEGO.extractMobiStego(input, args[0] == null ? "" : args[0]);
         }
     }
 ];

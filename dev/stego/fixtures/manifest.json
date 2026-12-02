@@ -1,5 +1,5 @@
 {
-  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly. The steghide fixtures were written by the Debian 0.5.1-15 and 0.5.1+git20240220-3 builds (self-reporting 0.5.1 and 0.6.0) from a 240x180 JPEG of the same CC0 green tree python: the default carrier uses AES-256-CBC under the rijndael-128 block name, one uses -e none -Z, one uses -K -N, and one carries a 256-byte binary payload. Both builds read the carriers back byte-for-byte. The Phase 3 BMP, WAV and AU carriers use the same 240x180 green tree python bitmap, converted to uncompressed 24-, 8- and 4-bit BMPs, and procedurally generated audio (1-second 44.1 kHz 16-bit stereo WAV, 1-second 22.05 kHz 8-bit mono WAV, and AU files converted with ffmpeg to PCM16, mu-law and PCM8); each was embedded by 0.5.1 and read back byte-for-byte by 0.6.0. The wbStego4open carriers are outputs of the vendor 4.3 source core (BMPReplace.pas, ASCIIInsert.pas, ASCIIReplace.pas and PDFInsert.pas) compiled unchanged with Free Pascal 3.2.2 through a small file-driven harness; their covers are procedural and not committed. Two extra BMPs (one plaintext, one even-distributed) come from zsteg's public wbStego sample corpus, and the protected BMP is zsteg's Blowfish sample, used only to check that the operation refuses the password layer. The StegCloak carriers are outputs of the released StegCloak 1.1.1 npm package: one AES-256-CTR carrier without integrity, one with HMAC-SHA256 integrity, one written with its no-encryption option, and one UTF-8 carrier with accented, CJK and emoji characters. Each was read back by the vendor reveal() with the same password, and the covers are procedural and not committed. The StegoSuite carriers are procedural covers (96x96 for BMP, PNG and GIF; 128x96 for JPEG) embedded by a headless Java harness built from the StegoSuite 0.9.4 source: the BMP and PNG harness reproduces the vendor point filter and password-seeded shuffle, the GIF harness reproduces its CIEDE2000 colour sort and factorial palette walk, and the JPEG harness uses the vendor's patched JpegEncoder with its F5 coefficient permutation. The vendor F5 Extract and this harness both read the JPEG back to the same 75-byte payload, and CipherFlow recovers message.txt plus file.txt from all four carriers. The PDFStego carrier is the vendor CLI's output from a procedural one-page cover; the base64 payload is a hex string at font size 0 in a Flate-compressed content stream.",
+  "notes": "Each carrier and its payload file were produced by the vendor tool, not by CipherFlow's self-test writer. The OpenStego fixture uses the vendor's default compression and AES-128 encryption. A released OpenStego 0.7.2 or 0.8.6 distribution registers RandomLSB and DWTDugad, but not the sequential LSB plugin, so browser coverage uses RandomLSB; the Node self-test still covers the sequential layout. The JPHide fixtures come from JPHide 0.3 on Linux and JPHide/JPSeek 0.51 on Windows; the 0.51 pair covers a raw mode-1 carrier and a mode-3 carrier whose payload the tool stored as LZO1X. The StegoShare fixtures come from the GPL StegoShare 1.01 source archive on SourceForge, compiled unchanged with JDK 17 and driven through its own hide/extract methods; the set fixture is a two-image carrier zipped so the single-file editor can pass it to the operation. The StegFS fixtures are 1 MB volumes made with the vendor 2015.08/202X.XX C library from albinoloverats/stegfs, compiled locally against libgcrypt: one 2015.08 volume holds /stegfs-notes.txt, /docs/nested.txt, an empty /empty.txt and /browser.txt, and one 202X.XX volume holds /docs/stegfs-current.txt and /docs/browser.txt, and a compact 64 KB 202X.XX volume holds /gallery.txt for the example gallery. The short /browser.txt files are used for the browser preview check; the larger files exercise multi-block chains and the 202X.XX MAC in the Node self-test. The keyed OutGuess fixture is an OutGuess 0.2 carrier made from the CC0 cow photograph \"Smiling cow in the Brazilian Northeast\"; the default-key and error-corrected fixtures use the same CC0 cat photograph as JPHide. The keyed carrier uses -k browser-outguess-pass, the default-key carrier no -k, and the error-corrected carrier -e -k browser-outguess-ecc. The vendor tool read all three back byte-for-byte. The gallery carriers are CC0 1.0 photos: animal portraits for the OpenStego, JPHide, StegoShare and OutGuess rows, a kingfisher cover with a spoonbill hidden in it for the image-in-image row, and a green tree python for the stegpy row. Their titles, authors and source pages are recorded in imageLicenses. No attribution is required, but the provenance is kept with the fixtures. The WavSteg fixtures were written by stego-lsb 1.7.4's stegolsb CLI from procedural 8 kHz WAV covers; WavSteg is headerless, so verification used the exact -n and -b settings recorded on each fixture. Only the stego WAV carriers and the shared payload are committed. The SilentEye fixtures come from the 0.4 branch of achorein/silenteye (GPL-3), compiled headlessly with Qt 5 because the official binaries are no longer downloadable. The BMP and WAV plug-ins embedded a 435-byte text file and a 256-byte binary file at the stated bit counts; the encrypted WAV holds qCompress('0' + AES-256-CBC(inner)) exactly as the vendor crypto plug-in lays it out, with the outer bytes embedded by a partial EncodedData so no extra format digit is added. The JPEG (luminance interval) plug-in is covered by three carriers: k=5 with the signature header and the default SilentEye seed, k=9 at the top with a custom passphrase that exercises the block-distribution walk, and k=11 at the bottom with another custom passphrase. In the JPEG plug-in the passphrase seeds the luminance tables; it does not encrypt the payload. The OutGuess 0.4 fixtures were written by the released 0.4 source from Debian, built locally against its bundled jpeg-6b-steg: the keyed carrier uses -k browser-outguess-04 and the default-key carrier no -k, both over the same CC0 green tree python cover, and 0.4 read each back byte-for-byte. The 0.4 encoder aborts in its -e path on this build (stack smashing), so error-corrected coverage stays on the 0.2 carrier, which 0.4 also reads correctly. The steghide fixtures were written by the Debian 0.5.1-15 and 0.5.1+git20240220-3 builds (self-reporting 0.5.1 and 0.6.0) from a 240x180 JPEG of the same CC0 green tree python: the default carrier uses AES-256-CBC under the rijndael-128 block name, one uses -e none -Z, one uses -K -N, and one carries a 256-byte binary payload. Both builds read the carriers back byte-for-byte. The Phase 3 BMP, WAV and AU carriers use the same 240x180 green tree python bitmap, converted to uncompressed 24-, 8- and 4-bit BMPs, and procedurally generated audio (1-second 44.1 kHz 16-bit stereo WAV, 1-second 22.05 kHz 8-bit mono WAV, and AU files converted with ffmpeg to PCM16, mu-law and PCM8); each was embedded by 0.5.1 and read back byte-for-byte by 0.6.0. The wbStego4open carriers are outputs of the vendor 4.3 source core (BMPReplace.pas, ASCIIInsert.pas, ASCIIReplace.pas and PDFInsert.pas) compiled unchanged with Free Pascal 3.2.2 through a small file-driven harness; their covers are procedural and not committed. Two extra BMPs (one plaintext, one even-distributed) come from zsteg's public wbStego sample corpus, and the protected BMP is zsteg's Blowfish sample, used only to check that the operation refuses the password layer. The StegCloak carriers are outputs of the released StegCloak 1.1.1 npm package: one AES-256-CTR carrier without integrity, one with HMAC-SHA256 integrity, one written with its no-encryption option, and one UTF-8 carrier with accented, CJK and emoji characters. Each was read back by the vendor reveal() with the same password, and the covers are procedural and not committed. The StegoSuite carriers are procedural covers (96x96 for BMP, PNG and GIF; 128x96 for JPEG) embedded by a headless Java harness built from the StegoSuite 0.9.4 source: the BMP and PNG harness reproduces the vendor point filter and password-seeded shuffle, the GIF harness reproduces its CIEDE2000 colour sort and factorial palette walk, and the JPEG harness uses the vendor's patched JpegEncoder with its F5 coefficient permutation. The vendor F5 Extract and this harness both read the JPEG back to the same 75-byte payload, and CipherFlow recovers message.txt plus file.txt from all four carriers. The PDFStego carrier is the vendor CLI's output from a procedural one-page cover; the base64 payload is a hex string at font size 0 in a Flate-compressed content stream. The pdf_hide carriers are outputs of the vendor PDF_stego class over uncompressed procedural covers; qpdf was not installed, so its uncompress and fix-compress driver steps were replaced with copies, which is equivalent for a cover already in QDF-style uncompressed form.",
   "imageLicenses": {
     "stegpy-gallery.png": {
       "title": "Morelia-viridis-1 (green tree python)",
@@ -534,6 +534,63 @@
       "command": "echo pdfstego-pass | ./pdfstego -e -c pdfstego-cover.pdf -m pdfstego.payload.txt -s pdfstego.pdf",
       "verified": "echo pdfstego-pass | ./pdfstego -x -s pdfstego.pdf -m verified.bin returned pdfstego.payload.txt byte-for-byte",
       "also": "PoDoFo wrote the base64 as a hex string at font size 0 on the last page. The key is PBKDF2-HMAC-SHA1(password, fixed salt barf, 10,000 rounds, 16 bytes); the decoded blob is IV (12 bytes) + GCM tag (16 bytes) + ciphertext."
+    },
+    {
+      "id": "pdfhide",
+      "operation": "pdf_hide Extract",
+      "values": [
+        "browser-pdf-hide-pass",
+        "4",
+        0.1,
+        false,
+        false
+      ],
+      "carrier": "pdfhide.pdf",
+      "payload": "pdfhide.payload.txt",
+      "mime": "application/pdf",
+      "tool": "PDF HIDE 0.0 (Nicolas Canceill; GPL-3), vendor HEAD 287fc74",
+      "cover": "procedural one-page PDF with 220 -10 TJ kerning operands in an uncompressed content stream; cover not committed",
+      "command": "vendor pdfhide.pdf_algo.PDF_stego.embed over an uncompressed procedural cover; qpdf's uncompress/compress driver steps were copy-equivalent and were patched only because qpdf was not installed",
+      "verified": "vendor PDF_stego.extract with nbits=4 and redundancy=0.1 returned pdfhide.payload.txt byte-for-byte",
+      "also": "The original algorithm seeds a logistic map from the 20 numerals of SHA-1(key), filters TJ values by the redundancy threshold, and checks the payload with its first 20 SHA-1 numerals. All 220 TJ operands are usable, so the 132 payload and marker numerals fit even after roughly 10% are skipped."
+    },
+    {
+      "id": "pdfhide-improved",
+      "operation": "pdf_hide Extract",
+      "values": [
+        "browser-pdf-hide-pass",
+        "4",
+        0.1,
+        true,
+        false
+      ],
+      "carrier": "pdfhide-improved.pdf",
+      "payload": "pdfhide.payload.txt",
+      "mime": "application/pdf",
+      "tool": "PDF HIDE 0.0 (Nicolas Canceill; GPL-3), vendor HEAD 287fc74",
+      "cover": "procedural one-page PDF with 220 -10 TJ kerning operands in an uncompressed content stream; cover not committed",
+      "command": "vendor pdfhide.pdf_algo.PDF_stego.embed with improve=True over an uncompressed procedural cover; qpdf's uncompress/compress driver steps were copy-equivalent and were patched only because qpdf was not installed",
+      "verified": "vendor PDF_stego.extract with improve=True, nbits=4 and redundancy=0.1 returned pdfhide.payload.txt byte-for-byte",
+      "also": "Improvements replaces the logistic map with Python's random.Random(key), whose seed is SHA-512(key) and whose MT19937 sequence this decoder reproduces. Any non-zero TJ value is accepted and the normal shift is zero."
+    },
+    {
+      "id": "pdfhide-custom-range",
+      "operation": "pdf_hide Extract",
+      "values": [
+        "browser-pdf-hide-pass",
+        "6",
+        0.1,
+        true,
+        true
+      ],
+      "carrier": "pdfhide-custom-range.pdf",
+      "payload": "pdfhide.payload.txt",
+      "mime": "application/pdf",
+      "tool": "PDF HIDE 0.0 (Nicolas Canceill; GPL-3), vendor HEAD 287fc74",
+      "cover": "procedural one-page PDF with 220 -260 TJ kerning operands in an uncompressed content stream; cover not committed",
+      "command": "vendor pdfhide.pdf_algo.PDF_stego.embed with improve=True, customrange=True, nbits=6 and --no-random over an uncompressed procedural cover; qpdf's uncompress/compress driver steps were copy-equivalent and were patched only because qpdf was not installed",
+      "verified": "vendor PDF_stego.extract with improve=True, customrange=True, nbits=6 and redundancy=0.1 returned pdfhide.payload.txt byte-for-byte",
+      "also": "Custom range restricts values to the LaTeX kerning intervals, uses no +1 shift, forces the vendor CLI to at most 6 bits, and forces no-random when embedding. The cover's -260 operands are in the allowed interval."
     },
     {
       "id": "wavsteg-8-mono",
@@ -2610,6 +2667,42 @@
       "command": "stegx -i -o cover-id3v1.mp3 -c stegx-mp3-id3v1-eof.payload.txt -r stegx-mp3-id3v1-eof.mp3 --eof -p stegx-mp3-pass",
       "verified": "stegx -e -o stegx-mp3-id3v1-eof.mp3 -r out/ -p stegx-mp3-pass returned stegx-mp3-id3v1-eof.payload.txt byte-for-byte",
       "also": "The EOF signature follows the ID3v1 tag, so the tag remains part of the official file end."
+    },
+    {
+      "id": "mobistego",
+      "operation": "MobiStego Extract",
+      "values": [""],
+      "carrier": "mobistego.png",
+      "payload": "mobistego.payload.txt",
+      "mime": "image/png",
+      "tool": "MobiStego 2.0.16 (Pasquale Paola; GPL-3), vendor HEAD 6e83ce6",
+      "cover": "procedural 512x512 RGB cover; cover not committed",
+      "command": "vendor LSB2bit.encodeMessage over a procedural cover, compiled with desktop stubs for android.graphics.Bitmap, android.graphics.Color and android.util.Log and driven by a Java 17 harness",
+      "verified": "vendor LSB2bit.decodeMessage returned mobistego.payload.txt"
+    },
+    {
+      "id": "mobistego-password",
+      "operation": "MobiStego Extract",
+      "values": ["mobistego-pass"],
+      "carrier": "mobistego-password.png",
+      "payload": "mobistego-password.payload.txt",
+      "mime": "image/png",
+      "tool": "MobiStego 2.0.16 (Pasquale Paola; GPL-3), vendor HEAD 6e83ce6",
+      "cover": "procedural 512x512 RGB cover; cover not committed",
+      "command": "vendor LSB2bit.encodeMessage over vendor Utility.encrypt (SHA-256(password), AES-256-ECB/PKCS5Padding, Android base64 with 76-column wrapping), driven by a Java 17 harness",
+      "verified": "vendor LSB2bit.decodeMessage then vendor Utility.decrypt returned mobistego-password.payload.txt"
+    },
+    {
+      "id": "mobistego-utf8",
+      "operation": "MobiStego Extract",
+      "values": [""],
+      "carrier": "mobistego-utf8.png",
+      "payload": "mobistego-utf8.payload.txt",
+      "mime": "image/png",
+      "tool": "MobiStego 2.0.16 (Pasquale Paola; GPL-3), vendor HEAD 6e83ce6",
+      "cover": "procedural 512x512 RGB cover; cover not committed",
+      "command": "vendor LSB2bit.encodeMessage over a procedural cover, compiled with desktop stubs for android.graphics.Bitmap, android.graphics.Color and android.util.Log and driven by a Java 17 harness",
+      "verified": "vendor LSB2bit.decodeMessage returned mobistego-utf8.payload.txt"
     }
   ]
 }

@@ -141,6 +141,19 @@ export const ops = [
         }
     },
     {
+        name: "PDFStego Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by aagallag's PDFStego in a PDF. The tool encrypts the payload with AES-128-GCM, then writes IV (12 bytes) || GCM tag (16 bytes) || ciphertext as base64 into an invisible text run at font size 0 on the last page. PoDoFo stores that run as a hex string in a Flate-compressed content stream. This operation inflates the content streams, decodes literal and hex text strings, and tests each base64 candidate against the GCM tag; the key is PBKDF2-HMAC-SHA1 with the fixed salt barf and 10,000 rounds. Enter the password used by the encoder. GCM's tag is the only password check, and a wrong password or altered carrier is rejected rather than returning garbage. Use the PDF exactly as PDFStego wrote it; the operation returns the original file bytes.",
+        args: [
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractPdfStego(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
         name: "Steg Extract",
         group: "Steganography",
         description: "Extracts ASCII or UTF-8 text hidden by geezee's Steg 1.0, a D-language text-to-text tool. Steg replaces each ASCII space in the cover with one of eight space-like characters: U+0020, U+00A0, U+2003, U+2002, U+2000, U+2004, U+2005 and U+2008. Each character carries three bits, most-significant bit first; the decoder scans every character, ignores all others, regroups the bits into bytes and stops at the first NUL. There is no password, header, length field or checksum. The encoder replaces cover spaces in place and appends whitespace when the cover is too short, so paste the carrier exactly as written and do not normalise its spaces. Any text containing spaces can decode to empty or arbitrary bytes because the format has no signature; binary data is not framed and is not supported.",

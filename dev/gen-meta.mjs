@@ -91,6 +91,7 @@ const STEGO_LAB_FIXTURES = {
     "SNOW Extract": "snow-ascii",
     "zwsp-steg Extract": "zwsp-steg-3",
     "Steg Extract": "steg",
+    "PDFStego Extract": "pdfstego",
     "StegFS Extract": "stegfs-gallery",
     "OutGuess Extract": "outguess-04-default",
     "StegoShare Extract": "stegoshare-set",

@@ -11,7 +11,8 @@
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
  * carriers written by SNOW 20130616 itself, over 3-symbol and full text
  * carriers written by the zwsp-steg 1.0.1 npm package, over the text carrier
- * written by geezee's Steg 1.0, over WAVs written by
+ * written by geezee's Steg 1.0, over the PDF carrier written by aagallag's
+ * PDFStego, over WAVs written by
  * stego-lsb 1.7.4's WavSteg at 8-bit mono, 16-bit mono, 24-bit stereo and
  * 32-bit stereo, and over BMP, WAV and JPEG carriers written by SilentEye 0.4.3's
  * own plug-ins, including its AES-256 encrypted layout and the JPEG luminance-
@@ -806,6 +807,32 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("Steg Extract", "plain text", []));
     await throws("Steg rejects a carrier too short for one byte",
         () => runOp("Steg Extract", " ", []));
+}
+
+/* --------------------------------------------------------------- PDFStego */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "PDFStego Extract");
+    check("PDFStego has a vendor carrier", fixtures.some(f => f.id === "pdfstego"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+            await wrongSecret(`${fixture.id} does not reveal the payload with a wrong password`,
+                () => runOp(fixture.operation, carrier, ["wrong-pdfstego-pass"]), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    await throws("PDFStego rejects a non-PDF carrier",
+        () => runOp("PDFStego Extract", Buffer.from("not a PDF"), ["pdfstego-pass"]));
+    await throws("PDFStego rejects a PDF with no hidden payload",
+        () => runOp("PDFStego Extract",
+            Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"),
+            ["pdfstego-pass"]));
 }
 
 /* -------------------------------------------------------------- HiddenWave */

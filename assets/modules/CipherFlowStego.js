@@ -2906,6 +2906,8 @@ function putSample(target, offset, sample, width, modulus) {
  *   StegCloak  1.1.1's zero-width text carrier: a six-code-point alphabet,
  *              LZUTF8 compression, byte complement, AES-256-CTR and an
  *              optional HMAC-SHA256, keyed by PBKDF2-HMAC-SHA512.
+ *   PDFStego   aagallag's AES-128-GCM PDF text carrier: base64 in a PDF
+ *              literal or hex string, keyed by PBKDF2-HMAC-SHA1.
  *   WavSteg    stego-lsb 1.7.4's headerless PCM layout: the low bits of the
  *              interleaved little-endian samples, MSB first, with the -n and
  *              -b settings supplied by the caller.
@@ -2930,8 +2932,8 @@ function putSample(target, offset, sample, width, modulus) {
  * (HiddenWave.py, ExWave.py), Stegano 3.0.0 (tools.py, lsb/lsb.py,
  * lsb/generators.py), wbStego4open 4.3 (BMPReplace.pas, ASCIIInsert.pas,
  * ASCIIReplace.pas, PDFInsert.pas and DataFile.pas), StegCloak 1.1.1
- * (message.js, compact.js, encrypt.js and util.js), and LZUTF8 0.5.5's
- * Decompressor.
+ * (message.js, compact.js, encrypt.js and util.js), LZUTF8 0.5.5's
+ * Decompressor, and aagallag's PDFStego (stegolib.cpp, pdfstego.cpp).
  */
 var CF_STEGO = (function () {
     "use strict";
@@ -8628,6 +8630,184 @@ var CF_STEGO = (function () {
         return utf8Decode(Uint8Array.from(out));
     }
 
+    /* --------------------------------------------------------------- PDFStego
+     * aagallag's PDFStego encrypts the hidden file with AES-128-GCM, writes
+     * IV (12 bytes) || tag (16 bytes) || ciphertext, base64-encodes that, and
+     * draws it as invisible text (font size 0) on the last page. PoDoFo writes
+     * the text as a hex string in a Flate-compressed content stream. The page
+     * structure is not needed: every stream is inflated, every literal and hex
+     * string is decoded, and each base64 run is tried against the GCM tag. A
+     * wrong password or a non-PDFStego blob therefore fails authentication
+     * instead of returning garbage.
+     */
+    var PDFSTEGO_MIN_BASE64 = 40;
+    var PDFSTEGO_STREAM_LIMIT = 64 * 1024 * 1024;
+
+    function pdfStegoBase64Runs(text, out) {
+        var pattern = /[A-Za-z0-9+\/]{40,}={0,2}/g;
+        var match;
+        while ((match = pattern.exec(text)) !== null) out.push(match[0]);
+    }
+
+    function pdfStegoHexText(hex) {
+        var clean = hex.replace(/\s+/g, "");
+        if (!clean.length || (clean.length & 1)) return "";
+        var text = "";
+        for (var i = 0; i < clean.length; i += 2) {
+            text += String.fromCharCode(parseInt(clean.slice(i, i + 2), 16));
+        }
+        return text;
+    }
+
+    function pdfStegoLiteralText(value) {
+        return value.replace(/\\([0-7]{1,3}|\r?\n|[\s\S])/g, function (all, esc) {
+            if (esc === "\n" || esc === "\r" || esc === "\r\n") return "";
+            if (/^[0-7]+$/.test(esc)) return String.fromCharCode(parseInt(esc, 8) & 0xff);
+            if (esc === "n") return "\n";
+            if (esc === "r") return "\r";
+            if (esc === "t") return "\t";
+            if (esc === "b") return "\b";
+            if (esc === "f") return "\f";
+            return esc;
+        });
+    }
+
+    function pdfStegoCollect(text, out) {
+        pdfStegoBase64Runs(text, out);
+        var hex = /<([0-9A-Fa-f\s]+)>/g;
+        var match;
+        while ((match = hex.exec(text)) !== null) {
+            var decoded = pdfStegoHexText(match[1]);
+            if (decoded) pdfStegoBase64Runs(decoded, out);
+        }
+        var literal = /\(((?:\\.|[^\\()])*)\)/g;
+        while ((match = literal.exec(text)) !== null) {
+            var value = pdfStegoLiteralText(match[1]);
+            if (value) pdfStegoBase64Runs(value, out);
+        }
+    }
+
+    function pdfStegoStreamRanges(text) {
+        var ranges = [];
+        var at = 0;
+        while (at < text.length) {
+            var streamAt = text.indexOf("stream", at);
+            if (streamAt < 0) break;
+            if (streamAt >= 3 && text.slice(streamAt - 3, streamAt) === "end") {
+                at = streamAt + 6;
+                continue;
+            }
+            var start = streamAt + 6;
+            if (text.charAt(start) === "\r") start++;
+            if (text.charAt(start) === "\n") start++;
+            var dictAt = text.lastIndexOf("<<", streamAt);
+            var objAt = text.lastIndexOf(" obj", streamAt);
+            var dict = dictAt > objAt ? text.slice(dictAt, streamAt) : "";
+            var lengthMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dict);
+            var end = -1;
+            if (lengthMatch) {
+                var length = Number(lengthMatch[1]);
+                if (length >= 0 && start + length <= text.length &&
+                    /^\r?\n?endstream/.test(text.slice(start + length, start + length + 20))) {
+                    end = start + length;
+                }
+            }
+            if (end < 0) {
+                end = text.indexOf("endstream", start);
+                if (end < 0) break;
+                if (text.charAt(end - 1) === "\n") end--;
+                if (text.charAt(end - 1) === "\r") end--;
+            }
+            if (end > start) ranges.push({start: start, end: end, dictionary: dict});
+            at = end + 9;
+        }
+        return ranges;
+    }
+
+    async function pdfStegoInflate(bytes) {
+        if (typeof DecompressionStream !== "function" || bytes.length > PDFSTEGO_STREAM_LIMIT) return null;
+        try {
+            var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+            var out = new Uint8Array(await new Response(stream).arrayBuffer());
+            return out.length <= PDFSTEGO_STREAM_LIMIT ? out : null;
+        } catch (err) {
+            return null;
+        }
+    }
+
+    function pdfStegoBase64Bytes(text) {
+        if (!text.length || text.length % 4 !== 0) return null;
+        try {
+            var binary = atob(text);
+            var out = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+            return out;
+        } catch (err) {
+            return null;
+        }
+    }
+
+    async function pdfStegoExtract(input, password) {
+        var bytes = toBytes(input);
+        if (bytes.length < 5 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]) !== "%PDF-") {
+            fail("PDFStego's carrier must be a PDF file (the input does not start with %PDF-).");
+        }
+        var decoder = new TextDecoder("latin1");
+        var text = decoder.decode(bytes);
+        if (/\/Encrypt\b/.test(text)) {
+            fail("This PDF is encrypted. PDFStego writes its payload into an unencrypted PDF; remove the PDF's own encryption first.");
+        }
+
+        var candidates = [];
+        pdfStegoCollect(text, candidates);
+        var ranges = pdfStegoStreamRanges(text);
+        for (var r = 0; r < ranges.length; r++) {
+            var range = ranges[r];
+            var data = bytes.subarray(range.start, range.end);
+            pdfStegoCollect(decoder.decode(data), candidates);
+            if (/\/FlateDecode\b/.test(range.dictionary)) {
+                var inflated = await pdfStegoInflate(data);
+                if (inflated) pdfStegoCollect(decoder.decode(inflated), candidates);
+            }
+        }
+
+        var unique = [];
+        var seen = Object.create(null);
+        for (var i = 0; i < candidates.length && unique.length < 4096; i++) {
+            var candidate = candidates[i];
+            if (candidate.length < PDFSTEGO_MIN_BASE64 || candidate.length % 4 !== 0 || seen[candidate]) continue;
+            seen[candidate] = true;
+            unique.push(candidate);
+        }
+        if (!unique.length) {
+            fail("No PDFStego base64 payload was found. Use the PDF exactly as PDFStego wrote it; this operation does not read PDFs that were re-saved with their text layer flattened.");
+        }
+
+        var key = await pbkdf2Sha1(
+            utf8Encode(password == null ? "" : String(password)),
+            utf8Encode("barf"), 10000, 16);
+        var subtle = webCryptoSubtle();
+        var cryptoKey = await subtle.importKey("raw", key, {name: "AES-GCM"}, false, ["decrypt"]);
+        for (var c = 0; c < unique.length; c++) {
+            var blob = pdfStegoBase64Bytes(unique[c]);
+            if (!blob || blob.length < 28) continue;
+            var ciphertext = blob.subarray(28);
+            var sealed = new Uint8Array(ciphertext.length + 16);
+            sealed.set(ciphertext, 0);
+            sealed.set(blob.subarray(12, 28), ciphertext.length);
+            try {
+                var plain = await subtle.decrypt(
+                    {name: "AES-GCM", iv: blob.subarray(0, 12), tagLength: 128},
+                    cryptoKey, sealed);
+                if (plain.byteLength > MAX_OUTPUT) fail("The PDFStego payload is larger than this page will decode.");
+                return toByteArray(new Uint8Array(plain));
+            } catch (err) {
+                // A base64 string elsewhere in the PDF will not authenticate.
+            }
+        }
+        fail("No PDFStego payload could be decrypted. Check the password, and use the PDF exactly as PDFStego wrote it; GCM rejects a wrong key or an altered payload.");
+    }
+
     /* --------------------------------------------------------------- WavSteg
      * stego-lsb 1.7.4's WavSteg hides payload bytes in the least-significant
      * bits of the interleaved PCM samples. Its bit reader walks each sample's
@@ -12243,6 +12423,7 @@ var CF_STEGO = (function () {
         zwspStegMode: zwspStegMode,
         zwspStegDecode: zwspStegDecode,
         extractSteg: geezeeStegExtract,
+        extractPdfStego: pdfStegoExtract,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
         outguessFromJpeg: outguessFromJpeg,
@@ -14703,6 +14884,17 @@ var CF_SPECS = [
         outputType: "string",
         run: function (input, args) {
             return CF_STEGO.extractZwspSteg(input, args[0] == null ? "Auto" : args[0]);
+        }
+    },
+    {
+        name: "PDFStego Extract",
+        group: "Steganography",
+        description: "Extracts a message or file hidden by aagallag's PDFStego in a PDF. The tool encrypts the payload with AES-128-GCM, then writes IV (12 bytes) || GCM tag (16 bytes) || ciphertext as base64 into an invisible text run at font size 0 on the last page. PoDoFo stores that run as a hex string in a Flate-compressed content stream. This operation inflates the content streams, decodes literal and hex text strings, and tests each base64 candidate against the GCM tag; the key is PBKDF2-HMAC-SHA1 with the fixed salt barf and 10,000 rounds. Enter the password used by the encoder. GCM's tag is the only password check, and a wrong password or altered carrier is rejected rather than returning garbage. Use the PDF exactly as PDFStego wrote it; the operation returns the original file bytes.",
+        args: [{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractPdfStego(input, args[0] == null ? "" : args[0]);
         }
     },
     {

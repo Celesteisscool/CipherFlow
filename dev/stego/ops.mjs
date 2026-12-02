@@ -43,6 +43,19 @@ export const ops = [
         }
     },
     {
+        name: "JSteg-Shell Extract",
+        group: "Steganography",
+        description: "Extracts data hidden in a JPEG by John Korejwa's JSteg-Shell. Reads the JSteg payload, optionally decrypts the Shell's RC4-40 layer, and recognises the korejwa, cMk4 and cMk5 trailers. The legacy korejwa trailer stores a one-byte filename length before the signature and keeps the name at the start of the payload; cMk4 keeps the name after the data with its length before the signature, and cMk5 has no name. RC4-40 folds the password bytes into a five-byte key with XOR, runs the standard RC4 KSA and starts the stream at payload byte zero. Leave Password empty for an unencrypted carrier. The trailer is the only password check, so a wrong password normally fails to find a signature; a carrier without a trailer may be plain JSteg and should use JSteg Extract instead.",
+        args: [
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractJstegShell(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
         name: "F5 Extract",
         group: "Steganography",
         description: "Extracts a file hidden in a JPEG by Andreas Westfeld's F5 (2001), the algorithm behind the original f5.jar. F5 re-encodes the carrier and hides in quantised DCT coefficients: a password-seeded Java SHA1PRNG drives a Fisher-Yates permutation of every coefficient and the XOR pads on the 32-bit header and the payload. The header carries k in its top byte and the byte count in the low 23 bits; k=0 means plain LSBs, otherwise a (1, 2^k-1, k) matrix code carries k bits per group of 2^k-1 values. DC and zero coefficients are skipped, and a negative coefficient contributes the parity of its absolute value. Enter the password used with -p; f5.jar's own default when -p is omitted is abc123. F5 has no magic number or authentication, so a wrong password normally fails the header's k and length checks but cannot be ruled out entirely. Use the JPEG exactly as f5.jar wrote it, not a re-saved or re-encoded copy.",

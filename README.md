@@ -30,7 +30,7 @@ those files are cached the app works offline.
   or type it in.
 - **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
   Levels inspect containers and media. The Steganography category reads carriers written by
-  OpenStego, JPHide / JPSeek, JSteg, F5, SilentEye, stegpy, SNOW, StegFS, OutGuess, StegoShare,
+  OpenStego, JPHide / JPSeek, JSteg, JSteg-Shell, F5, SilentEye, stegpy, SNOW, StegFS, OutGuess, StegoShare,
   WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, steghide, StegoSuite,
   HStego and Stegify / Cloacked Pixel / LSBSteg, keeping the recovered file's name where the
   carrier stores one.

@@ -579,6 +579,46 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await throws("JSteg rejects a JPEG without JSteg data", () => runOp("JSteg Extract", clean, []));
 }
 
+/* --------------------------------------------------------------- JSteg-Shell */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "JSteg-Shell Extract");
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const got = await runOpFile(fixture.operation, carrier, fixture.values);
+            bytes(`${fixture.id} · ${fixture.tool}`, got.bytes, expected);
+            check(`${fixture.id} · recovered file name`, got.name === fixture.expectedName, `got ${got.name}`);
+            if (fixture.values[0]) {
+                await throws(`${fixture.id} · rejects a wrong password`,
+                    () => runOp(fixture.operation, carrier, ["wrong-password"]));
+            }
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    check("JSteg-Shell fixtures cover legacy, RC4-40, cMk4 and cMk5",
+        fixtures.some(f => f.id === "jstegshell-legacy") &&
+        fixtures.some(f => f.id === "jstegshell-rc4") &&
+        fixtures.some(f => f.id === "jstegshell-cmk4") &&
+        fixtures.some(f => f.id === "jstegshell-cmk5"));
+    const endNamed = Buffer.concat([
+        Buffer.from("data before the name"),
+        Buffer.from("end-name.txt\0"),
+        Buffer.from([13]),
+        Buffer.from("korejwa")
+    ]);
+    const parsed = T.jstegShellParse(endNamed);
+    check("JSteg-Shell legacy parser finds a trailing name",
+        parsed.name === "end-name.txt" && Buffer.from(parsed.data).toString() === "data before the name",
+        JSON.stringify({name: parsed.name, data: Buffer.from(parsed.data).toString()}));
+    const png = PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6});
+    await throws("JSteg-Shell rejects a non-JPEG", () => runOp("JSteg-Shell Extract", png, [""]));
+    await throws("JSteg-Shell rejects plain JSteg", () => runOp("JSteg-Shell Extract", fs.readFileSync(new URL("jsteg.jpg", fixtureDir)), [""]));
+}
+
 /* ----------------------------------------------------------------------- F5 */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);

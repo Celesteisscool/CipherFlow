@@ -84,6 +84,7 @@ const STEGO_LAB_FIXTURES = {
     "OpenStego Extract": "openstego-randomlsb",
     "JPHide / JPSeek Extract": "jphide",
     "JSteg Extract": "jsteg",
+    "JSteg-Shell Extract": "jstegshell-rc4",
     "F5 Extract": "f5",
     "SilentEye Extract": "silenteye-wav8",
     "Stegpy Extract": "stegpy-jpeg",
@@ -115,6 +116,7 @@ const STEGO_LAB_NAMES = {
     "StegoShare Extract": "stegoshare-set.payload.txt",
     "DeepSound Extract": "deepsound.paylo.txt",
     "Steghide Extract": "steghide.payload.txt",
+    "JSteg-Shell Extract": "jstegshell-note.txt",
     "wbStego4open Extract": "wbstego.txt",
     "StegoSuite Extract": "message.txt",
     "HStego Extract": "hstego.payload.bin"

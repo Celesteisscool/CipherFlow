@@ -338,6 +338,70 @@
       "also": "The vendor code needed one 64-bit portability fix to bitsource.c getrepwidth(): its original bit-counting loop assumed a 32-bit unsigned long, so on an LP64 build the five-bit field-width was 65508 and no payload could be read. The replacement counts significant bits directly; the on-wire header is unchanged. Sources: the jpeg-jsteg-v4 diff and jpeg-v4 tree from nic.funet.fi."
     },
     {
+      "id": "jstegshell-legacy",
+      "operation": "JSteg-Shell Extract",
+      "values": [
+        ""
+      ],
+      "carrier": "jstegshell-legacy.jpg",
+      "payload": "jstegshell.payload.txt",
+      "expectedName": "jstegshell-note.txt",
+      "mime": "image/jpeg",
+      "tool": "JSteg (Derek Upham's jpeg-jsteg-v4) with John Korejwa's legacy korejwa trailer",
+      "cover": "dev/stego/fixtures/jsteg.jpg decoded to PPM",
+      "command": "./djpeg dev/stego/fixtures/jsteg.jpg > cover.ppm; ./cjpeg -quality 90 -steg legacy.payload cover.ppm > legacy.jpg; mv legacy.jpg jstegshell-legacy.jpg (legacy.payload was written by the framing harness described in also)",
+      "verified": "./djpeg -steg verify.bin jstegshell-legacy.jpg (byte-for-byte match with the framed legacy payload)",
+      "also": "The JPEG layer was written by Upham's jpeg-jsteg-v4 cjpeg from the vendor source; the Shell wrapper was assembled by a Python harness because the 1.0A/2.0 GUI needs Windows, which is unavailable here. The legacy payload is the name, a NUL, the data, a one-byte name length (20, including that NUL), then korejwa. cjpeg -steg embedded the framed bytes exactly. The local jpeg-jsteg-v4 build needed the same 64-bit getrepwidth fix as the existing JSteg fixture: it counts significant bits directly, so the on-wire header is unchanged. The other three Shell carriers use the same rebuilt cjpeg."
+    },
+    {
+      "id": "jstegshell-rc4",
+      "operation": "JSteg-Shell Extract",
+      "values": [
+        "shellpass"
+      ],
+      "carrier": "jstegshell-rc4.jpg",
+      "payload": "jstegshell.payload.txt",
+      "expectedName": "jstegshell-note.txt",
+      "mime": "image/jpeg",
+      "tool": "JSteg (Derek Upham's jpeg-jsteg-v4) with John Korejwa's legacy korejwa trailer and JSteg-Shell RC4-40",
+      "cover": "dev/stego/fixtures/jsteg.jpg decoded to PPM",
+      "command": "./djpeg dev/stego/fixtures/jsteg.jpg > cover.ppm; ./cjpeg -quality 90 -steg rc4.payload cover.ppm > rc4.jpg; mv rc4.jpg jstegshell-rc4.jpg (rc4.payload was written by the framing harness described in also)",
+      "verified": "./djpeg -steg verify.bin jstegshell-rc4.jpg (byte-for-byte match with the framed ciphertext); the runtime's RC4-40 recovers the plaintext and rejects a wrong password",
+      "also": "The framed payload is the legacy name, NUL, data, name length 20 and korejwa, XORed with RC4-40 keyed by shellpass: five zero bytes with each password byte XORed into key[i % 5], then the standard RC4 KSA, with the stream starting at payload byte zero. The decrypted trailer is the only password check. cjpeg embedded the ciphertext exactly."
+    },
+    {
+      "id": "jstegshell-cmk4",
+      "operation": "JSteg-Shell Extract",
+      "values": [
+        ""
+      ],
+      "carrier": "jstegshell-cmk4.jpg",
+      "payload": "jstegshell-cmk4.payload.txt",
+      "expectedName": "jstegshell-cmk4.txt",
+      "mime": "image/jpeg",
+      "tool": "JSteg (Derek Upham's jpeg-jsteg-v4) with John Korejwa's cMk4 trailer",
+      "cover": "dev/stego/fixtures/jsteg.jpg decoded to PPM",
+      "command": "./djpeg dev/stego/fixtures/jsteg.jpg > cover.ppm; ./cjpeg -quality 90 -steg cmk4.payload cover.ppm > cmk4.jpg; mv cmk4.jpg jstegshell-cmk4.jpg (cmk4.payload was written by the framing harness described in also)",
+      "verified": "./djpeg -steg verify.bin jstegshell-cmk4.jpg (byte-for-byte match with the framed cMk4 payload)",
+      "also": "The cMk4 payload is the data, the name, a NUL, a flag byte (0x00), a one-byte name length (20, including the NUL), then cMk4. This follows the 2.0 extraction code, whose byte at length - 5 sets the data length. cjpeg -steg embedded the framed bytes exactly; the GUI was unavailable, so the wrapper is harness-built."
+    },
+    {
+      "id": "jstegshell-cmk5",
+      "operation": "JSteg-Shell Extract",
+      "values": [
+        ""
+      ],
+      "carrier": "jstegshell-cmk5.jpg",
+      "payload": "jstegshell-cmk5.payload.txt",
+      "expectedName": "jsteg-shell.payload.bin",
+      "mime": "image/jpeg",
+      "tool": "JSteg (Derek Upham's jpeg-jsteg-v4) with John Korejwa's cMk5 trailer",
+      "cover": "dev/stego/fixtures/jsteg.jpg decoded to PPM",
+      "command": "./djpeg dev/stego/fixtures/jsteg.jpg > cover.ppm; ./cjpeg -quality 90 -steg cmk5.payload cover.ppm > cmk5.jpg; mv cmk5.jpg jstegshell-cmk5.jpg (cmk5.payload was written by the framing harness described in also)",
+      "verified": "./djpeg -steg verify.bin jstegshell-cmk5.jpg (byte-for-byte match with the framed cMk5 payload)",
+      "also": "The cMk5 payload is the data, a flag byte (0x00), then cMk5. The format stores no name, so the operation returns the payload as jsteg-shell.payload.bin. cjpeg -steg embedded the framed bytes exactly; the GUI was unavailable, so the wrapper is harness-built."
+    },
+    {
       "id": "f5",
       "operation": "F5 Extract",
       "values": [

@@ -1651,6 +1651,108 @@ var CF_STEGO = (function () {
         return data;
     }
 
+    /* ----------------------------------------------------------- JSTEG-SHELL
+     * John Korejwa's JSteg Shell wraps Upham's JSteg payload. The legacy
+     * trailer is [name-length][korejwa] and keeps the name at the start;
+     * cMk4 keeps the name after the data and puts its length before "cMk4";
+     * cMk5 has no name. When encryption is on, RC4-40 covers the whole
+     * payload, including the trailer. The key is five zero bytes with each
+     * password byte XORed into key[i % 5], then the standard RC4 KSA; the
+     * stream starts at payload byte zero (Provos' stegbreak arc4_fixedkey).
+     */
+    function jstegShellEndsWith(bytes, text) {
+        if (bytes.length < text.length) return false;
+        var at = bytes.length - text.length;
+        for (var i = 0; i < text.length; i++) {
+            if (bytes[at + i] !== text.charCodeAt(i)) return false;
+        }
+        return true;
+    }
+
+    // A stored name is printable ASCII, optionally followed by NUL padding.
+    // Returning an empty string means the candidate slice is not a name.
+    function jstegShellName(bytes) {
+        if (!bytes || !bytes.length) return "";
+        var end = bytes.length;
+        while (end > 0 && bytes[end - 1] === 0) end--;
+        if (!end) return "";
+        var name = "";
+        for (var i = 0; i < end; i++) {
+            var c = bytes[i];
+            if (c < 0x20 || c > 0x7e) return "";
+            name += String.fromCharCode(c);
+        }
+        return name;
+    }
+
+    function jstegShellRc4(data, password) {
+        var text = String(password == null ? "" : password);
+        var key = new Uint8Array(5);
+        for (var i = 0; i < text.length; i++) key[i % 5] ^= text.charCodeAt(i) & 0xff;
+        var as = outguessRc4Init();
+        outguessAddRandom(as, key);
+        as.i = 0;
+        as.j = 0;
+        var out = new Uint8Array(data.length);
+        for (i = 0; i < data.length; i++) out[i] = data[i] ^ outguessRc4Byte(as);
+        return out;
+    }
+
+    function jstegShellParse(payload) {
+        var length = payload.length;
+        if (length >= 8 && jstegShellEndsWith(payload, "korejwa")) {
+            var nameLength = payload[length - 8];
+            var body = payload.subarray(0, length - 8);
+            var name = "";
+            var data = body;
+            if (nameLength > 0 && nameLength <= body.length) {
+                var startName = jstegShellName(body.subarray(0, nameLength));
+                // If the last byte of the body is NUL but the candidate at
+                // the front is not, the name was appended after the data.
+                var startTerminated = body[nameLength - 1] === 0;
+                var endTerminated = body[body.length - 1] === 0;
+                if (startName && (!endTerminated || startTerminated)) {
+                    name = startName;
+                    data = body.subarray(nameLength);
+                } else {
+                    var endName = jstegShellName(body.subarray(body.length - nameLength));
+                    if (endName) {
+                        name = endName;
+                        data = body.subarray(0, body.length - nameLength);
+                    } else if (startName) {
+                        name = startName;
+                        data = body.subarray(nameLength);
+                    }
+                }
+            }
+            return {signature: "korejwa", name: name, data: data, nameLength: nameLength};
+        }
+        if (length >= 6 && jstegShellEndsWith(payload, "cMk4")) {
+            var filenameLength = payload[length - 5];
+            var dataLength = length - 6 - filenameLength;
+            if (dataLength < 0) {
+                fail("The cMk4 trailer's filename length is larger than the payload.");
+            }
+            var cmk4Name = jstegShellName(payload.subarray(dataLength, length - 6));
+            return {signature: "cMk4", name: cmk4Name, data: payload.subarray(0, dataLength), nameLength: filenameLength};
+        }
+        if (length >= 5 && jstegShellEndsWith(payload, "cMk5")) {
+            return {signature: "cMk5", name: "", data: payload.subarray(0, length - 5), nameLength: 0};
+        }
+        fail("No JSteg-Shell trailer was found (expected korejwa, cMk4 or cMk5 at the end). " +
+            "If this carrier was encrypted, enter its password; otherwise it may be plain JSteg.");
+    }
+
+    function jstegShellFromJpeg(input, password) {
+        var payload = jstegFromJpeg(input);
+        var text = password == null ? "" : String(password);
+        var encrypted = text.length > 0;
+        var plain = encrypted ? jstegShellRc4(payload, text) : payload;
+        var result = jstegShellParse(plain);
+        result.encrypted = encrypted;
+        return result;
+    }
+
     /* ---------------------------------------------------------------------- F5
      * F5 (Andreas Westfeld, 2001) hides data in the quantised DCT coefficients
      * of a JPEG. Its generator is Java's sun.security.provider.SecureRandom
@@ -7828,6 +7930,11 @@ var CF_STEGO = (function () {
         return toByteArray(jstegFromJpeg(input));
     }
 
+    function jstegShellExtract(input, password) {
+        var result = jstegShellFromJpeg(input, password);
+        return toNamedFile(result.data, result.name, "jsteg-shell.payload.bin");
+    }
+
     function f5Extract(input, password) {
         return toByteArray(f5FromJpeg(input, password));
     }
@@ -9072,6 +9179,9 @@ var CF_STEGO = (function () {
         jphideFromJpeg: jphideFromJpeg,
         jstegFromJpeg: jstegFromJpeg,
         jstegBitReader: jstegBitReader,
+        jstegShellFromJpeg: jstegShellFromJpeg,
+        jstegShellParse: jstegShellParse,
+        jstegShellRc4: jstegShellRc4,
         f5Sha1: f5Sha1,
         f5Random: f5Random,
         f5Permutation: f5Permutation,
@@ -9091,6 +9201,7 @@ var CF_STEGO = (function () {
         extractOpenStego: openStegoExtract,
         extractJphide: jphideExtract,
         extractJsteg: jstegExtract,
+        extractJstegShell: jstegShellExtract,
         extractF5: f5Extract,
         extractSteghide: steghideExtract,
         steghideFromJpeg: steghideFromJpeg,

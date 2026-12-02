@@ -1,0 +1,1 @@
+StegX PNG metadata fixture.

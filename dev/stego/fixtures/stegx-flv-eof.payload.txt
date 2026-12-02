@@ -1,0 +1,1 @@
+StegX FLV EOF fixture.

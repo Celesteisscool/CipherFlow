@@ -1,0 +1,1 @@
+StegX MP3 ID3v1 EOF fixture.

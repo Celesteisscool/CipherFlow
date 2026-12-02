@@ -11287,8 +11287,643 @@ var CF_STEGO = (function () {
         return toNamedFile(result.data, "hstego.payload.bin", "hstego.payload.bin");
     }
 
+    /* ----------------------------------------------------------------- StegX
+     * StegX 1.1.0 (Heisenberk, GPL-3) appends a common signature after the
+     * carrier data: method byte (0 = no user password, 1 = password), algorithm
+     * byte (0 LSB, 1 EOF, 2 metadata, 3 EOC, 4 junk chunk), the payload length
+     * (little-endian uint32), a one-byte name length, the name XORed with the
+     * password and, for a carrier written without a user password, the 64-byte
+     * password StegX generated. The payload is shuffled by a password-seeded
+     * selection and then XORed with an LCG stream; payloads over 50,000 bytes
+     * skip the shuffle, and the metadata modes skip the XOR. This reader covers
+     * every carrier StegX 1.1.0 writes: BMP LSB/EOF/metadata, PNG EOF/metadata,
+     * WAV LSB/EOF, AVI junk chunk, FLV EOF/EOC and MP3 LSB/EOF.
+     */
+    var STEGX_LENGTH_MAX = 50000;
+    var STEGX_ALGO = {LSB: 0, EOF: 1, METADATA: 2, EOC: 3, JUNK: 4};
+    var STEGX_MP3_BITRATES = [
+        [],
+        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
+    ];
+    var STEGX_MP3_SAMPLE_RATES = [
+        [],
+        [44100, 48000, 32000, 0],
+        [22050, 24000, 16000, 0]
+    ];
+
+    function stegxSeed(password) {
+        var sum = 0;
+        for (var i = 0; i < password.length; i++) {
+            sum = (sum + (password.charCodeAt(i) & 0xff)) % 4294967295;
+        }
+        return sum >>> 0;
+    }
+
+    // StegX's LCG is rand.c's: 32-bit unsigned wraparound, then % UINT_MAX,
+    // then % INT_MAX. UINT_MAX itself maps to zero before the second modulus.
+    function stegxRandom(password) {
+        var state = stegxSeed(password) >>> 0;
+        return function () {
+            state = (Math.imul(1103515245, state) + 12345) >>> 0;
+            if (state === 4294967295) state = 0;
+            return state % 2147483647;
+        };
+    }
+
+    // The MP3 LSB path calls libc rand(), not rand.c's LCG. StegX's Linux
+    // build uses glibc's 31-bit add-back generator: srandom() fills a 31-word
+    // state, warms it up for 310 draws, then rand() returns each state sum >> 1.
+    function stegxGlibcRandom(password) {
+        var seed = stegxSeed(password);
+        if (seed === 0) seed = 1;
+        var state = new Int32Array(31);
+        state[0] = seed | 0;
+        for (var i = 1; i < state.length; i++) {
+            var prev = state[i - 1];
+            var hi = Math.trunc(prev / 127773);
+            var lo = prev % 127773;
+            var value = 16807 * lo - 2836 * hi;
+            if (value < 0) value += 2147483647;
+            state[i] = value | 0;
+        }
+        var fptr = 3;
+        var rptr = 0;
+        function next() {
+            state[fptr] = (state[fptr] + state[rptr]) | 0;
+            var result = state[fptr] >>> 1;
+            fptr++;
+            if (fptr >= state.length) {
+                fptr = 0;
+                rptr++;
+            } else {
+                rptr++;
+                if (rptr >= state.length) rptr = 0;
+            }
+            return result;
+        }
+        for (i = 0; i < state.length * 10; i++) next();
+        return next;
+    }
+
+    // protect_data() in extraction mode: pick the rang-th not-yet-used source
+    // position and copy it to the next output position. The LCG is rewound to
+    // the password seed for this call.
+    function stegxUnshuffle(data, password) {
+        var length = data.length;
+        var out = new Uint8Array(length);
+        var done = new Uint8Array(length);
+        var rand = stegxRandom(password);
+        var remaining = length + 1;
+        for (var i = 0; i < length; i++) {
+            var rang = rand() % (remaining - 1);
+            var m = 0;
+            while (done[m]) m++;
+            var seen = 0;
+            while (seen < rang) {
+                if (!done[m]) seen++;
+                m++;
+            }
+            while (done[m]) m++;
+            out[i] = data[m];
+            done[m] = 1;
+            remaining--;
+        }
+        return out;
+    }
+
+    // The FLV EOC mode permutes the video-tag order with protect_data() in
+    // insertion mode: permutation[m] is the original index stored at position
+    // m. Extracting needs the same table.
+    function stegxPermutation(length, password) {
+        var perm = length < 256 ? new Uint8Array(length) : new Uint32Array(length);
+        var done = new Uint8Array(length);
+        var rand = stegxRandom(password);
+        var remaining = length + 1;
+        for (var i = 0; i < length; i++) {
+            var rang = rand() % (remaining - 1);
+            var m = 0;
+            while (done[m]) m++;
+            var seen = 0;
+            while (seen < rang) {
+                if (!done[m]) seen++;
+                m++;
+            }
+            while (done[m]) m++;
+            perm[m] = i;
+            done[m] = 1;
+            remaining--;
+        }
+        return perm;
+    }
+
+    function stegxXor(data, password) {
+        var rand = stegxRandom(password);
+        var out = new Uint8Array(data.length);
+        for (var i = 0; i < data.length; i++) out[i] = data[i] ^ (rand() % 255);
+        return out;
+    }
+
+    function stegxReadSignature(bytes, at, password, label) {
+        if (at < 0 || at + 7 > bytes.length) {
+            fail(label + ": the carrier has no StegX signature where its format says it should be.");
+        }
+        var method = bytes[at];
+        var algo = bytes[at + 1];
+        var length = readLE32(bytes, at + 2);
+        var nameLength = bytes[at + 6];
+        var nameStart = at + 7;
+        if (nameStart + nameLength > bytes.length) {
+            fail(label + ": the StegX signature is truncated inside the stored file name.");
+        }
+        var pass = password == null ? "" : String(password);
+        if (method === 0) {
+            if (nameStart + nameLength + 64 > bytes.length) {
+                fail(label + ": the StegX signature is truncated inside its generated password.");
+            }
+            pass = "";
+            for (var p = 0; p < 64; p++) {
+                pass += String.fromCharCode(bytes[nameStart + nameLength + p]);
+            }
+        } else if (method === 1) {
+            if (!pass.length) {
+                fail(label + ": this carrier was written with a password. Enter the same password StegX used when hiding the file.");
+            }
+        } else {
+            fail(label + ": the StegX method byte " + method + " is not a format this decoder knows.");
+        }
+        if (length === 0) fail(label + ": the StegX signature says the hidden file is empty.");
+        if (length === 0xffffffff) fail(label + ": the StegX signature has an invalid payload length.");
+        var name = "";
+        for (var i = 0; i < nameLength; i++) {
+            name += String.fromCharCode(bytes[nameStart + i] ^ pass.charCodeAt(i % pass.length));
+        }
+        var payloadOffset = nameStart + nameLength + (method === 0 ? 64 : 0);
+        return {
+            method: method,
+            algo: algo,
+            length: length,
+            name: name.replace(/\0+/g, ""),
+            password: pass,
+            payloadOffset: payloadOffset
+        };
+    }
+
+    function stegxDecodePayload(raw, length, password) {
+        if (raw.length < length) fail("The StegX carrier ends before its declared payload length.");
+        var data = raw.subarray(0, length);
+        if (length > STEGX_LENGTH_MAX) return stegxXor(data, password);
+        return stegxXor(stegxUnshuffle(data, password), password);
+    }
+
+    function stegxMetadataPayload(raw, length, password) {
+        if (raw.length < length) fail("The StegX metadata carrier ends before its declared payload length.");
+        var data = raw.subarray(0, length);
+        if (length > STEGX_LENGTH_MAX) return stegxXor(data, password);
+        return stegxUnshuffle(data, password);
+    }
+
+    function stegxBmpInfo(bytes) {
+        if (bytes.length < 54 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("StegX needs a BMP carrier. Attach the BMP StegX wrote, not a re-saved copy.");
+        }
+        var fileSize = readLE32(bytes, 2);
+        var pixelOffset = readLE32(bytes, 10);
+        if (fileSize < 14 || fileSize > bytes.length || pixelOffset < 14 || pixelOffset > fileSize) {
+            fail("The BMP header does not point at a StegX signature inside the file.");
+        }
+        return {
+            signatureOffset: fileSize,
+            headerSize: pixelOffset,
+            dataSize: fileSize - pixelOffset
+        };
+    }
+
+    function stegxBmpLsbRandom(pixels, length, password) {
+        if (pixels.length < length * 4) fail("The BMP has too few pixel bytes for its StegX payload.");
+        var out = new Uint8Array(length);
+        var done = new Uint8Array(pixels.length);
+        var rand = stegxRandom(password);
+        var remaining = pixels.length + 1;
+        for (var i = 0; i < length; i++) {
+            for (var j = 0; j < 4; j++) {
+                var rang = rand() % (remaining - 1);
+                var m = 0;
+                while (done[m]) m++;
+                var seen = 0;
+                while (seen < rang) {
+                    if (!done[m]) seen++;
+                    m++;
+                }
+                while (done[m]) m++;
+                done[m] = 1;
+                remaining--;
+                out[i] += (pixels[m] & 0x03) << (6 - 2 * j);
+            }
+        }
+        return out;
+    }
+
+    function stegxLsbSequential(bytes, headerSize, length, password, label) {
+        if (headerSize + length * 4 > bytes.length) fail("The " + label + " has too few data bytes for its StegX payload.");
+        var out = new Uint8Array(length);
+        var rand = stegxRandom(password);
+        var at = headerSize;
+        for (var i = 0; i < length; i++) {
+            var value = 0;
+            for (var j = 0; j < 4; j++) {
+                var host = bytes[at++];
+                value += (host & 0x03) << (6 - 2 * j);
+            }
+            out[i] = value ^ (rand() % 255);
+        }
+        return out;
+    }
+
+    function stegxPngInfo(bytes) {
+        if (bytes.length < 20 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) {
+            fail("StegX needs a PNG carrier. Attach the PNG StegX wrote, not a re-saved copy.");
+        }
+        var at = 8;
+        var chunks = [];
+        while (at + 12 <= bytes.length) {
+            var size = readBE32(bytes, at);
+            var type = wavFourCC(bytes, at + 4);
+            var dataStart = at + 8;
+            var dataEnd = dataStart + size;
+            if (dataEnd + 4 > bytes.length) fail("The PNG is truncated inside its \"" + type + "\" chunk.");
+            if (type === "IEND") return {signatureOffset: dataEnd + 4, chunks: chunks};
+            chunks.push({type: type, dataStart: dataStart, dataEnd: dataEnd});
+            at = dataEnd + 4;
+        }
+        fail("The PNG has no IEND chunk to end its data.");
+    }
+
+    function stegxPngMetadataPayload(bytes, info, signature) {
+        // StegX stores the marker natively, so the bytes in the file are \"GETS\".
+        var parts = [];
+        var total = 0;
+        for (var i = 0; i < info.chunks.length; i++) {
+            var chunk = info.chunks[i];
+            if (chunk.type !== "tEXt" || chunk.dataEnd - chunk.dataStart < 4) continue;
+            if (wavFourCC(bytes, chunk.dataStart) !== "GETS") continue;
+            parts.push(bytes.subarray(chunk.dataStart + 4, chunk.dataEnd));
+            total += chunk.dataEnd - chunk.dataStart - 4;
+        }
+        if (total < signature.length) {
+            fail("The StegX tEXt chunks do not hold the payload the signature declares.");
+        }
+        var merged = new Uint8Array(total);
+        var at = 0;
+        for (var p = 0; p < parts.length; p++) {
+            merged.set(parts[p], at);
+            at += parts[p].length;
+        }
+        return stegxMetadataPayload(merged, signature.length, signature.password);
+    }
+
+    function stegxWavInfo(bytes) {
+        if (bytes.length < 44 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "WAVE") {
+            fail("StegX needs a WAV carrier: a RIFF file whose form type is WAVE. Attach the carrier StegX wrote, not a re-encoded copy.");
+        }
+        var at = 12;
+        var pcm = false;
+        while (at + 8 <= bytes.length) {
+            var id = wavFourCC(bytes, at);
+            var size = readLE32(bytes, at + 4);
+            var dataStart = at + 8;
+            var dataEnd = dataStart + size;
+            if (dataEnd > bytes.length) fail("The WAV is truncated inside its \"" + id + "\" chunk.");
+            if (id === "fmt ") {
+                if (size < 2) fail("The WAV fmt chunk has no audio-format field.");
+                pcm = readLE16(bytes, dataStart) === 1;
+            } else if (id === "data") {
+                if (size === 0) fail("The WAV data chunk is empty.");
+                return {
+                    signatureOffset: dataEnd,
+                    headerSize: dataStart,
+                    dataSize: size,
+                    pcm: pcm
+                };
+            }
+            at = dataEnd + (size & 1);
+        }
+        fail("The WAV has no data chunk to end its audio.");
+    }
+
+    function stegxMp3Header(header) {
+        var masked = (header & 0xFFFE0000) >>> 0;
+        return masked === 0xFFFA0000 || masked === 0xFFF20000;
+    }
+
+    function stegxMp3Tag(header) {
+        return ((header & 0xFFFFFF00) >>> 0) === 0x54414700;
+    }
+
+    function stegxMp3Version(header) {
+        var version = (header >>> 19) & 3;
+        return version === 3 ? 1 : version === 2 ? 2 : 0;
+    }
+
+    function stegxMp3FrameSize(header) {
+        var version = stegxMp3Version(header);
+        if (!version) fail("This MPEG frame uses MPEG 2.5, which StegX's frame walk does not handle.");
+        var bitrate = STEGX_MP3_BITRATES[version][(header >>> 12) & 0x0f];
+        var sampleRate = STEGX_MP3_SAMPLE_RATES[version][(header >>> 10) & 3];
+        if (!bitrate || !sampleRate) fail("The MP3 frame header has an invalid bitrate or sample rate.");
+        return Math.floor((144000 * bitrate) / sampleRate) + ((header >>> 9) & 1);
+    }
+
+    function stegxMp3Info(bytes) {
+        if (bytes.length < 4) fail("StegX needs an MP3 carrier: an ID3v2 tag or an MPEG Layer III frame. Attach the file StegX wrote, not a re-encoded copy.");
+        var at;
+        if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+            if (bytes.length < 10) fail("The ID3v2 tag header is truncated.");
+            var size = readBE32(bytes, 6);
+            var tagSize = (size & 0x7f) | ((size & 0x7f00) >>> 1) |
+                ((size & 0x7f0000) >>> 2) | ((size & 0x7f000000) >>> 3);
+            at = tagSize + 10;
+            if (at + 4 > bytes.length) fail("The ID3v2 tag runs past the end of the file.");
+        } else if (stegxMp3Header(readBE32(bytes, 0))) {
+            at = 0;
+        } else if (bytes.length >= 8 && stegxMp3Header(readBE32(bytes, 4))) {
+            at = 4;
+        } else {
+            fail("StegX needs an MP3 carrier: an ID3v2 tag or an MPEG Layer III frame. Attach the file StegX wrote, not a re-encoded copy.");
+        }
+        var pos = at;
+        var frames = 0;
+        while (pos + 4 <= bytes.length) {
+            var header = readBE32(bytes, pos);
+            if (!stegxMp3Header(header)) break;
+            var frameSize = stegxMp3FrameSize(header);
+            if (frameSize < 4 || pos + frameSize > bytes.length) {
+                fail("The MP3 frame at byte " + pos + " runs past the end of the file.");
+            }
+            pos += frameSize;
+            frames++;
+        }
+        if (!frames) fail("The MP3 has no readable MPEG Layer III frames.");
+        var eof;
+        if (pos + 4 <= bytes.length) {
+            var next = readBE32(bytes, pos);
+            if (stegxMp3Tag(next)) {
+                if (pos + 128 > bytes.length) fail("The MP3 ID3v1 tag is truncated.");
+                eof = pos + 128;
+            } else {
+                eof = pos;
+            }
+        } else {
+            eof = pos;
+        }
+        return {firstFrame: at, frames: frames, signatureOffset: eof};
+    }
+
+    function stegxMp3LsbPayload(bytes, info, signature) {
+        if (signature.length * 8 > info.frames * 3) {
+            fail("The MP3 has too few frame headers for its StegX payload.");
+        }
+        var out = new Uint8Array(signature.length);
+        var rand = stegxGlibcRandom(signature.password);
+        var at = info.firstFrame;
+        var made = 0;
+        var value = 0;
+        var bits = 0;
+        while (made < signature.length) {
+            if (at + 4 > bytes.length) fail("The MP3 ends before the StegX payload is complete.");
+            var header = readBE32(bytes, at);
+            if (!stegxMp3Header(header)) fail("The MP3 frame headers stop before the StegX payload is complete.");
+            var frameSize = stegxMp3FrameSize(header);
+            if (frameSize < 4 || at + frameSize > bytes.length) {
+                fail("The MP3 frame at byte " + at + " runs past the end of the file.");
+            }
+            var headerBits = [(header >>> 2) & 1, (header >>> 3) & 1, (header >>> 8) & 1];
+            for (var i = 0; i < 3; i++) {
+                value |= headerBits[i] << bits;
+                bits++;
+                if (bits === 8) {
+                    out[made++] = (value ^ (rand() % 255)) & 0xff;
+                    value = 0;
+                    bits = 0;
+                }
+            }
+            at += frameSize;
+        }
+        return out;
+    }
+
+    function stegxAviInfo(bytes) {
+        if (bytes.length < 12 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "AVI ") {
+            fail("StegX needs an AVI carrier: a RIFF file whose form type is AVI. Attach the carrier StegX wrote, not a re-saved or re-muxed copy.");
+        }
+        return {signatureOffset: readLE32(bytes, 4) + 8};
+    }
+
+    function stegxFlvInfo(bytes) {
+        if (bytes.length < 13 || wavFourCC(bytes, 0) !== "FLV\u0001") {
+            fail("StegX needs an FLV carrier. Attach the FLV file StegX wrote, not a re-muxed or re-encoded copy.");
+        }
+        var headerSize = readBE32(bytes, 5);
+        if (headerSize < 9 || headerSize + 4 > bytes.length) {
+            fail("The FLV header size is invalid.");
+        }
+        var at = headerSize + 4;
+        var videoTags = [];
+        while (at + 11 <= bytes.length) {
+            var type = bytes[at];
+            if (type !== 8 && type !== 9 && type !== 18) break;
+            var size = (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3];
+            var dataStart = at + 11;
+            var dataEnd = dataStart + size;
+            if (dataEnd + 4 > bytes.length) fail("The FLV file is truncated inside a tag.");
+            if (type === 9) {
+                videoTags.push({start: at, dataStart: dataStart, dataEnd: dataEnd, size: size});
+            }
+            at = dataEnd + 4;
+        }
+        return {signatureOffset: at, videoTags: videoTags};
+    }
+
+    function stegxFlvEocPayload(bytes, info, signature) {
+        var count = info.videoTags.length;
+        if (!count) fail("The StegX FLV EOC carrier has no video tags to read.");
+        var perTag = Math.floor(signature.length / count);
+        var remainder = signature.length % count;
+        if (perTag === 0) fail("The StegX FLV EOC payload is too short to be spread over this carrier's video tags.");
+        var perm = count < 256 ? stegxPermutation(count, signature.password) : null;
+        var out = new Uint8Array(signature.length);
+        var written = 0;
+        for (var block = 0; block < count; block++) {
+            var tagIndex = block;
+            if (perm) {
+                tagIndex = 0;
+                while (perm[tagIndex] !== block) tagIndex++;
+            }
+            var tag = info.videoTags[tagIndex];
+            var length = block === count - 1 ? perTag + remainder : perTag;
+            var start = tag.dataEnd - length;
+            if (start < tag.dataStart) {
+                fail("The StegX FLV EOC block in video tag " + (tagIndex + 1) + " is shorter than its declared share.");
+            }
+            var rand = stegxRandom(signature.password);
+            for (var i = 0; i < length; i++) {
+                out[written + i] = bytes[start + i] ^ (rand() % 255);
+            }
+            written += length;
+        }
+        return out;
+    }
+
+    function stegxExtract(input, carrier, password) {
+        var bytes = toBytes(input);
+        var selected = String(carrier == null ? "Auto" : carrier).trim();
+        var kind = selected === "Auto" ? "" : selected;
+        if (!kind) {
+            if (bytes.length >= 4 && ((bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || stegxMp3Header(readBE32(bytes, 0)))) kind = "MP3";
+            else if (bytes.length >= 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") kind = "WAV";
+            else if (bytes.length >= 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "AVI ") kind = "AVI";
+            else if (bytes.length >= 4 && wavFourCC(bytes, 0) === "FLV\u0001") kind = "FLV";
+            else if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) kind = "BMP";
+            else if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) kind = "PNG";
+            else fail("StegX: Auto could not identify a BMP, PNG, WAV, AVI, FLV or MP3 carrier. Choose the carrier type, or attach the file StegX wrote.");
+        }
+        if (kind !== "AVI" && kind !== "FLV" && kind !== "BMP" && kind !== "PNG" && kind !== "WAV" && kind !== "MP3") {
+            fail("StegX: choose Auto, BMP, PNG, WAV, AVI, FLV or MP3 as the carrier.");
+        }
+        if (kind === "BMP") {
+            var bmp = stegxBmpInfo(bytes);
+            var bmpSignature = stegxReadSignature(bytes, bmp.signatureOffset, password, "StegX BMP");
+            var bmpData;
+            if (bmpSignature.algo === STEGX_ALGO.LSB) {
+                if (bmpSignature.length > STEGX_LENGTH_MAX || bmp.dataSize > STEGX_LENGTH_MAX) {
+                    bmpData = stegxLsbSequential(
+                        bytes.subarray(0, bmp.signatureOffset),
+                        bmp.headerSize,
+                        bmpSignature.length,
+                        bmpSignature.password,
+                        "BMP");
+                } else {
+                    bmpData = stegxBmpLsbRandom(
+                        bytes.subarray(bmp.headerSize, bmp.signatureOffset),
+                        bmpSignature.length,
+                        bmpSignature.password);
+                }
+            } else if (bmpSignature.algo === STEGX_ALGO.EOF) {
+                bmpData = stegxDecodePayload(
+                    bytes.subarray(bmpSignature.payloadOffset),
+                    bmpSignature.length,
+                    bmpSignature.password);
+            } else if (bmpSignature.algo === STEGX_ALGO.METADATA) {
+                var bmpMetadataStart = bmp.headerSize - bmpSignature.length;
+                if (bmpMetadataStart < 14) fail("The BMP header does not leave room for its StegX metadata payload.");
+                bmpData = stegxMetadataPayload(
+                    bytes.subarray(bmpMetadataStart),
+                    bmpSignature.length,
+                    bmpSignature.password);
+            } else {
+                fail("This BMP's StegX signature says algorithm " + bmpSignature.algo + ", not the LSB, EOF or metadata mode this reader handles.");
+            }
+            return toNamedFile(bmpData, bmpSignature.name, "stegx.payload.bin");
+        }
+        if (kind === "PNG") {
+            var png = stegxPngInfo(bytes);
+            var pngSignature = stegxReadSignature(bytes, png.signatureOffset, password, "StegX PNG");
+            var pngData;
+            if (pngSignature.algo === STEGX_ALGO.EOF) {
+                pngData = stegxDecodePayload(
+                    bytes.subarray(pngSignature.payloadOffset),
+                    pngSignature.length,
+                    pngSignature.password);
+            } else if (pngSignature.algo === STEGX_ALGO.METADATA) {
+                pngData = stegxPngMetadataPayload(bytes, png, pngSignature);
+            } else {
+                fail("This PNG's StegX signature says algorithm " + pngSignature.algo + ", not the EOF or metadata mode this reader handles.");
+            }
+            return toNamedFile(pngData, pngSignature.name, "stegx.payload.bin");
+        }
+        if (kind === "WAV") {
+            var wav = stegxWavInfo(bytes);
+            var wavSignature = stegxReadSignature(bytes, wav.signatureOffset, password, "StegX WAV");
+            var wavData;
+            if (wavSignature.algo === STEGX_ALGO.LSB) {
+                if (!wav.pcm) {
+                    fail("This WAV is not PCM audio, and StegX never writes the WAV LSB mode into a non-PCM stream.");
+                }
+                wavData = stegxLsbSequential(
+                    bytes.subarray(0, wav.signatureOffset),
+                    wav.headerSize,
+                    wavSignature.length,
+                    wavSignature.password,
+                    "WAV");
+            } else if (wavSignature.algo === STEGX_ALGO.EOF) {
+                wavData = stegxDecodePayload(
+                    bytes.subarray(wavSignature.payloadOffset),
+                    wavSignature.length,
+                    wavSignature.password);
+            } else {
+                fail("This WAV's StegX signature says algorithm " + wavSignature.algo + ", not the LSB or EOF mode this reader handles.");
+            }
+            return toNamedFile(wavData, wavSignature.name, "stegx.payload.bin");
+        }
+        if (kind === "MP3") {
+            var mp3 = stegxMp3Info(bytes);
+            var mp3Signature = stegxReadSignature(bytes, mp3.signatureOffset, password, "StegX MP3");
+            var mp3Data;
+            if (mp3Signature.algo === STEGX_ALGO.LSB) {
+                mp3Data = stegxMp3LsbPayload(bytes, mp3, mp3Signature);
+            } else if (mp3Signature.algo === STEGX_ALGO.EOF) {
+                mp3Data = stegxDecodePayload(
+                    bytes.subarray(mp3Signature.payloadOffset),
+                    mp3Signature.length,
+                    mp3Signature.password);
+            } else {
+                fail("This MP3's StegX signature says algorithm " + mp3Signature.algo + ", not the LSB or EOF mode this reader handles.");
+            }
+            return toNamedFile(mp3Data, mp3Signature.name, "stegx.payload.bin");
+        }
+        if (kind === "AVI") {
+            var avi = stegxAviInfo(bytes);
+            var aviSignatureOffset = avi.signatureOffset;
+            if (aviSignatureOffset < 12 || aviSignatureOffset > bytes.length) {
+                fail("The AVI RIFF size does not point at a StegX signature.");
+            }
+            if (aviSignatureOffset >= 4 && wavFourCC(bytes, aviSignatureOffset - 4) !== "JUNK") {
+                fail("The AVI carrier has no StegX JUNK chunk at its RIFF end.");
+            }
+            var aviSignature = stegxReadSignature(bytes, aviSignatureOffset, password, "StegX AVI");
+            if (aviSignature.algo !== STEGX_ALGO.JUNK) {
+                fail("This AVI's StegX signature says algorithm " + aviSignature.algo + ", not the Junk-chunk mode this reader handles.");
+            }
+            var aviData = stegxDecodePayload(
+                bytes.subarray(aviSignature.payloadOffset),
+                aviSignature.length,
+                aviSignature.password);
+            return toNamedFile(aviData, aviSignature.name, "stegx.payload.bin");
+        }
+        var flv = stegxFlvInfo(bytes);
+        var flvSignature = stegxReadSignature(bytes, flv.signatureOffset, password, "StegX FLV");
+        var flvData;
+        if (flvSignature.algo === STEGX_ALGO.EOF) {
+            flvData = stegxDecodePayload(
+                bytes.subarray(flvSignature.payloadOffset),
+                flvSignature.length,
+                flvSignature.password);
+        } else if (flvSignature.algo === STEGX_ALGO.EOC) {
+            flvData = stegxFlvEocPayload(bytes, flv, flvSignature);
+        } else {
+            fail("This FLV's StegX signature says algorithm " + flvSignature.algo + ", not the EOF or EOC mode this reader handles.");
+        }
+        return toNamedFile(flvData, flvSignature.name, "stegx.payload.bin");
+    }
+
     return {
         toBytes: toBytes,
+        extractStegX: stegxExtract,
+        stegxReadSignature: stegxReadSignature,
+        stegxMetadataPayload: stegxMetadataPayload,
+        stegxBmpLsbRandom: stegxBmpLsbRandom,
+        stegxRandom: stegxRandom,
+        stegxUnshuffle: stegxUnshuffle,
         extractHStego: hstegoExtract,
         md5: md5,
         desDecryptBlock: desDecryptBlock,
@@ -13987,6 +14622,17 @@ var CF_SPECS = [
         outputType: "byteArray",
         run: async function (input, args) {
             return Array.from(await CF_MP3STEGO.extract(input, args[0] == null ? "" : args[0]));
+        }
+    },
+    {
+        name: "StegX Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by StegX 1.1.0 (Heisenberk) in a BMP, PNG, WAV, AVI, FLV or MP3 carrier. BMP carriers use StegX's LSB, EOF or metadata modes: the LSB mode stores two bits in the low bits of each pixel byte (through the password-seeded random permutation, or sequentially XORed when the pixels or payload exceed 50,000 bytes), the EOF mode appends the payload after the pixels, and the metadata mode inserts it between the header and the pixels, updating the two length fields. PNG carries the payload in its EOF or metadata mode; the metadata mode splits it over two tEXt chunks marked for StegX. WAV carriers use StegX's LSB or EOF mode: the LSB mode, which StegX only writes for PCM audio, stores two bits in the low bits of each data byte, always in the sequential XOR layout (never the random permutation used for BMP), and the EOF mode appends the payload after the data chunk, whether or not the stream is PCM. MP3 carriers use StegX's LSB mode, which writes three bits into each MPEG 1/2 Layer III frame header (the copyright, original and private bits) and XORs the bytes with glibc's rand() stream seeded from the password, or its EOF mode, which appends the signature and payload after the last frame or ID3v1 tag. AVI carriers use the Junk-chunk mode: a JUNK marker and the signature follow the RIFF size field, outside the container's declared data. FLV carriers put the signature after the last tag; the EOF mode keeps the whole payload there, while the EOC mode spreads it over the video tags, permutes their order with the password-seeded shuffle and XORs each block with a generator restarted for that block. The signature holds a method byte, the algorithm, the payload length, the stored file name and, for a carrier written without a user password, the 64-character password StegX generated. The payload is unshuffled and XORed with the same password-seeded LCG stream after the signature, except the metadata modes, which only unshuffle (or only XOR a payload over 50,000 bytes). Enter the password used when hiding, or leave it empty only for a carrier StegX made without one. This operation reads BMP, PNG, WAV, AVI, FLV and MP3 carriers. The recovered file keeps the name stored in the signature.",
+        args: [{"name":"Carrier","type":"option","value":["Auto","BMP","PNG","WAV","AVI","FLV","MP3"],"defaultIndex":0},{"name":"Password","type":"string","value":""}],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractStegX(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
         }
     }
 ];

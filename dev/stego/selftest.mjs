@@ -1475,6 +1475,118 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
         () => runOp("HStego Extract", fs.readFileSync(new URL("hstego-phase3/gray-text.png", dir)), ["JPEG", "phase3-password"]));
 }
 
+/* ------------------------------------------------------------------- StegX */
+{
+    const dir = new URL("./fixtures/", import.meta.url);
+    const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", dir), "utf8"));
+    const fixtures = (manifest.fixtures || []).filter(f => f.operation === "StegX Extract");
+    check("StegX has vendor BMP, PNG, WAV, AVI, FLV and MP3 carriers, with and without a user password",
+        fixtures.length >= 17 &&
+            fixtures.some(f => f.id === "stegx-bmp-lsb-random") &&
+            fixtures.some(f => f.id === "stegx-bmp-lsb-seq") &&
+            fixtures.some(f => f.id === "stegx-bmp-eof") &&
+            fixtures.some(f => f.id === "stegx-bmp-metadata") &&
+            fixtures.some(f => f.id === "stegx-png-eof") &&
+            fixtures.some(f => f.id === "stegx-png-metadata") &&
+            fixtures.some(f => f.id === "stegx-wav-lsb") &&
+            fixtures.some(f => f.id === "stegx-wav-eof") &&
+            fixtures.some(f => f.id === "stegx-wav-eof-float") &&
+            fixtures.some(f => f.id === "stegx-mp3-lsb") &&
+            fixtures.some(f => f.id === "stegx-mp3-eof") &&
+            fixtures.some(f => f.id === "stegx-mp3-id3v1-lsb") &&
+            fixtures.some(f => f.id === "stegx-mp3-id3v1-eof") &&
+            fixtures.some(f => f.id === "stegx-avi-junk") &&
+            fixtures.some(f => f.id === "stegx-avi-open") &&
+            fixtures.some(f => f.id === "stegx-flv-eof") &&
+            fixtures.some(f => f.id === "stegx-flv-eoc"),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, dir));
+            const expected = fs.readFileSync(new URL(fixture.payload, dir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const fixture = name => fs.readFileSync(new URL(name, dir));
+    const avi = fixture("stegx-avi-junk.avi");
+    const aviExpected = fixture("stegx-avi.payload.txt");
+    bytes("StegX Auto detects the AVI Junk-chunk carrier",
+        await runOp("StegX Extract", avi, ["Auto", "stegx-avi-pass"]), aviExpected);
+    bytes("StegX Auto detects the BMP LSB carrier",
+        await runOp("StegX Extract", fixture("stegx-bmp-lsb-random.bmp"), ["Auto", "stegx-bmp-pass"]),
+        fixture("stegx-bmp-lsb.payload.txt"));
+    bytes("StegX Auto detects the PNG metadata carrier",
+        await runOp("StegX Extract", fixture("stegx-png-metadata.png"), ["Auto", "stegx-png-pass"]),
+        fixture("stegx-png-metadata.payload.txt"));
+    bytes("StegX picks the BMP LSB mode from the signature",
+        await runOp("StegX Extract", fixture("stegx-bmp-lsb-seq.bmp"), ["BMP", "stegx-bmp-pass"]),
+        fixture("stegx-bmp-lsb-seq.payload.txt"));
+    bytes("StegX Auto detects the WAV LSB carrier",
+        await runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["Auto", "stegx-wav-pass"]),
+        fixture("stegx-wav-lsb.payload.txt"));
+    bytes("StegX Auto detects the WAV non-PCM EOF carrier",
+        await runOp("StegX Extract", fixture("stegx-wav-eof-float.wav"), ["Auto", "stegx-wav-pass"]),
+        fixture("stegx-wav-eof-float.payload.txt"));
+    bytes("StegX Auto detects the MP3 LSB carrier",
+        await runOp("StegX Extract", fixture("stegx-mp3-lsb.mp3"), ["Auto", "stegx-mp3-pass"]),
+        fixture("stegx-mp3-lsb.payload.txt"));
+    bytes("StegX Auto detects the MP3 ID3v1 EOF carrier",
+        await runOp("StegX Extract", fixture("stegx-mp3-id3v1-eof.mp3"), ["Auto", "stegx-mp3-pass"]),
+        fixture("stegx-mp3-id3v1-eof.payload.txt"));
+    bytes("StegX picks the MP3 EOF mode from the signature",
+        await runOp("StegX Extract", fixture("stegx-mp3-eof.mp3"), ["MP3", "stegx-mp3-pass"]),
+        fixture("stegx-mp3-eof.payload.txt"));
+    bytes("StegX rebuilds an MP3 LSB payload from ID3v1-tagged frames",
+        await runOp("StegX Extract", fixture("stegx-mp3-id3v1-lsb.mp3"), ["MP3", "stegx-mp3-pass"]),
+        fixture("stegx-mp3-id3v1-lsb.payload.txt"));
+    bytes("StegX picks the WAV EOF mode from the signature",
+        await runOp("StegX Extract", fixture("stegx-wav-eof.wav"), ["WAV", "stegx-wav-pass"]),
+        fixture("stegx-wav-eof.payload.txt"));
+    bytes("StegX ignores a password on a carrier written without one",
+        await runOp("StegX Extract", fixture("stegx-avi-open.avi"), ["Auto", "not-used"]),
+        fixture("stegx-open.payload.txt"));
+    bytes("StegX Auto detects the FLV EOC carrier",
+        await runOp("StegX Extract", fixture("stegx-flv-eoc.flv"), ["Auto", "stegx-flv-eoc-pass"]),
+        fixture("stegx-flv-eoc.payload.txt"));
+
+    const named = await runOpFile("StegX Extract", avi, ["AVI", "stegx-avi-pass"]);
+    check("StegX keeps the stored filename", named.name === "stegx-avi.payload.txt",
+        JSON.stringify(named.name));
+    const namedMp3 = await runOpFile("StegX Extract", fixture("stegx-mp3-lsb.mp3"), ["MP3", "stegx-mp3-pass"]);
+    check("StegX keeps the MP3 stored filename", namedMp3.name === "stegx-mp3-lsb.payload.txt",
+        JSON.stringify(namedMp3.name));
+    await wrongSecret("StegX does not accept a wrong AVI password",
+        () => runOp("StegX Extract", avi, ["AVI", "wrong-stegx-pass"]), aviExpected);
+    await wrongSecret("StegX does not accept a wrong FLV EOC password",
+        () => runOp("StegX Extract", fixture("stegx-flv-eoc.flv"), ["FLV", "wrong-stegx-pass"]),
+        fixture("stegx-flv-eoc.payload.txt"));
+    await wrongSecret("StegX does not accept a wrong BMP password",
+        () => runOp("StegX Extract", fixture("stegx-bmp-eof.bmp"), ["BMP", "wrong-stegx-pass"]),
+        fixture("stegx-bmp-eof.payload.txt"));
+    await wrongSecret("StegX does not accept a wrong PNG password",
+        () => runOp("StegX Extract", fixture("stegx-png-eof.png"), ["PNG", "wrong-stegx-pass"]),
+        fixture("stegx-png-eof.payload.txt"));
+    await wrongSecret("StegX does not accept a wrong WAV password",
+        () => runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["WAV", "wrong-stegx-pass"]),
+        fixture("stegx-wav-lsb.payload.txt"));
+    await wrongSecret("StegX does not accept a wrong MP3 password",
+        () => runOp("StegX Extract", fixture("stegx-mp3-lsb.mp3"), ["MP3", "wrong-stegx-pass"]),
+        fixture("stegx-mp3-lsb.payload.txt"));
+    await throws("StegX rejects a plain RIFF/WAVE file",
+        () => runOp("StegX Extract", fixture("wavsteg-16-mono.wav"), ["Auto", "stegx-pass"]));
+    await throws("StegX rejects the PNG reader on a BMP carrier",
+        () => runOp("StegX Extract", fixture("stegx-bmp-eof.bmp"), ["PNG", "stegx-bmp-pass"]));
+    await throws("StegX rejects the AVI reader on a WAV carrier",
+        () => runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["AVI", "stegx-wav-pass"]));
+    await throws("StegX rejects the MP3 reader on a WAV carrier",
+        () => runOp("StegX Extract", fixture("stegx-wav-lsb.wav"), ["MP3", "stegx-wav-pass"]));
+    await throws("StegX rejects the FLV reader on an AVI carrier",
+        () => runOp("StegX Extract", avi, ["FLV", "stegx-avi-pass"]));
+}
+
 /* ---------------------------------------------------- stored filenames */
 // Formats that carry the original name must expose it, not just the bytes:
 // the app turns this into the file row and the save-as name.

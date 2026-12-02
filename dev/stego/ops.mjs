@@ -302,5 +302,19 @@ export const ops = [
         run: async function (input, args) {
             return Array.from(await CF_MP3STEGO.extract(input, args[0] == null ? "" : args[0]));
         }
+    },
+    {
+        name: "StegX Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by StegX 1.1.0 (Heisenberk) in a BMP, PNG, WAV, AVI, FLV or MP3 carrier. BMP carriers use StegX's LSB, EOF or metadata modes: the LSB mode stores two bits in the low bits of each pixel byte (through the password-seeded random permutation, or sequentially XORed when the pixels or payload exceed 50,000 bytes), the EOF mode appends the payload after the pixels, and the metadata mode inserts it between the header and the pixels, updating the two length fields. PNG carries the payload in its EOF or metadata mode; the metadata mode splits it over two tEXt chunks marked for StegX. WAV carriers use StegX's LSB or EOF mode: the LSB mode, which StegX only writes for PCM audio, stores two bits in the low bits of each data byte, always in the sequential XOR layout (never the random permutation used for BMP), and the EOF mode appends the payload after the data chunk, whether or not the stream is PCM. MP3 carriers use StegX's LSB mode, which writes three bits into each MPEG 1/2 Layer III frame header (the copyright, original and private bits) and XORs the bytes with glibc's rand() stream seeded from the password, or its EOF mode, which appends the signature and payload after the last frame or ID3v1 tag. AVI carriers use the Junk-chunk mode: a JUNK marker and the signature follow the RIFF size field, outside the container's declared data. FLV carriers put the signature after the last tag; the EOF mode keeps the whole payload there, while the EOC mode spreads it over the video tags, permutes their order with the password-seeded shuffle and XORs each block with a generator restarted for that block. The signature holds a method byte, the algorithm, the payload length, the stored file name and, for a carrier written without a user password, the 64-character password StegX generated. The payload is unshuffled and XORed with the same password-seeded LCG stream after the signature, except the metadata modes, which only unshuffle (or only XOR a payload over 50,000 bytes). Enter the password used when hiding, or leave it empty only for a carrier StegX made without one. This operation reads BMP, PNG, WAV, AVI, FLV and MP3 carriers. The recovered file keeps the name stored in the signature.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "BMP", "PNG", "WAV", "AVI", "FLV", "MP3"], defaultIndex: 0},
+            {name: "Password", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractStegX(input, args[0] || "Auto", args[1] == null ? "" : args[1]);
+        }
     }
 ];

@@ -101,7 +101,8 @@ const STEGO_LAB_FIXTURES = {
     "Stegify/CloackedPixel/LSBSteg Extract": "cloacked-pixel-lsb",
     "StegoSuite Extract": "stegosuite-png",
     "HStego Extract": ["hstego-png", "hstego-tiff-gray", "hstego-tiff-rgb", "hstego-tiff-rgba"],
-    "MP3Stego Extract": "mp3stego-mono"
+    "MP3Stego Extract": "mp3stego-mono",
+    "StegX Extract": ["stegx-avi-junk", "stegx-flv-eoc", "stegx-bmp-lsb-random", "stegx-png-metadata", "stegx-wav-lsb", "stegx-mp3-lsb", "stegx-mp3-id3v1-eof"]
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
 // It is not always the fixture's payload filename (SilentEye's is the message
@@ -132,13 +133,15 @@ const stegoLabChecks = new Map();
             stegoLabChecks.get(op).push({
                 op,
                 kind: "stego",
+                id: fixture.id,
                 name: `${fixture.id} · ${fixture.carrier}`,
-                inputBase64: carrier.toString("base64"),
-                expectedBase64: payload.toString("base64"),
+                carrier: fixture.carrier,
+                payload: fixture.payload,
+                inputSize: carrier.length,
+                expectedSize: payload.length,
                 expected: payload.toString("utf8"),
                 recipe: [{op, args: fixture.values}],
                 expectedName: STEGO_LAB_NAMES[op],
-                carrier: fixture.carrier,
                 tool: fixture.tool
             });
         }

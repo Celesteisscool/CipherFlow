@@ -23,7 +23,41 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="353">
-<meta name="cipherflow-version" content="1.0.5.1">
+<meta name="cipherflow-version" content="1.0.5.2">
+<meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
+<script>
+/* Page counts are opt-in. The endpoint above is inert until this browser says yes in
+ * Settings; this reads that answer before the page finishes parsing, so a returning visitor
+ * is counted once per load and everyone else makes no request at all. */
+(function () {
+    var meta = document.querySelector('meta[name="cipherflow-analytics"]');
+    if (!meta) return;
+    var KEY = "cipherflow.analytics.v1";
+    var on = false;
+    try { on = localStorage.getItem(KEY) === "on"; } catch (e) { /* storage unavailable */ }
+    window.cipherflowAnalytics = {
+        enabled: function () { return on; },
+        load: function () {
+            if (!on || document.getElementById("cipherflowAnalytics")) return;
+            var s = document.createElement("script");
+            s.id = "cipherflowAnalytics";
+            s.async = true;
+            s.src = "https://gc.zgo.at/count.js";
+            s.setAttribute("data-goatcounter", meta.getAttribute("content"));
+            document.head.appendChild(s);
+        },
+        set: function (value) {
+            on = Boolean(value);
+            try {
+                if (on) localStorage.setItem(KEY, "on");
+                else localStorage.removeItem(KEY);
+            } catch (e) { /* storage unavailable */ }
+            if (on) this.load();
+        }
+    };
+    if (on) window.cipherflowAnalytics.load();
+})();
+</script>
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4357,7 +4391,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.1">CipherFlow · v1.0.5.1</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.2">CipherFlow · v1.0.5.2</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -4633,9 +4667,17 @@ textarea.note-text {
                 <p class="kb-hint" id="kbHint"></p>
                 <p class="kb-fixed">The switch above starts off, so none of these keys does anything until you turn it on. The arrows, <kbd>Enter</kbd>, <kbd>Escape</kbd>, <kbd>Delete</kbd> and <kbd>1</kbd>–<kbd>9</kbd> are always on and cannot be rebound: they are how a card, a port pick or a box is left.</p>
             </details>
+            <details class="settings-group">
+                <summary>Privacy</summary>
+                <div class="kb-master">
+                    <span class="kb-master-text"><b>Anonymous page counts</b><small>One count per page load at goatcounter.com — no cookies, no identifier, and nothing you type or open.</small></span>
+                    <button type="button" class="switch kb-all" id="analyticsSwitch" role="switch" aria-checked="false" aria-label="Anonymous page counts" title="Page counts are off: click to share them"></button>
+                </div>
+                <p class="kb-fixed">Off by default and saved in this browser only. Once on, each page load is counted once; turning it off stops the count from the next load. Your graphs and everything you type stay on this machine either way.</p>
+            </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.5.1">CipherFlow v1.0.5.1</span>
+            <span class="settings-version" title="CipherFlow version 1.0.5.2">CipherFlow v1.0.5.2</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -20978,6 +21020,26 @@ function initSettings() {
     }
     $("#settingsDone")?.addEventListener("click", closeSettings);
     modal.addEventListener("click", ev => { if (ev.target === modal) closeSettings(); });
+    // Page counts are opt-in. The switch writes the same key the head loader reads on the next
+    // load, and the loader is the only thing that ever inserts the count script.
+    const analyticsSwitch = $("#analyticsSwitch");
+    if (analyticsSwitch) {
+        const syncAnalytics = () => {
+            const on = Boolean(window.cipherflowAnalytics?.enabled());
+            analyticsSwitch.classList.toggle("on", on);
+            analyticsSwitch.setAttribute("aria-checked", String(on));
+            analyticsSwitch.title = on
+                ? "Page counts are on. Click to stop counting"
+                : "Page counts are off: click to share them";
+        };
+        syncAnalytics();
+        analyticsSwitch.addEventListener("click", () => {
+            const on = !window.cipherflowAnalytics?.enabled();
+            window.cipherflowAnalytics?.set(on);
+            syncAnalytics();
+            toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
+        });
+    }
     $("#kbReset")?.addEventListener("click", () => {
         for (const binding of KB_BINDINGS) kbKeys[binding.id] = binding.def;
         kbAllOn = false;

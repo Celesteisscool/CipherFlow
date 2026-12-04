@@ -15371,6 +15371,26 @@ function initSettings() {
     }
     $("#settingsDone")?.addEventListener("click", closeSettings);
     modal.addEventListener("click", ev => { if (ev.target === modal) closeSettings(); });
+    // Page counts are opt-in. The switch writes the same key the head loader reads on the next
+    // load, and the loader is the only thing that ever inserts the count script.
+    const analyticsSwitch = $("#analyticsSwitch");
+    if (analyticsSwitch) {
+        const syncAnalytics = () => {
+            const on = Boolean(window.cipherflowAnalytics?.enabled());
+            analyticsSwitch.classList.toggle("on", on);
+            analyticsSwitch.setAttribute("aria-checked", String(on));
+            analyticsSwitch.title = on
+                ? "Page counts are on. Click to stop counting"
+                : "Page counts are off: click to share them";
+        };
+        syncAnalytics();
+        analyticsSwitch.addEventListener("click", () => {
+            const on = !window.cipherflowAnalytics?.enabled();
+            window.cipherflowAnalytics?.set(on);
+            syncAnalytics();
+            toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
+        });
+    }
     $("#kbReset")?.addEventListener("click", () => {
         for (const binding of KB_BINDINGS) kbKeys[binding.id] = binding.def;
         kbAllOn = false;

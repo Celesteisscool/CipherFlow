@@ -12,6 +12,66 @@ const OUT = path.join(ROOT, "index.html");
 // small updates, and z average commits or work in progress.
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
 if (!/^\d+\.\d+\.\d+\.\d+$/.test(APP_VERSION)) throw new Error("package.json version must be w.x.y.z, got: " + APP_VERSION);
+// Pageviews --------------------------------------------------------------
+// GoatCounter counts one visit per page load. Set GOATCOUNTER_CODE to the subdomain chosen at
+// goatcounter.com/signup (https://<code>.goatcounter.com); while it is empty the page carries
+// no analytics tag and asks for no script, so a local build, a fork or a clone stays
+// untracked. The dashboard stays owner-only by leaving "Dashboard viewable by" at its default,
+// "only logged in users" — this file is public, so a secret-token dashboard URL must never be
+// written here. count.js already skips local addresses (allow_local defaults to false), so
+// reviewing on 127.0.0.1 adds nothing to the numbers.
+const GOATCOUNTER_CODE = "celesteisscool";
+if (GOATCOUNTER_CODE && !/^[a-z0-9][a-z0-9-]*$/i.test(GOATCOUNTER_CODE)) {
+    throw new Error("GOATCOUNTER_CODE must be a plain goatcounter subdomain, got: " + GOATCOUNTER_CODE);
+}
+const GOATCOUNTER_ENDPOINT = GOATCOUNTER_CODE ? `https://${GOATCOUNTER_CODE}.goatcounter.com/count` : "";
+// The head carries the endpoint and the opt-in loader, never the script itself: the tag is
+// only inserted once this browser has turned counting on in Settings. An unconfigured build
+// emits neither, so it has no privacy section and nothing to explain.
+const analyticsHead = GOATCOUNTER_ENDPOINT ? `
+<meta name="cipherflow-analytics" content="${GOATCOUNTER_ENDPOINT}">
+<script>
+/* Page counts are opt-in. The endpoint above is inert until this browser says yes in
+ * Settings; this reads that answer before the page finishes parsing, so a returning visitor
+ * is counted once per load and everyone else makes no request at all. */
+(function () {
+    var meta = document.querySelector('meta[name="cipherflow-analytics"]');
+    if (!meta) return;
+    var KEY = "cipherflow.analytics.v1";
+    var on = false;
+    try { on = localStorage.getItem(KEY) === "on"; } catch (e) { /* storage unavailable */ }
+    window.cipherflowAnalytics = {
+        enabled: function () { return on; },
+        load: function () {
+            if (!on || document.getElementById("cipherflowAnalytics")) return;
+            var s = document.createElement("script");
+            s.id = "cipherflowAnalytics";
+            s.async = true;
+            s.src = "https://gc.zgo.at/count.js";
+            s.setAttribute("data-goatcounter", meta.getAttribute("content"));
+            document.head.appendChild(s);
+        },
+        set: function (value) {
+            on = Boolean(value);
+            try {
+                if (on) localStorage.setItem(KEY, "on");
+                else localStorage.removeItem(KEY);
+            } catch (e) { /* storage unavailable */ }
+            if (on) this.load();
+        }
+    };
+    if (on) window.cipherflowAnalytics.load();
+})();
+</script>` : "";
+const analyticsSettings = GOATCOUNTER_ENDPOINT ? `
+            <details class="settings-group">
+                <summary>Privacy</summary>
+                <div class="kb-master">
+                    <span class="kb-master-text"><b>Anonymous page counts</b><small>One count per page load at goatcounter.com — no cookies, no identifier, and nothing you type or open.</small></span>
+                    <button type="button" class="switch kb-all" id="analyticsSwitch" role="switch" aria-checked="false" aria-label="Anonymous page counts" title="Page counts are off: click to share them"></button>
+                </div>
+                <p class="kb-fixed">Off by default and saved in this browser only. Once on, each page load is counted once; turning it off stops the count from the next load. Your graphs and everything you type stay on this machine either way.</p>
+            </details>` : "";
 const MODULE_DIR = path.join(ROOT, "dev/modules/modules");
 
 const WORKER_PATH = "/tmp/chefworker.js";
@@ -172,6 +232,7 @@ const fixedAssets = ["chefworker.js", "glyphs.json", "testplan.json", "badapple.
     .reduce((n, name) => n + fs.statSync(path.join(ASSET_DIR, name)).size, 0);
 const assetBytes = fixedAssets + testplanFixtureBytes + modules.reduce((n, m) => n + Buffer.byteLength(m.source), 0);
 console.log("assets:", (assetBytes / 1024 / 1024).toFixed(1), "MB in", modules.length, "modules");
+console.log("pageviews:", GOATCOUNTER_CODE ? "GoatCounter " + GOATCOUNTER_CODE : "off (GOATCOUNTER_CODE is empty)");
 
 // The favicon is the sidebar's node-graph mark, inline as an SVG data URI: no extra file to
 // ship, no request, and it still works when index.html is opened straight off disk or served
@@ -209,7 +270,7 @@ const html = `<!doctype html>
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="${glyphStats.ciphers}">
-<meta name="cipherflow-version" content="${APP_VERSION}">
+<meta name="cipherflow-version" content="${APP_VERSION}">${analyticsHead}
 <style>
 ${css}
 </style>
@@ -548,7 +609,7 @@ ${css}
                     <div class="kb-bind-list" id="kbBindList"></div>
                 <p class="kb-hint" id="kbHint"></p>
                 <p class="kb-fixed">The switch above starts off, so none of these keys does anything until you turn it on. The arrows, <kbd>Enter</kbd>, <kbd>Escape</kbd>, <kbd>Delete</kbd> and <kbd>1</kbd>–<kbd>9</kbd> are always on and cannot be rebound: they are how a card, a port pick or a box is left.</p>
-            </details>
+            </details>${analyticsSettings}
         </div>
         <div class="settings-foot">
             <span class="settings-version" title="CipherFlow version ${APP_VERSION}">CipherFlow v${APP_VERSION}</span>

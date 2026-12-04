@@ -169,6 +169,12 @@ export async function testFixture(page, fixture, carrier = null, payload = null)
                 return Boolean(image) && image.complete && image.naturalWidth > 0;
             }, null, {timeout: RUN_TIMEOUT});
         } else {
+            // Text previews are cut off at a fixed character count until "Full" is pressed,
+            // so the long carriers (StegX Delta-Sec's 4,320-byte big.txt) need the whole output.
+            const fullToggle = page.locator('.node[data-id="3"] [data-action="preview-full"]');
+            if (await fullToggle.count() && (await fullToggle.getAttribute("aria-pressed")) !== "true") {
+                await fullToggle.click();
+            }
             await page.waitForFunction(expected => {
                 const preview = document.querySelector('.node[data-id="3"] .preview pre');
                 return Boolean(preview) && preview.textContent === expected;

@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "gifshuffle-tables.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
 
 export function allOps() {
     return ops;
@@ -133,6 +133,7 @@ self.CipherFlowStegoTest = {
     stegpyFernetOpen: CF_STEGO.stegpyFernetOpen,
     stegpyBase64UrlDecode: CF_STEGO.stegpyBase64UrlDecode,
     snowExtract: CF_STEGO.snowExtract,
+    extractGifshuffle: CF_STEGO.extractGifshuffle,
     extractZwspSteg: CF_STEGO.extractZwspSteg,
     zwspStegMode: CF_STEGO.zwspStegMode,
     zwspStegDecode: CF_STEGO.zwspStegDecode,

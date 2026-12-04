@@ -128,6 +128,83 @@ export const ops = [
         }
     },
     {
+        name: "Gifshuffle Extract",
+        group: "Steganography",
+        description: "Extracts data hidden by Gifshuffle 2.0 in a GIF's global colour table. Gifshuffle turns the message into a factoradic number, prepends a one sentinel and stores it as a permutation of the palette's unique colours; decoding reads that number's bits least-significant first. Enter the password used with -p, turn on Compressed (-C) for a carrier made with its Huffman layer, and turn on Legacy v1 (-1) for a carrier made with the old natural palette ordering. With a password, the palette is normally sorted by each colour's ICE ciphertext; Legacy v1 changes only that ordering, while the message bits remain ICE-encrypted. The format has no length, checksum or signature, so a plain cover can decode to arbitrary bytes; the result is an anonymous byte stream.",
+        args: [
+            {name: "Password", type: "string", value: ""},
+            {name: "Compressed (-C)", type: "boolean", value: false},
+            {name: "Legacy v1 (-1)", type: "boolean", value: false}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: function (input, args) {
+            return CF_STEGO.extractGifshuffle(input, args[0] == null ? "" : args[0],
+                Boolean(args[1]), Boolean(args[2]));
+        }
+    },
+    {
+        name: "StegoLSB Image Extract",
+        group: "Steganography",
+        description: "Extracts bytes hidden by stego-lsb 1.7.4's image mode (stegolsb steglsb, LSBSteg.py). The tool prepends a length tag whose width is the number of bytes needed for the image's total bit capacity, written in the platform byte order (little-endian on current systems), then writes the tag and payload most-significant bit first into the n least-significant bits of each channel value. Channels are the raw samples Pillow reports: one for grayscale, two for grayscale plus alpha, three for RGB and four for RGBA. PNG color types 0, 2, 4 and 6 are read directly at 8 bits per sample; uncompressed 24- and 32-bit BMP carriers are read in their stored bottom-up row order, and the fourth byte of a 32-bit BI_RGB pixel is padding, not alpha, matching Pillow. Palette PNGs and palette or 16-bit BMPs are refused, as are 16-bit and interlaced PNGs, because this node reads the samples rather than a canvas-converted RGBA image. Give the same -n used to hide (1-8, default 2). A wrong -n reads a different length tag and normally fails the capacity check, but the format has no magic, checksum or password, so a plausible wrong setting can return arbitrary bytes. Use the carrier exactly as stegolsb wrote it, not a re-saved or converted copy.",
+        args: [
+            {name: "Bits per channel (-n)", type: "option", value: ["1", "2", "3", "4", "5", "6", "7", "8"], defaultIndex: 1}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: function (input, args) {
+            return CF_STEGO.extractStegoLSB(input, Number(args[0]));
+        }
+    },
+    {
+        name: "Hide4PGP Extract",
+        group: "Steganography",
+        description: "Extracts data hidden by Hide4PGP 2.0, Heinz Repp's BMP/WAV/VOC steganography tool. The carrier keeps its original picture or sound: Hide4PGP writes a self-delimiting length of one to four bytes into the low bits of the first samples, spreads the payload bits evenly across the rest of the carrier, and scrambles every byte with an 8-bit linear CFB transform. 24-bit BMPs and true-greyscale 8-bit BMPs carry two bits in each pixel byte; palette 8-bit BMPs carry one bit per pixel, stored as the red LSB of the palette entry the pixel indexes; 16-bit PCM WAVs carry four bits in each 16-bit sample; 8-bit WAVs and Creative Labs VOC files carry one bit per byte. Leave Carrier on Auto to choose from the file signature, or set it explicitly to check the type. Hide4PGP has no password, checksum or magic, so a plain carrier is normally rejected by the length capacity check, but a wrong Carrier setting or a coincidental length can return arbitrary bytes. Use the carrier exactly as Hide4PGP wrote it; re-saving, converting or trimming it destroys the hidden bits.",
+        args: [
+            {name: "Carrier", type: "option", value: ["Auto", "BMP", "WAV", "VOC"], defaultIndex: 0}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: function (input, args) {
+            return CF_STEGO.extractHide4PGP(input, args[0] == null ? "Auto" : args[0]);
+        }
+    },
+    {
+        name: "DIIT Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by the Digital Invisible Ink Toolkit 1.5 (DIIT), Kathryn Hempstalk's Java tool. DIIT writes a 32-bit little-endian byte count, then the file's bytes most-significant bit first, into the selected range of an RGB PNG's channel bits. BlindHide walks pixels in scanline order; HideSeek draws password-seeded shots without repeats; BattleSteg does the same but clusters shots around 'ships' picked from the strongest tenth of a Laplace, Sobel or Prewitt score; FilterFirst writes into pixels sorted by that score (the lowest first, then down from the highest); DynamicBattleSteg keeps the best tenth in a bounded tree; DynamicFilterFirst is the vendor's bounded-memory variant. The password becomes a Java long from the first 15 lowercase hex digits of its MD5, exactly as the GUI does. Give the same algorithm, start and end bit numbers and filter used to hide; the GUI numbers bits 1 to 7, and these are those numbers. LSB matching changes only how the encoder writes, so the decoder option is accepted but does not alter extraction. The vendor's DynamicFilterFirst cannot read the carriers it writes, because its encoder and decoder build different pixel lists, so that choice is present only for completeness. The format has no magic or checksum: a wrong password or setting normally fails the 32-bit size check, but a coincidental size can return arbitrary bytes. Use the PNG DIIT wrote, not a re-saved or converted copy.",
+        args: [
+            {name: "Algorithm", type: "option", value: ["BattleSteg", "BlindHide", "DynamicBattleSteg", "DynamicFilterFirst", "FilterFirst", "HideSeek"], defaultIndex: 0},
+            {name: "Password", type: "string", value: ""},
+            {name: "Start bit", type: "number", value: 1},
+            {name: "End bit", type: "number", value: 4},
+            {name: "Filter", type: "option", value: ["Laplace", "Sobel", "Prewitt"], defaultIndex: 0},
+            {name: "LSB matching", type: "boolean", value: false}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "byteArray",
+        run: async function (input, args) {
+            return CF_STEGO.extractDIIT(input, args[0], args[1] == null ? "" : args[1],
+                args[2], args[3], args[4]);
+        }
+    },
+    {
+        name: "Hide In Picture Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by Hide In Picture 2.1, Davi Tassinari de Figueiredo's BMP/GIF tool. HIP writes an 8-byte clear salt, an 8-byte IV, then a CFB-encrypted header and file: \"HP\", version 20, flags, the uncompressed size, compression method, the stored file name, extra fields and an optional little-endian CRC-32. The payload bits are scattered over the picture's bytes by a password-seeded RC4 walk that reuses each byte for one bit per pass, low bit first; the key is a SHA-1 chain of 0x00 || password for the salt and salt || password after it. Blowfish uses a 32-byte expanded key and 8-byte blocks; Rijndael is AES-256 with 16-byte blocks. Auto tries Blowfish and then Rijndael. For an 8-bit picture HIP ranks the palette in descending B,G,R order and stores the rank, while a 24-bit picture stores its B,G,R bytes; a transparent colour is skipped. Leave Transparent colour empty for none, or give two hex digits for a palette index or six for RRGGBB. A GIF's transparency comes from its Graphic Control Extension automatically. A wrong password normally fails the HP header. Use the BMP or GIF HIP saved, not a re-saved or converted copy.",
+        args: [
+            {name: "Password", type: "string", value: ""},
+            {name: "Cipher", type: "option", value: ["Auto", "Blowfish", "Rijndael"], defaultIndex: 0},
+            {name: "Transparent colour", type: "string", value: ""}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: function (input, args) {
+            return CF_STEGO.extractHideInPicture(input, args[0] == null ? "" : args[0],
+                args[1] || "Auto", args[2] == null ? "" : args[2]);
+        }
+    },
+    {
         name: "zwsp-steg Extract",
         group: "Steganography",
         description: "Extracts text hidden by zwsp-steg 1.0.1, Pascal Severin's zero-width-space npm package. It maps each UTF-16 code unit to a fixed run of invisible characters: 11 base-3 digits using U+200B, U+200C and U+200D, or 7 base-5 digits in full mode with U+200E and U+200F added. Decoding joins every alphabet character in the input and ignores the visible cover, so paste the whole carrier text. There is no password, header, length field, terminator or checksum. Auto selects full mode when U+200E or U+200F is present and otherwise the 3-symbol alphabet; choose the mode explicitly if a full-mode carrier happens to use only the three shared characters. Trimming, reflowing or re-encoding the text can drop the invisible characters. The result is text: zwsp-steg encodes UTF-16 code units, not arbitrary binary files.",

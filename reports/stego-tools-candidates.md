@@ -4,11 +4,12 @@ Date: 2026-12-02
 Scope: extraction decoders for the **Steganography** category.
 
 This began as desk research. It now records the completed JSteg-Shell, StegX,
-zwsp-steg, Steg, PDFStego, pdf_hide, MobiStego, StegX (Delta-Sec) and stegpy
-video work and the remaining shortlist. The baseline below is 29 operations in
-the working tree (24 at 1.0.4.6 plus Steg, PDFStego, pdf_hide, MobiStego and
-StegX (Delta-Sec)); stegpy video is a carrier option on `Stegpy Extract`, not a
-new operation.
+zwsp-steg, Steg, PDFStego, pdf_hide, MobiStego, StegX (Delta-Sec), Gifshuffle,
+StegoLSB, Hide4PGP, DIIT, Hide In Picture and stegpy video work and the
+remaining shortlist. The baseline below is 34 operations in the working tree
+(24 at 1.0.4.6 plus Steg, PDFStego, pdf_hide, MobiStego, StegX (Delta-Sec),
+Gifshuffle, StegoLSB, Hide4PGP, DIIT and Hide In Picture); stegpy video is a
+carrier option on `Stegpy Extract`, not a new operation.
 
 Difficulty follows the existing checklist: **Easy** = small format, no crypto ·
 **Medium** = one carrier plus light crypto/generators · **Hard** = new codec or
@@ -21,7 +22,9 @@ JSteg-Shell, F5, SilentEye, Stegpy, SNOW, StegFS, OutGuess, StegoShare,
 WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound, Steghide,
 Stegify/Cloacked Pixel/LSBSteg, StegoSuite, HStego, MP3Stego, StegX and
 zwsp-steg. The working tree adds Steg as the 25th, PDFStego as the 26th,
-pdf_hide as the 27th, MobiStego as the 28th and StegX (Delta-Sec) as the 29th.
+pdf_hide as the 27th, MobiStego as the 28th, StegX (Delta-Sec) as the 29th,
+Gifshuffle as the 30th, StegoLSB as the 31st, Hide4PGP as the 32nd, DIIT as the
+33rd and Hide In Picture as the 34th.
 
 Every image, audio and PDF format with a mainstream open-source tool is
 covered, including two independent PDF text-layer formats (base64 AES-GCM via
@@ -47,6 +50,40 @@ No open candidates remain from the original shortlist.
 | **PDFStego** (aagallag) | PDF text layer: AES-128-GCM ciphertext as base64 | C++/PoDoFo, GPL-3 | **working tree** — added as `PDFStego Extract`; vendor CLI fixture |
 | **pdf_hide** (ncanceill) | PDF: payload in `TJ` operator kerning values | Python, GPL-3 | **working tree** — added as `pdf_hide Extract`; vendor fixtures cover the original logistic-map, `-i` and `-i --custom-range` modes |
 | **MobiStego** (paspao) | PNG: RGB two-LSB, password, downsampling | Android, open source | **working tree** — added as `MobiStego Extract`; APK-derived fixtures for plaintext, password and UTF-8 |
+| **Gifshuffle** (Matthew Kwan) | GIF palette permutation: factoradic message with optional Huffman `-C`, ICE password layer and legacy `-1` ordering | C, source released | **working tree** — `Gifshuffle Extract`; plain, compressed, ICE and legacy fixtures |
+| **StegoLSB** (Ryan Gibson) | PNG/BMP channel LSBs with a capacity-width length tag | Python, MIT | **working tree** — `StegoLSB Image Extract`; RGB 1/2-bit, RGBA 2-bit and BMP 2-bit fixtures |
+| **Hide4PGP** (Heinz Repp) | BMP/WAV/VOC low bits with an 8-bit linear CFB scramble | Pascal/C, source available | **working tree** — `Hide4PGP Extract`; 24-bit BMP, palette BMP, 16-bit WAV and 8-bit VOC fixtures |
+| **DIIT** (Kathryn Hempstalk) | PNG channel bits with BlindHide, HideSeek, FilterFirst, BattleSteg and DynamicBattleSteg walks | Java, GPL-2 | **working tree** — `DIIT Extract`; five algorithm fixtures |
+| **Hide In Picture** (Davi Tassinari de Figueiredo) | BMP/GIF scatter with Blowfish or Rijndael CFB, optional CRC-32 and transparent-colour skip | C, GPL-2 | **working tree** — `Hide In Picture Extract`; Blowfish+CRC, Rijndael, 8-bit BMP and transparent GIF fixtures |
+
+### Gifshuffle, StegoLSB, Hide4PGP, DIIT and Hide In Picture
+
+These five close the BMP/GIF palette and plain-LSB gaps. Each vendor wrote a
+fresh procedural cover and re-read its own carrier before the fixture was
+committed.
+
+- **Gifshuffle 2.0** (<https://www.darkside.com.au/gifshuffle/>): the plain carrier came from
+  `./gifshuffle -Q -f gifshuffle.payload.bin cover.gif gifshuffle-plain.gif`;
+  the same command with `-C`, `-C -p gifshuffle-pass` and
+  `-C -p gifshuffle-pass -1` made the other three. Each was checked with
+  `./gifshuffle -Q [flags] carrier.gif verify.bin`.
+- **stego-lsb 1.7.4** (<https://github.com/ragibson/Steganography>): the RGB carrier came from
+  `stegolsb steglsb -h -i covers/rgb.png -s stegolsb.payload.bin -o stegolsb-rgb-n2.png -n 2`;
+  the same CLI wrote the RGB one-bit, RGBA two-bit and BMP two-bit variants,
+  and `stegolsb steglsb -r -i ... -o verify.bin -n N` recovered each one.
+- **Hide4PGP 2.0** (<http://www.heinz-repp.onlinehome.de/Hide4PGP.htm>):
+  `Hide4PGP covers/pal8.bmp hide4pgp.payload.bin` rewrote the carrier in place;
+  the 24-bit BMP, 16-bit WAV and 8-bit VOC variants were made the same way and
+  each was checked with `Hide4PGP -q -x carrier verify.bin`.
+- **DIIT 1.5** (<https://github.com/drkatnz/diit>): `Harness.java`, compiled against the vendor
+  `diit/` classes, ran `encode BlindHide(0,3)` (and HideSeek, FilterFirst,
+  BattleSteg and DynamicBattleSteg) over a 320x240 cover with
+  `browser-diit-pass`; a fresh JVM decoded every carrier.
+- **Hide In Picture 2.1** (<https://sourceforge.net/projects/hide-in-picture/>): under DOSBox 0.74-3,
+  `hip h COVER24.BMP PAYLOAD.BIN OUT.BMP -pbrowser-hip-pass -ea -c -y -q -fhip-payload.bin`
+  made the Blowfish+CRC carrier; `-eb -C` made Rijndael without CRC, and the
+  same command over 8-bit BMP and transparent GIF covers made the other two.
+  `hip r carrier verify.bin -pbrowser-hip-pass` recovered every payload.
 
 ### StegX (Heisenberk)
 
@@ -209,6 +246,11 @@ decode reliably.
 - <https://github.com/aagallag/PDFStego>
 - <https://github.com/ncanceill/pdf_hide>
 - <https://github.com/paspao/MobiStego>
+- <https://www.darkside.com.au/gifshuffle/>
+- <https://github.com/ragibson/Steganography>
+- <http://www.heinz-repp.onlinehome.de/Hide4PGP.htm>
+- <https://github.com/drkatnz/diit>
+- <https://sourceforge.net/projects/hide-in-picture/>
 - <https://github.com/izcoser/stegpy>
 - <https://daniellerch.me/stego/intro/tools-en>
 - Provos & Honeyman, *Detecting Steganographic Content on the Internet* (2001)

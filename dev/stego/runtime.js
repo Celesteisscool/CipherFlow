@@ -27,6 +27,16 @@
  *              message, each group of 0-7 spaces carries 3 bits, and the
  *              optional -C Huffman layer and -p ICE/CFB encryption are undone
  *              after the bits are read.
+ *   Gifshuffle Matthew Kwan's GIF palette permutation: a factoradic number is
+ *              read from the global colour table's unique colours, least-
+ *              significant bit first, with optional -C Huffman and -p ICE/CFB.
+ *   StegoLSB   stego-lsb 1.7.4's image layout: a little-endian, capacity-sized
+ *              length tag, then the payload in the low bits of each channel
+ *              value, read from 8-bit PNG and 24/32-bit BMP samples directly.
+ *   Hide4PGP   Heinz Repp's Hide4PGP 2.0 BMP/WAV/VOC carriers: a self-delimiting
+ *              1-4 byte length, an 8-bit CFB descrambler, and payload bits
+ *              spread evenly over the carrier's low bits, with a palette-red
+ *              LSB path for 8-bit BMPs.
  *   HiddenWave techchipnet's WAV text carrier: the LSB of every PCM data byte,
  *              eight bits per character, MSB first, ending at the first "###";
  *              text only, with no password or length field.
@@ -62,14 +72,17 @@
  * (bitsource.c / bitsink.c from the jpeg-jsteg-v4 patch), StegoShare
  * 1.01 (Stego.java), StegFS (stegfs.c, mkfs.c), OutGuess 0.2
  * (jpg.c, iterator.c, arc.c, golay.c), SNOW 20130616 (encode.c,
+ * compress.c, encrypt.c, ice.c, huffcode.h), Gifshuffle 2.0 (encode.c,
  * compress.c, encrypt.c, ice.c, huffcode.h), stego-lsb 1.7.4
- * (WavSteg.py, bit_manipulation.py), techchipnet's HiddenWave 1.0
+ * (LSBSteg.py, WavSteg.py, bit_manipulation.py), techchipnet's HiddenWave 1.0
  * (HiddenWave.py, ExWave.py), Stegano 3.0.0 (tools.py, lsb/lsb.py,
  * lsb/generators.py), wbStego4open 4.3 (BMPReplace.pas, ASCIIInsert.pas,
  * ASCIIReplace.pas, PDFInsert.pas and DataFile.pas), StegCloak 1.1.1
  * (message.js, compact.js, encrypt.js and util.js), LZUTF8 0.5.5's
- * Decompressor, aagallag's PDFStego (stegolib.cpp, pdfstego.cpp), and
- * Nicolas Canceill's PDF HIDE 0.0 (pdf_algo.py, encoding.py, chaos.py).
+ * Decompressor, aagallag's PDFStego (stegolib.cpp, pdfstego.cpp),
+ * Nicolas Canceill's PDF HIDE 0.0 (pdf_algo.py, encoding.py, chaos.py) and
+ * Heinz Repp's Hide4PGP 2.0 (hide4pgp.c, utils.c, scramble.c, bmp.c, wav.c,
+ * voc.c).
  */
 var CF_STEGO = (function () {
     "use strict";
@@ -5668,6 +5681,1249 @@ var CF_STEGO = (function () {
         return utf8Decode(Uint8Array.from(output));
     }
 
+    /* ------------------------------------------------------------- GIFSHUFFLE
+     * Gifshuffle 2.0 (Matthew Kwan) hides bits in a permutation of the GIF's
+     * global colour table. The unique colours are sorted naturally, or by their
+     * ICE ciphertext when -p is used without -1, and the resulting factoradic
+     * number's bits are the payload, least-significant bit first, after the
+     * leading one is removed. The optional -C layer is the Huffman table shared
+     * with SNOW (gifshuffle-tables.js), and -p encrypts the message bits with
+     * ICE in 1-bit CFB mode. With -1 only the palette ordering is legacy; the
+     * message bits remain encrypted. There is no length, checksum or signature.
+     */
+    function gifshufflePalette(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 13 || bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46) {
+            fail("Gifshuffle hides data in a GIF palette; attach a GIF87a or GIF89a file.");
+        }
+        var packed = bytes[10];
+        if (!(packed & 0x80)) {
+            fail("This GIF has no global colour table; Gifshuffle stores its payload in the global palette.");
+        }
+        var size = 2 << (packed & 0x07);
+        if (13 + size * 3 > bytes.length) fail("This GIF's global colour table is truncated.");
+        var colors = [];
+        var seen = new Set();
+        for (var i = 0; i < size; i++) {
+            var at = 13 + i * 3;
+            var color = (bytes[at] << 16) | (bytes[at + 1] << 8) | bytes[at + 2];
+            if (!seen.has(color)) {
+                seen.add(color);
+                colors.push(color);
+            }
+        }
+        if (colors.length < 2) {
+            fail("This GIF has fewer than two distinct palette colours, so it cannot carry a Gifshuffle payload.");
+        }
+        return colors;
+    }
+
+    function gifshuffleCipherCompare(a, b) {
+        for (var i = 0; i < 8; i++) {
+            if (a.cipher[i] !== b.cipher[i]) return a.cipher[i] - b.cipher[i];
+        }
+        return 0;
+    }
+
+    function gifshuffleDecode(input, password, compressed, legacyV1) {
+        var colors = gifshufflePalette(input);
+        var text = password == null ? "" : String(password);
+        var key = text ? snowIceKey(text) : null;
+        var encryptedOrder = Boolean(key) && !legacyV1;
+        var items = [];
+        var i;
+
+        for (i = 0; i < colors.length; i++) {
+            var item = {rgb: colors[i], pos: i, cipher: null};
+            if (encryptedOrder) {
+                var block = new Uint8Array(8);
+                block[0] = (item.rgb >>> 16) & 0xff;
+                block[1] = (item.rgb >>> 8) & 0xff;
+                block[2] = item.rgb & 0xff;
+                item.cipher = snowIceEncryptBlock(key, block);
+            }
+            items.push(item);
+        }
+
+        if (encryptedOrder) items.sort(gifshuffleCipherCompare);
+        else items.sort(function (a, b) { return a.rgb - b.rgb; });
+
+        // Gifshuffle's colourmap_decode: read the permutation as a factoradic
+        // number, removing each sorted colour from the remaining positions.
+        var number = 0n;
+        var n = items.length;
+        for (i = 0; i < n - 1; i++) {
+            var pos = items[i].pos;
+            number = number * BigInt(n - i) + BigInt(pos);
+            for (var j = i + 1; j < n; j++) {
+                if (items[j].pos > pos) items[j].pos--;
+            }
+        }
+
+        var bits = [];
+        while (number > 0n) {
+            bits.push(Number(number & 1n));
+            number >>= 1n;
+        }
+        if (!bits.length) {
+            fail("The GIF palette does not decode to a Gifshuffle payload; this may be a plain cover rather than a Gifshuffle carrier.");
+        }
+        bits.pop(); // The encoder prepends the leading one sentinel.
+
+        var decrypt = snowDecryptor(text);
+        var output = [];
+        var outputValue = 0;
+        var outputBits = 0;
+        var huffmanCode = "";
+
+        function outputBit(bit) {
+            outputValue = (outputValue << 1) | bit;
+            if (++outputBits === 8) {
+                if (output.length >= MAX_OUTPUT) fail("The Gifshuffle payload is larger than this page will decode.");
+                output.push(outputValue);
+                outputValue = 0;
+                outputBits = 0;
+            }
+        }
+
+        function emitByte(byte) {
+            for (var bit = 0; bit < 8; bit++) outputBit((byte >>> (7 - bit)) & 1);
+        }
+
+        for (i = 0; i < bits.length; i++) {
+            var plain = decrypt(bits[i]);
+            if (!compressed) {
+                outputBit(plain);
+            } else {
+                huffmanCode += plain ? "1" : "0";
+                if (CF_GIFSHUFFLE_HUFFMAP[huffmanCode] !== undefined) {
+                    emitByte(CF_GIFSHUFFLE_HUFFMAP[huffmanCode]);
+                    huffmanCode = "";
+                } else if (huffmanCode.length >= 21) {
+                    fail("The Gifshuffle data does not match its Huffman codes. Check the Compressed (-C) setting and the password.");
+                }
+            }
+        }
+
+        return toByteArray(output);
+    }
+
+    /* -------------------------------------------------------------- StegoLSB
+     * stego-lsb 1.7.4's image mode (stegolsb lsbsteg, LSBSteg.py) hides payload
+     * bytes in the least-significant bits of the image's channel values. It
+     * prepends a size tag sized to the image's whole bit capacity in the
+     * platform byte order (little-endian on every current platform), then writes
+     * the tag and payload most-significant bit first, taking each sample's n low
+     * bits with the high bit of that group first. Pillow's getdata() supplies the
+     * sample order: one value for L, two for LA, three for RGB and four for
+     * RGBA. The browser canvas always returns RGBA, which would insert alpha
+     * into an RGB carrier and expand grayscale to four channels, so the PNG and
+     * BMP samples are read directly here instead.
+     */
+    var STEGOLSB_MAX_PIXELS = 50000000;
+
+    function stegolsbChunkType(bytes, at) {
+        return String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    }
+
+    async function stegolsbInflate(bytes) {
+        if (typeof DecompressionStream !== "function") {
+            fail("This browser cannot decompress PNG image data (DecompressionStream is missing).");
+        }
+        try {
+            var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+            return new Uint8Array(await new Response(stream).arrayBuffer());
+        } catch (err) {
+            fail("The PNG image data is not a valid zlib stream: " + (err && err.message ? err.message : err));
+        }
+    }
+
+    function stegolsbPaeth(left, up, upLeft) {
+        var p = left + up - upLeft;
+        var pa = Math.abs(p - left);
+        var pb = Math.abs(p - up);
+        var pc = Math.abs(p - upLeft);
+        if (pa <= pb && pa <= pc) return left;
+        if (pb <= pc) return up;
+        return upLeft;
+    }
+
+    function stegolsbUnfilter(data, width, height, bytesPerPixel) {
+        var stride = width * bytesPerPixel;
+        if (data.length < height * (stride + 1)) fail("The PNG pixel data is truncated.");
+        var out = new Uint8Array(stride * height);
+        var prev = new Uint8Array(stride);
+        var at = 0;
+        for (var y = 0; y < height; y++) {
+            var filter = data[at++];
+            var row = out.subarray(y * stride, (y + 1) * stride);
+            for (var x = 0; x < stride; x++) {
+                var raw = data[at++];
+                var left = x >= bytesPerPixel ? row[x - bytesPerPixel] : 0;
+                var up = prev[x];
+                var upLeft = x >= bytesPerPixel ? prev[x - bytesPerPixel] : 0;
+                if (filter === 0) row[x] = raw;
+                else if (filter === 1) row[x] = (raw + left) & 0xff;
+                else if (filter === 2) row[x] = (raw + up) & 0xff;
+                else if (filter === 3) row[x] = (raw + ((left + up) >> 1)) & 0xff;
+                else if (filter === 4) row[x] = (raw + stegolsbPaeth(left, up, upLeft)) & 0xff;
+                else fail("The PNG uses unknown filter type " + filter + ".");
+            }
+            prev = row;
+        }
+        return out;
+    }
+
+    async function stegolsbPng(bytes) {
+        if (bytes.length < 33) fail("The PNG is truncated.");
+        if (readBE32(bytes, 8) !== 13 || stegolsbChunkType(bytes, 12) !== "IHDR") {
+            fail("The PNG does not start with a valid IHDR chunk.");
+        }
+        var width = readBE32(bytes, 16);
+        var height = readBE32(bytes, 20);
+        var depth = bytes[24];
+        var colorType = bytes[25];
+        var channels;
+        if (colorType === 0) channels = 1;
+        else if (colorType === 2) channels = 3;
+        else if (colorType === 4) channels = 2;
+        else if (colorType === 6) channels = 4;
+        else if (colorType === 3) {
+            fail("This PNG uses a palette. StegoLSB hides in the channel values, and this node reads raw samples rather than palette indices; use an RGB, RGBA, grayscale or grayscale-alpha PNG.");
+        } else {
+            fail("This PNG uses unsupported color type " + colorType + ".");
+        }
+        if (!width || !height) fail("The PNG has no pixels.");
+        if (width * height > STEGOLSB_MAX_PIXELS) {
+            fail("This PNG is larger than this page will decode (over 50 million pixels).");
+        }
+        if (depth !== 8) {
+            fail(depth === 16
+                ? "This PNG uses 16-bit samples. StegoLSB image carriers are 8-bit; the tool's own PNG writer always saves 8-bit samples."
+                : "This PNG uses " + depth + "-bit samples; StegoLSB carriers are 8-bit.");
+        }
+        if (bytes[26] !== 0 || bytes[27] !== 0) {
+            fail("The PNG uses an unsupported compression or filter method.");
+        }
+        if (bytes[28] !== 0) {
+            fail("This PNG is interlaced. StegoLSB re-saves its carriers without interlacing; save the image non-interlaced and hide again.");
+        }
+
+        var idat = [];
+        var at = 8;
+        var sawEnd = false;
+        while (at + 12 <= bytes.length) {
+            var length = readBE32(bytes, at);
+            var type = stegolsbChunkType(bytes, at + 4);
+            var start = at + 8;
+            var end = start + length;
+            if (end + 4 > bytes.length) fail("The PNG chunk " + type + " is truncated.");
+            if (type === "IDAT") idat.push(bytes.subarray(start, end));
+            else if (type === "IEND") {
+                sawEnd = true;
+                break;
+            }
+            at = end + 4;
+        }
+        if (!idat.length) fail("The PNG has no image data.");
+        if (!sawEnd) fail("The PNG is missing its IEND chunk.");
+
+        var compressedLength = 0;
+        for (var i = 0; i < idat.length; i++) compressedLength += idat[i].length;
+        var compressed = new Uint8Array(compressedLength);
+        at = 0;
+        for (i = 0; i < idat.length; i++) {
+            compressed.set(idat[i], at);
+            at += idat[i].length;
+        }
+
+        var raw = stegolsbUnfilter(await stegolsbInflate(compressed), width, height, channels);
+        return {width: width, height: height, channels: channels, samples: raw, format: "PNG"};
+    }
+
+    function stegolsbBmp(bytes) {
+        if (bytes.length < 54) fail("The BMP is truncated.");
+        var pixelOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        if (headerSize < 40) {
+            fail("This BMP uses the old BITMAPCOREHEADER. Re-save it as a Windows BITMAPINFOHEADER bitmap.");
+        }
+        var width = readLE32(bytes, 18) | 0;
+        var height = readLE32(bytes, 22) | 0;
+        var planes = readLE16(bytes, 26);
+        var bits = readLE16(bytes, 28);
+        var compression = readLE32(bytes, 30);
+        if (!width || !height) fail("The BMP has no pixels.");
+        if (planes !== 1) fail("The BMP does not declare a single color plane.");
+        if (compression !== 0) {
+            fail("This BMP uses compressed pixels. StegoLSB reads uncompressed 24- and 32-bit BMP carriers.");
+        }
+        if (bits === 16) {
+            fail("This BMP uses 16-bit pixels. StegoLSB's BMP reader supports 24- and 32-bit uncompressed bitmaps.");
+        }
+        if (bits !== 24 && bits !== 32) {
+            fail("This BMP uses a palette (" + bits + "-bit pixels). StegoLSB hides in channel values; save the carrier as a 24- or 32-bit BMP.");
+        }
+        var topDown = height < 0;
+        if (topDown) height = -height;
+        if (width * height > STEGOLSB_MAX_PIXELS) {
+            fail("This BMP is larger than this page will decode (over 50 million pixels).");
+        }
+        var stride = Math.floor((width * bits + 31) / 32) * 4;
+        if (pixelOffset < 54 || pixelOffset + stride * height > bytes.length) {
+            fail("The BMP pixel data is truncated.");
+        }
+        // Pillow reads 24-bit BMP as BGR and 32-bit BI_RGB as BGRX, so the fourth
+        // byte of a 32-bit carrier is padding and not an alpha channel.
+        var samples = new Uint8Array(width * height * 3);
+        var out = 0;
+        for (var y = 0; y < height; y++) {
+            var row = pixelOffset + (topDown ? y : height - 1 - y) * stride;
+            for (var x = 0; x < width; x++) {
+                var at = row + x * (bits / 8);
+                samples[out++] = bytes[at + 2];
+                samples[out++] = bytes[at + 1];
+                samples[out++] = bytes[at];
+            }
+        }
+        return {width: width, height: height, channels: 3, samples: samples, format: "BMP"};
+    }
+
+    function stegolsbReader(samples, bits) {
+        var at = 0;
+        var offset = 0;
+        function readBit() {
+            if (at >= samples.length) {
+                fail("The image ended before the StegoLSB length tag and payload were complete.");
+            }
+            var bit = (samples[at] >>> (bits - 1 - offset)) & 1;
+            if (++offset === bits) {
+                offset = 0;
+                at++;
+            }
+            return bit;
+        }
+        return {
+            readByte: function () {
+                var value = 0;
+                for (var i = 0; i < 8; i++) value = (value << 1) | readBit();
+                return value;
+            }
+        };
+    }
+
+    async function stegolsbExtract(input, bitsArg) {
+        var bits = Number(bitsArg);
+        if (!isFinite(bits) || Math.floor(bits) !== bits || bits < 1 || bits > 8) {
+            fail("Choose 1 to 8 bits per channel.");
+        }
+        var bytes = toBytes(input);
+        var image;
+        if (isPng(bytes)) {
+            image = await stegolsbPng(bytes);
+        } else if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+            image = stegolsbBmp(bytes);
+        } else {
+            fail("StegoLSB image extraction reads PNG and BMP carriers. Attach the file stegolsb wrote; other formats are not supported by this node.");
+        }
+
+        var maxBits = image.channels * image.width * image.height * bits;
+        var tagBytes = Math.ceil(maxBits.toString(2).length / 8);
+        var reader = stegolsbReader(image.samples, bits);
+        var size = 0;
+        var place = 1;
+        for (var i = 0; i < tagBytes; i++) {
+            size += reader.readByte() * place;
+            place *= 256;
+        }
+        var capacity = Math.floor(maxBits / 8) - tagBytes;
+        if (size > capacity) {
+            fail("At " + bits + " bits per channel this image's length tag asks for " + size +
+                " bytes, but it can carry only " + capacity +
+                ". Check the Bits per channel setting; a carrier hidden at a different width normally fails here.");
+        }
+        if (size > MAX_OUTPUT) fail("The StegoLSB payload is larger than this page will decode.");
+
+        var out = new Uint8Array(size);
+        for (i = 0; i < size; i++) out[i] = reader.readByte();
+        return toByteArray(out);
+    }
+
+    /* ----------------------------------------------------------------- DIIT
+     * Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk) writes a 32-bit
+     * little-endian byte count and then the file, most-significant bit first,
+     * into the writable bits of an RGB carrier. BlindHide walks pixels in
+     * scanline order; HideSeek draws unique password-seeded shots; FilterFirst
+     * sorts every pixel by a Laplace, Sobel or Prewitt score and starts at the
+     * lowest then walks down from the highest; BattleSteg and DynamicBattleSteg
+     * keep random shots but cluster them around "ships" chosen from the
+     * strongest tenth of the scores. Filter scores only use the bits above the
+     * writable range, so the payload does not change their order. The seed is
+     * MD5 of the password text, its first 15 lower-case hex digits parsed as a
+     * Java long, matching the GUI's PasswordPanel.
+     */
+    var DIIT_MAX_PIXELS = 4000000;
+    var DIIT_ALGORITHMS = ["BattleSteg", "BlindHide", "DynamicBattleSteg",
+        "DynamicFilterFirst", "FilterFirst", "HideSeek"];
+
+    function diitPasswordSeed(password) {
+        var text = password == null ? "" : String(password);
+        var hash = md5(utf8Encode(text));
+        var hex = "";
+        for (var i = 0; i < 16; i++) hex += (hash[i] < 16 ? "0" : "") + hash[i].toString(16);
+        return BigInt("0x" + hex.slice(0, 15));
+    }
+
+    function diitByteMask(startRange, endRange) {
+        var abyte = 0;
+        var abyte2 = 0;
+        for (var i = 0; i < 8; i++) {
+            abyte = ((abyte << 1) | (i >= startRange && i <= endRange ? 1 : 0)) & 0xff;
+        }
+        for (i = 0; i < 8; i++) abyte2 = (abyte2 << 1) | ((abyte >> i) & 1);
+        return abyte2 & 0xff;
+    }
+
+    function diitFilter(image, name, startRange, endRange) {
+        var width = image.width;
+        var height = image.height;
+        var mask = diitByteMask(startRange, endRange);
+
+        function pixel(x, y) {
+            if (x < 0 || y < 0 || x >= width || y >= height) return [0, 0, 0];
+            var at = (y * width + x) * image.channels;
+            return [image.samples[at] & mask, image.samples[at + 1] & mask,
+                image.samples[at + 2] & mask];
+        }
+
+        if (name === "Laplace") {
+            return {
+                value: function (x, y) {
+                    var centre = pixel(x, y);
+                    var left = [0, 0, 0], right = [0, 0, 0];
+                    var up = [0, 0, 0], down = [0, 0, 0];
+                    var count = 4;
+                    if (x <= 0) count--; else left = pixel(x - 1, y);
+                    if (x >= width - 1) count--; else right = pixel(x + 1, y);
+                    if (y <= 0) count--; else up = pixel(x, y - 1);
+                    if (y >= height - 1) count--; else down = pixel(x, y + 1);
+                    var total = 0;
+                    for (var c = 0; c < 3; c++) {
+                        total += Math.abs(centre[c] * count -
+                            (left[c] + right[c] + up[c] + down[c]));
+                    }
+                    return total;
+                }
+            };
+        }
+
+        if (name === "Sobel" || name === "Prewitt") {
+            var weight = name === "Sobel" ? 2 : 1;
+            return {
+                value: function (x, y) {
+                    if (x === 0 || y === 0 || y === height - 1 || x === width - 1) return 0;
+                    var left = pixel(x - 1, y), right = pixel(x + 1, y);
+                    var leftUp = pixel(x - 1, y - 1), leftDown = pixel(x - 1, y + 1);
+                    var rightUp = pixel(x + 1, y - 1), rightDown = pixel(x + 1, y + 1);
+                    var up = pixel(x, y - 1), down = pixel(x, y + 1);
+                    var total = 0;
+                    for (var c = 0; c < 3; c++) {
+                        var dx = (right[c] * weight + rightUp[c] + rightDown[c]) -
+                            (left[c] * weight + leftUp[c] + leftDown[c]);
+                        var dy = (up[c] * weight + leftUp[c] + rightUp[c]) -
+                            (down[c] * weight + leftDown[c] + rightDown[c]);
+                        total += Math.abs(Math.floor(Math.sqrt(dx * dx + dy * dy)));
+                    }
+                    return total;
+                }
+            };
+        }
+
+        fail("Unknown DIIT filter " + name + ".");
+    }
+
+    function diitPixels(image, filter) {
+        var width = image.width;
+        var height = image.height;
+        var list = new Array(width * height);
+        for (var x = 0; x < width; x++) {
+            for (var y = 0; y < height; y++) {
+                list[x * height + y] = {
+                    x: x, y: y, order: x * height + y,
+                    value: Math.abs(filter.value(x, y))
+                };
+            }
+        }
+        return list;
+    }
+
+    function diitComparePixels(a, b) {
+        return a.value - b.value || a.x - b.x || a.y - b.y;
+    }
+
+    /* The vendor's Dynamic* classes keep the best pixels in a TreeSet ordered by
+     * (score, x, y). After the first `size` pixels a later one replaces the
+     * current minimum only when its score is strictly greater, exactly like
+     * sortedlist.remove(sortedlist.first()) + add(). A min-heap reproduces that
+     * including the tie behaviour, which a plain top-N sort does not. */
+    function diitTopPixels(pixels, size) {
+        var heap = [];
+
+        function push(pixel) {
+            heap.push(pixel);
+            var at = heap.length - 1;
+            while (at > 0) {
+                var parent = (at - 1) >> 1;
+                if (diitComparePixels(heap[at], heap[parent]) >= 0) break;
+                var swap = heap[parent];
+                heap[parent] = heap[at];
+                heap[at] = swap;
+                at = parent;
+            }
+        }
+
+        function pop() {
+            var top = heap[0];
+            var last = heap.pop();
+            if (heap.length) {
+                heap[0] = last;
+                var at = 0;
+                for (;;) {
+                    var left = at * 2 + 1;
+                    var right = left + 1;
+                    var smallest = at;
+                    if (left < heap.length && diitComparePixels(heap[left], heap[smallest]) < 0) smallest = left;
+                    if (right < heap.length && diitComparePixels(heap[right], heap[smallest]) < 0) smallest = right;
+                    if (smallest === at) break;
+                    var swap = heap[smallest];
+                    heap[smallest] = heap[at];
+                    heap[at] = swap;
+                    at = smallest;
+                }
+            }
+            return top;
+        }
+
+        for (var i = 0; i < pixels.length; i++) {
+            var pixel = pixels[i];
+            if (heap.length < size) push(pixel);
+            else if (size > 0 && pixel.value > heap[0].value) {
+                pop();
+                push(pixel);
+            }
+        }
+        heap.sort(diitComparePixels);
+        return heap;
+    }
+
+    function diitShotKey(shot, height) {
+        return ((shot.x * height + shot.y) * 3 + shot.layer) * 8 + shot.bit;
+    }
+
+    function diitRandomShots(seed, width, height, start, end) {
+        var random = javaRandom(seed);
+        var last = null;
+
+        function shot() {
+            var x = Math.abs(random.nextInt(width));
+            var y = Math.abs(random.nextInt(height));
+            var layer = Math.abs(random.nextInt(3));
+            var bit = start + Math.abs(random.nextInt((end - start) + 1));
+            last = {x: x, y: y, layer: layer, bit: bit};
+            return last;
+        }
+
+        function ranged(range) {
+            range = Math.abs(range);
+            var rangeLeft = last.x === 0 ? 0 : range % last.x;
+            var rangeRight = (width - last.x) === 0 ? 0 : range % (width - last.x);
+            var rangeUp = last.y === 0 ? 0 : range % last.y;
+            var rangeDown = (height - last.y) === 0 ? 0 : range % (height - last.y);
+            var across = rangeLeft + rangeRight;
+            var down = rangeUp + rangeDown;
+            if (across < 1 || down < 1) {
+                fail("The DIIT shot range cannot be built for this carrier size; use a larger carrier.");
+            }
+            var x = (last.x - rangeLeft) + random.nextInt(across);
+            var y = (last.y - rangeUp) + random.nextInt(down);
+            var layer = Math.abs(random.nextInt(3));
+            var bit = start + Math.abs(random.nextInt((end - start) + 1));
+            return {x: x, y: y, layer: layer, bit: bit};
+        }
+
+        return {
+            shot: shot,
+            ranged: ranged,
+            setLast: function (value) { last = value; }
+        };
+    }
+
+    function diitSequentialShots(width, height, start, end) {
+        var bitsPerPixel = (end - start) + 1;
+        var count = 0;
+        return function () {
+            var within = count % (bitsPerPixel * 3);
+            var pixel = Math.floor(count / (bitsPerPixel * 3));
+            var shot = {
+                x: pixel % width,
+                y: Math.floor(pixel / width),
+                layer: Math.floor(within / bitsPerPixel),
+                bit: within % bitsPerPixel
+            };
+            count++;
+            return shot;
+        };
+    }
+
+    function diitFilterShots(pixelsSorted, start, end) {
+        var bitsPerPixel = (end - start) + 1;
+        var count = pixelsSorted.length * bitsPerPixel * 3;
+        return function () {
+            var within = count % (bitsPerPixel * 3);
+            var at = Math.floor((count - within) / (bitsPerPixel * 3)) % pixelsSorted.length;
+            var fp = pixelsSorted[at];
+            var shot = {
+                x: fp.x, y: fp.y, layer: Math.floor(within / bitsPerPixel),
+                bit: within % bitsPerPixel
+            };
+            count--;
+            return shot;
+        };
+    }
+
+    function diitDynamicFilterShots(pixels, start, end, messageSize, ignore) {
+        var bitsPerPixel = (end - start) + 1;
+        var numPixels = Math.floor(messageSize / (bitsPerPixel * 3));
+        var picked = diitTopPixels(pixels, numPixels + 1);
+        var bitCount = 0;
+        var colour = 0;
+        var arrayPos = 0;
+        for (var i = 0; i < ignore; i++) {
+            bitCount++;
+            if (bitCount >= bitsPerPixel) {
+                bitCount = 0;
+                colour++;
+                if (colour >= 3) { colour = 0; arrayPos++; }
+            }
+        }
+        return function () {
+            var fp = picked[(picked.length - arrayPos) - 1];
+            if (!fp) {
+                fail("The DIIT DynamicFilterFirst pixel list is shorter than the payload it expects.");
+            }
+            var shot = {x: fp.x, y: fp.y, layer: colour, bit: bitCount};
+            bitCount++;
+            if (bitCount >= bitsPerPixel) {
+                bitCount = 0;
+                colour++;
+                if (colour >= 3) { colour = 0; arrayPos++; }
+            }
+            return shot;
+        };
+    }
+
+    function diitBattleShips(pixels, image, filter) {
+        var sorted = pixels.slice().sort(diitComparePixels);
+        var top = Math.floor(sorted.length / 10);
+        var ships = new Uint8Array(image.width * image.height);
+        var count = sorted.length - top;
+        var end = count + 1;
+        while (end < sorted.length && sorted[end].value === sorted[count].value) end++;
+        while (count > 0 && sorted[end - 1].value === sorted[count].value) count--;
+        count++;
+
+        var random = javaRandom(0n);
+        var size = end - count;
+        for (var i = 0; i < size; i++) {
+            var a = random.nextInt(size);
+            var b = random.nextInt(size);
+            var temp = sorted[a + count];
+            sorted[a + count] = sorted[b + count];
+            sorted[b + count] = temp;
+        }
+
+        var median = sorted[Math.floor(sorted.length / 2)].value;
+        for (i = 0; i < top; i++) {
+            var engine = sorted[sorted.length - 1 - i];
+            var x = engine.x, y = engine.y, hits = 0;
+            if (x > 0 && Math.abs(filter.value(x - 1, y)) >= median) {
+                ships[(x - 1) * image.height + y] = 1;
+                hits++;
+            }
+            if (x < image.width - 1 && Math.abs(filter.value(x + 1, y)) >= median) {
+                ships[(x + 1) * image.height + y] = 1;
+                hits++;
+            }
+            if (y < image.height - 1 && Math.abs(filter.value(x, y + 1)) >= median) {
+                ships[x * image.height + (y + 1)] = 1;
+                hits++;
+            }
+            if (y > 0 && Math.abs(filter.value(x, y - 1)) >= median) {
+                ships[x * image.height + (y - 1)] = 1;
+                hits++;
+            }
+            if (hits > 0) ships[x * image.height + y] = 1;
+        }
+        return ships;
+    }
+
+    function diitDynamicBattleShips(pixels, image, filter) {
+        var engines = diitTopPixels(pixels, Math.floor(pixels.length / 10));
+        var ships = new Uint8Array(image.width * image.height);
+        var halfway = Math.floor(engines[engines.length - 1].value / 2);
+        for (var i = 0; i < engines.length; i++) {
+            var engine = engines[i];
+            var x = engine.x, y = engine.y;
+            if (x > 0 && Math.abs(filter.value(x - 1, y)) >= halfway) {
+                ships[(x - 1) * image.height + y] = 1;
+            }
+            if (x < image.width - 1 && Math.abs(filter.value(x + 1, y)) >= halfway) {
+                ships[(x + 1) * image.height + y] = 1;
+            }
+            if (y < image.height - 1 && Math.abs(filter.value(x, y + 1)) >= halfway) {
+                ships[x * image.height + (y + 1)] = 1;
+            }
+            if (y > 0 && Math.abs(filter.value(x, y - 1)) >= halfway) {
+                ships[x * image.height + (y - 1)] = 1;
+            }
+            ships[x * image.height + y] = 1;
+        }
+        return ships;
+    }
+
+    function diitBattleShots(seed, image, start, end, ships) {
+        var base = diitRandomShots(seed, image.width, image.height, start, end);
+        var used = new Set();
+        var numShots = 0;
+        var moveAway = 0;
+
+        function save(shot) {
+            used.add(diitShotKey(shot, image.height));
+        }
+
+        return function () {
+            var shot;
+            if (numShots <= 0 || moveAway <= 0) {
+                moveAway = 10;
+                numShots = 0;
+                shot = base.shot();
+                while (used.has(diitShotKey(shot, image.height))) shot = base.shot();
+                save(shot);
+                if (ships[shot.x * image.height + shot.y]) numShots = 5;
+                return shot;
+            }
+            numShots--;
+            moveAway--;
+            shot = base.ranged(1);
+            while (used.has(diitShotKey(shot, image.height))) {
+                if (numShots <= 0 || moveAway <= 0) shot = base.shot();
+                else shot = base.ranged(1);
+                numShots--;
+                moveAway--;
+            }
+            save(shot);
+            if (ships[shot.x * image.height + shot.y]) {
+                numShots += 2;
+                base.setLast(shot);
+            }
+            return shot;
+        };
+    }
+
+    function diitReadHeader(nextShot, image, start, end) {
+        var value = 0;
+        for (var i = 0; i < 32; i++) {
+            var shot = nextShot();
+            value = (value << 1) | image.bit(shot.x, shot.y, shot.layer, shot.bit);
+        }
+        var reversed = 0;
+        for (i = 0; i < 32; i++) reversed = (reversed << 1) | ((value >> i) & 1);
+        var bits = (reversed * 8) | 0;
+        var capacity = image.width * image.height * 3 * ((end - start) + 1);
+        if (bits >= capacity || bits < 0) {
+            fail("No DIIT message was found: the 32-bit length does not fit this carrier and these settings. Check the password, algorithm and bit range.");
+        }
+        if (bits > MAX_OUTPUT * 8) fail("The DIIT payload is larger than this page will decode.");
+        return bits;
+    }
+
+    function diitReadPayload(nextShot, image, bits) {
+        var out = new Uint8Array(Math.ceil(bits / 8));
+        var byte = 0;
+        var count = 0;
+        var at = 0;
+        for (var i = 0; i < bits; i++) {
+            var shot = nextShot();
+            byte = (byte << 1) | image.bit(shot.x, shot.y, shot.layer, shot.bit);
+            count++;
+            if (count === 8) {
+                out[at++] = byte;
+                byte = 0;
+                count = 0;
+            }
+        }
+        if (count) out[at] = byte << (8 - count);
+        return out;
+    }
+
+    async function diitPng(bytes) {
+        if (!isPng(bytes)) fail("The carrier must be the PNG DIIT saved; this input is not a PNG.");
+        if (bytes.length < 33) fail("The PNG is truncated.");
+        if (readBE32(bytes, 8) !== 13 || stegolsbChunkType(bytes, 12) !== "IHDR") {
+            fail("The PNG does not start with a valid IHDR chunk.");
+        }
+        var width = readBE32(bytes, 16);
+        var height = readBE32(bytes, 20);
+        var depth = bytes[24];
+        var colorType = bytes[25];
+        if (colorType !== 2 && colorType !== 6) {
+            fail("DIIT writes 24-bit RGB PNGs; this carrier uses PNG color type " + colorType + ". Attach the PNG DIIT saved, not a converted copy.");
+        }
+        if (!width || !height) fail("The PNG has no pixels.");
+        if (width * height > DIIT_MAX_PIXELS) {
+            fail("This PNG is larger than this page will process (over 4 million pixels).");
+        }
+        if (depth !== 8) fail("DIIT carriers use 8-bit samples; this PNG uses " + depth + "-bit samples.");
+        if (bytes[26] !== 0 || bytes[27] !== 0) fail("The PNG uses an unsupported compression or filter method.");
+        if (bytes[28] !== 0) fail("This PNG is interlaced; DIIT writes non-interlaced PNGs.");
+
+        var channels = colorType === 6 ? 4 : 3;
+        var idat = [];
+        var at = 8;
+        var sawEnd = false;
+        while (at + 12 <= bytes.length) {
+            var length = readBE32(bytes, at);
+            var type = stegolsbChunkType(bytes, at + 4);
+            var startAt = at + 8;
+            var endAt = startAt + length;
+            if (endAt + 4 > bytes.length) fail("The PNG chunk " + type + " is truncated.");
+            if (type === "IDAT") idat.push(bytes.subarray(startAt, endAt));
+            else if (type === "IEND") { sawEnd = true; break; }
+            at = endAt + 4;
+        }
+        if (!idat.length) fail("The PNG has no image data.");
+        if (!sawEnd) fail("The PNG is missing its IEND chunk.");
+
+        var compressedLength = 0;
+        for (var i = 0; i < idat.length; i++) compressedLength += idat[i].length;
+        var compressed = new Uint8Array(compressedLength);
+        at = 0;
+        for (i = 0; i < idat.length; i++) {
+            compressed.set(idat[i], at);
+            at += idat[i].length;
+        }
+        var raw = stegolsbUnfilter(await stegolsbInflate(compressed), width, height, channels);
+        return {width: width, height: height, channels: channels, samples: raw};
+    }
+
+    async function diitExtract(input, algorithmArg, passwordArg, startArg, endArg, filterArg) {
+        var algorithm = String(algorithmArg == null ? "" : algorithmArg);
+        if (DIIT_ALGORITHMS.indexOf(algorithm) < 0) fail("Choose one of DIIT's algorithms.");
+        var startNumber = Number(startArg);
+        var endNumber = Number(endArg);
+        if (!isFinite(startNumber) || Math.floor(startNumber) !== startNumber ||
+            startNumber < 1 || startNumber > 7) {
+            fail("Start bit must be a whole number from 1 to 7 (the GUI's bit numbers).");
+        }
+        if (!isFinite(endNumber) || Math.floor(endNumber) !== endNumber ||
+            endNumber < 1 || endNumber > 7) {
+            fail("End bit must be a whole number from 1 to 7 (the GUI's bit numbers).");
+        }
+        var start = startNumber - 1;
+        var end = endNumber - 1;
+        if (end < start) fail("End bit must not be below Start bit.");
+        var filterName = filterArg == null ? "Laplace" : String(filterArg);
+        if (["Laplace", "Sobel", "Prewitt"].indexOf(filterName) < 0) {
+            fail("Choose Laplace, Sobel or Prewitt for the DIIT filter.");
+        }
+
+        var png = await diitPng(toBytes(input));
+        var image = {
+            width: png.width,
+            height: png.height,
+            channels: png.channels,
+            samples: png.samples,
+            bit: function (x, y, layer, bitpos) {
+                var at = (y * png.width + x) * png.channels;
+                var value;
+                if (layer === 0) value = png.samples[at + 2];
+                else if (layer === 1) value = png.samples[at + 1];
+                else value = png.samples[at];
+                return (value >> bitpos) & 1;
+            }
+        };
+        var seed = diitPasswordSeed(passwordArg);
+        var nextShot;
+
+        if (algorithm === "BlindHide") {
+            nextShot = diitSequentialShots(image.width, image.height, start, end);
+        } else if (algorithm === "HideSeek") {
+            var random = diitRandomShots(seed, image.width, image.height, start, end);
+            var used = new Set();
+            nextShot = function () {
+                var shot = random.shot();
+                while (used.has(diitShotKey(shot, image.height))) shot = random.shot();
+                used.add(diitShotKey(shot, image.height));
+                return shot;
+            };
+        } else if (algorithm === "FilterFirst") {
+            var filterFirst = diitFilter(png, filterName, end + 1, 8);
+            nextShot = diitFilterShots(diitPixels(png, filterFirst).sort(diitComparePixels), start, end);
+        } else if (algorithm === "DynamicFilterFirst") {
+            var dynamicFilter = diitFilter(png, filterName, end + 1, 8);
+            var dynamicPixels = diitPixels(png, dynamicFilter);
+            var headerShots = diitDynamicFilterShots(dynamicPixels, start, end, 50, 0);
+            var headerBits = diitReadHeader(headerShots, image, start, end);
+            var payloadShots = diitDynamicFilterShots(dynamicPixels, start, end, headerBits + 50, 32);
+            return toByteArray(diitReadPayload(payloadShots, image, headerBits));
+        } else {
+            var battleFilter = diitFilter(png, filterName, end + 1, 8);
+            var battlePixels = diitPixels(png, battleFilter);
+            var ships = algorithm === "BattleSteg"
+                ? diitBattleShips(battlePixels, image, battleFilter)
+                : diitDynamicBattleShips(battlePixels, image, battleFilter);
+            nextShot = diitBattleShots(seed, image, start, end, ships);
+        }
+
+        var sizeBits = diitReadHeader(nextShot, image, start, end);
+        return toByteArray(diitReadPayload(nextShot, image, sizeBits));
+    }
+
+    /* ------------------------------------------------------------- Hide4PGP
+     * Heinz Repp's Hide4PGP 2.0 (hide4pgp.c, utils.c, scramble.c, bmp.c,
+     * wav.c, voc.c). The first samples hold a self-delimiting length of one to
+     * four bytes: values below 64 use one byte, and a first byte of 64-159,
+     * 224-239 or 240-255 signals two, three or four bytes, high byte first.
+     * Every complete byte is scrambled with an 8-bit linear CFB transform
+     * (DeScramble), the length bytes included. The payload bits are then spread
+     * evenly over the samples that remain by the tool's line-draw distribution
+     * (BitsThisTime), so the whole carrier is read.
+     *
+     * The sampling depth comes from the carrier: 24-bit BMPs and true-greyscale
+     * 8-bit BMPs give two low bits per pixel byte, palette BMPs give one bit per
+     * pixel through the palette entry's red LSB (the embedder rewrites palette
+     * pairs so that bit selects the payload bit), 16-bit PCM WAV gives four low
+     * bits per little-endian sample, and 8-bit WAV/VOC give one low bit per
+     * byte.
+     */
+    var HIDE4PGP_MAX_POINTS = 64 * 1000 * 1000;
+    var HIDE4PGP_DESCRAMBLE = [97, 18, 163, 186, 47, 216, 116, 228];
+
+    function hide4pgpFourcc(bytes, at) {
+        return String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+    }
+
+    function hide4pgpBmp(bytes) {
+        if (bytes.length < 26 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("The input does not start with BM, so it is not a BMP carrier.");
+        }
+        var pixelOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        var width, height, planes, bits, paletteAt;
+        if (headerSize === 12) {
+            width = readLE16(bytes, 18);
+            height = readLE16(bytes, 20);
+            planes = readLE16(bytes, 22);
+            bits = readLE16(bytes, 24);
+            paletteAt = 26;
+        } else if (headerSize === 40 || headerSize === 64) {
+            width = readLE32(bytes, 18) | 0;
+            height = readLE32(bytes, 22) | 0;
+            planes = readLE16(bytes, 26);
+            bits = readLE16(bytes, 28);
+            if (readLE32(bytes, 30) !== 0) {
+                fail("This BMP is compressed. Hide4PGP only writes uncompressed bitmaps.");
+            }
+            paletteAt = 14 + headerSize;
+        } else {
+            fail("This BMP uses an unknown header size (" + headerSize + ").");
+        }
+        if (!width || !height) fail("The BMP has no pixels.");
+        if (width < 0 || height < 0) {
+            fail("This BMP is top-down or has a negative size. Hide4PGP writes ordinary bottom-up bitmaps.");
+        }
+        if (planes !== 1) fail("The BMP does not declare a single colour plane.");
+        if (bits !== 8 && bits !== 24) {
+            fail("Hide4PGP BMP carriers are 8- or 24-bit; this one uses " + bits + "-bit pixels.");
+        }
+
+        var rowBytes = bits === 24 ? width * 3 : width;
+        var stride = (rowBytes + 3) & ~3;
+        var dataEnd = pixelOffset + stride * (height - 1) + rowBytes;
+        if (pixelOffset < 14 + headerSize || dataEnd > bytes.length) {
+            fail("The BMP pixel data is truncated or starts inside the header.");
+        }
+
+        var entrySize = headerSize === 12 ? 3 : 4;
+        var grey = bits === 8;
+        if (grey) {
+            if (paletteAt + 256 * entrySize > bytes.length) fail("The BMP palette is truncated.");
+            for (var i = 0; i < 256; i++) {
+                var entry = paletteAt + i * entrySize;
+                if (bytes[entry] !== i || bytes[entry + 1] !== i || bytes[entry + 2] !== i) {
+                    grey = false;
+                    break;
+                }
+            }
+        }
+
+        var count = rowBytes * height;
+        if (count > HIDE4PGP_MAX_POINTS) {
+            fail("This BMP has more than 64 million sample bytes; it is too large for this page.");
+        }
+        var values = new Uint8Array(count);
+        var out = 0;
+        var y, row;
+
+        if (bits === 24 || grey) {
+            for (y = 0; y < height; y++) {
+                row = pixelOffset + y * stride;
+                values.set(bytes.subarray(row, row + rowBytes), out);
+                out += rowBytes;
+            }
+            return {kind: "BMP", maxBits: 2, mediaLength: count, values: values};
+        }
+
+        // A palette carrier stores one bit per pixel: the red LSB of the entry
+        // the pixel indexes, which Hide4PGP set when it rewrote the palette.
+        var assigned = new Uint8Array(256);
+        // Palette entries are stored B, G, R, 0; FirstLine reads the third byte.
+        for (i = 0; i < 256; i++) assigned[i] = bytes[paletteAt + i * entrySize + 2] & 1;
+        for (y = 0; y < height; y++) {
+            row = pixelOffset + y * stride;
+            for (var x = 0; x < width; x++) values[out++] = assigned[bytes[row + x]];
+        }
+        return {kind: "BMP", maxBits: 1, mediaLength: width * height, values: values};
+    }
+
+    function hide4pgpWav(bytes) {
+        if (bytes.length < 12 || hide4pgpFourcc(bytes, 0) !== "RIFF" || hide4pgpFourcc(bytes, 8) !== "WAVE") {
+            fail("The input does not start with a RIFF/WAVE header, so it is not a WAV carrier.");
+        }
+        var limit = readLE32(bytes, 4) + 8;
+        if (limit > bytes.length) fail("The WAV is truncated: its RIFF size runs past the end of the file.");
+
+        var position = 12;
+        var fmtAt = -1, fmtLength = 0, afterFmt = 12;
+        while (position + 8 <= limit) {
+            var id = hide4pgpFourcc(bytes, position);
+            var length = readLE32(bytes, position + 4);
+            var next = position + 8 + length + (length & 1);
+            if (next > bytes.length) fail("The WAV chunk \"" + id + "\" runs past the end of the file.");
+            if (id === "fmt ") {
+                fmtAt = position + 8;
+                fmtLength = length;
+                afterFmt = next;
+                break;
+            }
+            position = next;
+        }
+        if (fmtAt < 0) fail("The WAV file has no fmt chunk.");
+        if (fmtLength < 16 || fmtAt + 16 > bytes.length) fail("The WAV fmt chunk is too short to describe PCM audio.");
+        var format = readLE16(bytes, fmtAt);
+        var bits = readLE16(bytes, fmtAt + 14);
+        if (format !== 1) {
+            fail("Hide4PGP needs PCM WAV data, but this file uses format tag " + format + " (for example IEEE float or ADPCM).");
+        }
+        if (bits !== 8 && bits !== 16) {
+            fail("Hide4PGP WAV carriers are 8- or 16-bit PCM; this one uses " + bits + " bits per sample.");
+        }
+
+        var dataSize = bits / 8;
+        var ranges = [];
+        var total = 0;
+        position = afterFmt;
+        while (position + 8 <= limit) {
+            id = hide4pgpFourcc(bytes, position);
+            length = readLE32(bytes, position + 4);
+            next = position + 8 + length + (length & 1);
+            if (next > bytes.length) fail("The WAV chunk \"" + id + "\" runs past the end of the file.");
+            if (id === "data") {
+                var samples = Math.floor(length / dataSize);
+                total += samples;
+                if (total > HIDE4PGP_MAX_POINTS) {
+                    fail("This WAV has more than 64 million samples; it is too large for this page.");
+                }
+                ranges.push({at: position + 8, count: samples});
+            }
+            position = next;
+        }
+        if (!total) fail("The WAV file has no PCM data chunk.");
+
+        var values = bits === 16 ? new Uint16Array(total) : new Uint8Array(total);
+        var out = 0;
+        for (var r = 0; r < ranges.length; r++) {
+            for (var i = 0; i < ranges[r].count; i++) {
+                values[out++] = bits === 16
+                    ? readLE16(bytes, ranges[r].at + i * 2)
+                    : bytes[ranges[r].at + i];
+            }
+        }
+        return {kind: "WAV", maxBits: bits === 16 ? 4 : 1, mediaLength: total, values: values};
+    }
+
+    function hide4pgpVoc(bytes) {
+        var signature = "reative Voice File\u001a";
+        if (bytes.length < 22 || bytes[0] !== 0x43) {
+            fail("The input does not start with a Creative Voice File header, so it is not a VOC carrier.");
+        }
+        for (var s = 0; s < signature.length; s++) {
+            if (bytes[s + 1] !== signature.charCodeAt(s)) {
+                fail("The input does not start with a Creative Voice File header, so it is not a VOC carrier.");
+            }
+        }
+
+        var position = readLE16(bytes, 20);
+        var ranges = [];
+        var total = 0;
+        var extended = false;
+        while (position + 4 <= bytes.length) {
+            var id = bytes[position];
+            if (id === 0) break;
+            var length = bytes[position + 1] + (readLE16(bytes, position + 2) << 8);
+            var next = position + length + 4;
+            if (next > bytes.length) fail("A VOC block runs past the end of the file.");
+            if (extended && id !== 1) extended = false;
+            var at = position + 4;
+            var count = 0;
+            if (id === 1) {
+                if (length < 2) fail("A VOC voice block is too short.");
+                if (extended) {
+                    extended = false;
+                } else if (bytes[at + 1] !== 0) {
+                    fail("This VOC carrier is not 8-bit PCM (pack byte " + bytes[at + 1] + ").");
+                }
+                at += 2;
+                count = length - 2;
+            } else if (id === 2) {
+                count = length;
+            } else if (id === 8) {
+                if (length < 3) fail("A VOC extended block is too short.");
+                if (bytes[at + 2] !== 0) {
+                    fail("This VOC carrier is not 8-bit PCM (pack byte " + bytes[at + 2] + ").");
+                }
+                extended = true;
+            }
+            if (count) {
+                total += count;
+                if (total > HIDE4PGP_MAX_POINTS) {
+                    fail("This VOC has more than 64 million sample bytes; it is too large for this page.");
+                }
+                ranges.push({at: at, count: count});
+            }
+            position = next;
+        }
+        if (!total) fail("The VOC file has no 8-bit voice data.");
+
+        var values = new Uint8Array(total);
+        var out = 0;
+        for (var r = 0; r < ranges.length; r++) {
+            values.set(bytes.subarray(ranges[r].at, ranges[r].at + ranges[r].count), out);
+            out += ranges[r].count;
+        }
+        return {kind: "VOC", maxBits: 1, mediaLength: total, values: values};
+    }
+
+    function hide4pgpCarrier(bytes, choice) {
+        var explicit = choice == null ? "Auto" : String(choice);
+        if (explicit !== "Auto" && explicit !== "BMP" && explicit !== "WAV" && explicit !== "VOC") {
+            fail("Choose Auto, BMP, WAV or VOC for the Carrier setting.");
+        }
+        var detected = null;
+        if (bytes.length >= 2 && bytes[0] === 0x42) detected = "BMP";
+        else if (bytes.length >= 1 && bytes[0] === 0x43) detected = "VOC";
+        else if (bytes.length >= 1 && bytes[0] === 0x52) detected = "WAV";
+        if (!detected) {
+            fail("Hide4PGP carriers are BMP, WAV or VOC files. The attached file does not start with BM, RIFF or a Creative Voice signature.");
+        }
+        if (explicit !== "Auto" && explicit !== detected) {
+            fail("The file signature is " + detected + ", but Carrier is set to " + explicit + ". Choose Auto or the matching type.");
+        }
+        if (detected === "BMP") return hide4pgpBmp(bytes);
+        if (detected === "WAV") return hide4pgpWav(bytes);
+        return hide4pgpVoc(bytes);
+    }
+
+    function hide4pgpExtract(input, carrierArg) {
+        var bytes = toBytes(input);
+        var carrier = hide4pgpCarrier(bytes, carrierArg);
+        var values = carrier.values;
+        var mediaLength = carrier.mediaLength;
+        var maxBits = carrier.maxBits;
+        var last = 0;
+        var at = 0;
+        var shift = 0;
+        var topBit = 0;
+        var indicatorSum = 0;
+        var bitsNeeded = 1;
+        var bytesAvail = 1;
+        var length = 0;
+        var lengthBytes = 0;
+        var target = -1;
+        var out = null;
+        var outAt = 0;
+
+        while (at < values.length) {
+            // Hide4PGP's line-draw bit distribution: every sample gets either the
+            // floor or the ceiling of bits-needed/bits-remaining, in an even
+            // spread across the carrier.
+            var take = Math.floor((indicatorSum + bitsNeeded) / bytesAvail);
+            indicatorSum = (indicatorSum + bitsNeeded) % bytesAvail;
+            shift |= (values[at++] & ((1 << take) - 1)) << topBit;
+            topBit += take;
+            if (topBit < 8) continue;
+
+            var scrambled = shift & 0xff;
+            shift >>>= 8;
+            topBit -= 8;
+            var plain = 119;
+            for (var i = 0; i < 8; i++) {
+                if (scrambled & (1 << i)) plain ^= HIDE4PGP_DESCRAMBLE[i];
+            }
+            plain ^= last;
+            last = scrambled;
+
+            if (target >= 0) {
+                out[outAt++] = plain;
+                if (outAt === target) return toByteArray(out);
+                continue;
+            }
+
+            length += plain;
+            lengthBytes++;
+            var complete = false;
+            if (lengthBytes === 1) {
+                if (length >= 64) length = length * 256 - 16320;
+                else complete = true;
+            } else if (lengthBytes === 2) {
+                if (length >= 41024) length = length * 256 - 10461120;
+                else complete = true;
+            } else if (lengthBytes === 3) {
+                if (length >= 1089600) length = length * 256 - 277848000;
+                else complete = true;
+            } else {
+                complete = true;
+            }
+            if (!complete) continue;
+
+            var capacity = Math.floor((mediaLength - lengthBytes) * maxBits / 8);
+            if (length > capacity) {
+                fail("This carrier's length field asks for " + length + " bytes, but only " + capacity +
+                    " fit at this carrier's bit depth. It is probably not a Hide4PGP carrier, or it was re-saved, converted or truncated.");
+            }
+            if (length > MAX_OUTPUT) fail("The Hide4PGP payload is larger than this page will decode.");
+            if (length === 0) return toByteArray(new Uint8Array(0));
+            target = length;
+            out = new Uint8Array(target);
+            bitsNeeded = target * 8;
+            bytesAvail = mediaLength - lengthBytes * 8;
+            if (bytesAvail <= 0) fail("The carrier is too small to hold its own Hide4PGP length field.");
+            indicatorSum = Math.floor(bytesAvail / 2);
+        }
+
+        fail("The carrier ended before the Hide4PGP payload was complete. It is probably not a Hide4PGP carrier, or it was re-saved, converted or truncated.");
+    }
+
     /* --------------------------------------------------------------- zwsp-steg
      * zwsp-steg 1.0.1 (Pascal Severin, Apache-2.0) maps each UTF-16 code unit
      * to a fixed number of base-N digits: 11 base-3 digits with U+200B/U+200C/
@@ -10269,6 +11525,645 @@ var CF_STEGO = (function () {
         return utf8Decode(plain.subarray(0, plain.length - pad));
     }
 
+    /* ------------------------------------------------------- HIDE IN PICTURE
+     * Hide In Picture 2.1 (Davi Tassinari de Figueiredo) stores a whole file
+     * in an 8/24-bit BMP or a GIF. The first 8 bytes of the carrier are a
+     * clear salt, then an 8-byte IV. Payload bits are scattered over the
+     * picture bytes by an RC4-driven unique-position walk: the key is a
+     * SHA-1 chain of 0x00 || password for the salt, then salt || password for
+     * everything after it, and the walk reuses each picture byte for one bit
+     * per pass, low bit first. The encrypted stream is CFB with Blowfish
+     * (32-byte SHA-1-expanded key, 8-byte blocks) or Rijndael/AES-256
+     * (16-byte blocks), and carries "HP" + version 20 + a flags byte, the
+     * uncompressed size, compression method (always 0 in 2.1), a length and
+     * the stored file name, a two-byte extra-field length, the file, and an
+     * optional little-endian CRC-32. An 8-bit picture contributes the rank of
+     * each palette colour in HIP's descending B,G,R order, colours included,
+     * with duplicate colours sharing a rank; a 24-bit picture contributes its
+     * B,G,R bytes. A transparent colour is skipped entirely; GIFs load theirs
+     * from the Graphic Control Extension. The CFB stream is read in the same
+     * chunk sizes the vendor uses.
+     */
+    var HIP_BIT_POS = 0x10000;
+    var HIP_MAX_SAMPLES = 64 * 1000 * 1000;
+    var HIP_ID = [0x48, 0x50, 20];
+
+    function hipShaChain(key, length, leadZero) {
+        var base = leadZero ? [0].concat(key) : key.slice();
+        var out = [];
+        while (out.length < length) {
+            out = out.concat(Array.from(f5Sha1(Uint8Array.from(base.concat(out)))));
+        }
+        return out.slice(0, length);
+    }
+
+    function hipRc4State(key) {
+        var state = new Uint8Array(256);
+        for (var i = 0; i < 256; i++) state[i] = i;
+        var j = 0;
+        for (i = 0; i < 256; i++) {
+            j = (j + state[i] + key[i % key.length]) & 0xff;
+            var temp = state[i];
+            state[i] = state[j];
+            state[j] = temp;
+        }
+        return {state: state, a: 0, b: 0};
+    }
+
+    function hipRc4Byte(rc4) {
+        rc4.a = (rc4.a + 1) & 0xff;
+        rc4.b = (rc4.b + rc4.state[rc4.a]) & 0xff;
+        var temp = rc4.state[rc4.a];
+        rc4.state[rc4.a] = rc4.state[rc4.b];
+        rc4.state[rc4.b] = temp;
+        return rc4.state[(rc4.state[rc4.a] + rc4.state[rc4.b]) & 0xff];
+    }
+
+    function hipRandom(key, max) {
+        var rc4 = hipRc4State(key);
+        var numbers = [];
+        var used = 0;
+        function generate() {
+            numbers = [];
+            for (var i = 0; i < 1024; i++) {
+                var value = 0;
+                for (var k = 0; k < 4; k++) value |= hipRc4Byte(rc4) << (8 * k);
+                numbers.push(((value >>> 0) % max) + 1);
+            }
+            used = 0;
+        }
+        generate();
+        used = 256;
+        return function () {
+            if (used >= 1024) generate();
+            return numbers[used++];
+        };
+    }
+
+    function hipScatter(samples, password) {
+        var data = samples;
+        var dataLength = data.length;
+        var bitsLeft = 0;
+        var tableSize = 0;
+        var table1 = [];
+        var table2 = [];
+        var currentBit = HIP_BIT_POS;
+        var bitValue = 1;
+        var random = hipRandom(hipShaChain(password, 256, true), dataLength);
+
+        function initPositions() {
+            bitsLeft = dataLength;
+            tableSize = Math.ceil(Math.pow(dataLength, 1 / 3) / 2);
+            if (tableSize < 1) tableSize = 1;
+            var count1 = Math.ceil(dataLength / tableSize);
+            table1 = new Array(count1);
+            for (var i = 0; i < count1; i++) table1[i] = tableSize;
+            var remainder1 = dataLength % tableSize;
+            if (remainder1) table1[count1 - 1] = remainder1;
+            var count2 = Math.ceil(table1.length / tableSize);
+            table2 = new Array(count2);
+            for (i = 0; i < count2; i++) table2[i] = tableSize * tableSize;
+            var remainder2 = dataLength % (tableSize * tableSize);
+            if (remainder2) table2[count2 - 1] = remainder2;
+        }
+
+        function findUnused() {
+            var at = random();
+            if (data[at - 1] < currentBit) return at;
+            at++;
+            if (at > dataLength) at = 1;
+            if (data[at - 1] < currentBit) return at;
+            at++;
+            if (at > dataLength) at = 1;
+
+            var t1 = Math.floor((at - 1) / tableSize) + 1;
+            if (table1[t1 - 1] !== 0) {
+                var end = t1 === table1.length ? dataLength : t1 * tableSize;
+                for (var pos = at; pos <= end; pos++) {
+                    if (data[pos - 1] < currentBit) return pos;
+                }
+            }
+            t1++;
+            if (t1 > table1.length) t1 = 1;
+            var t2 = Math.floor((t1 - 1) / tableSize) + 1;
+            if (table2[t2 - 1] !== 0) {
+                var end1 = t2 === table2.length ? table1.length : t2 * tableSize;
+                for (var pos1 = t1; pos1 <= end1; pos1++) {
+                    if (table1[pos1 - 1] !== 0) {
+                        var start = (pos1 - 1) * tableSize + 1;
+                        var end2 = pos1 === table1.length ? dataLength : pos1 * tableSize;
+                        for (pos = start; pos <= end2; pos++) {
+                            if (data[pos - 1] < currentBit) return pos;
+                        }
+                        fail("The Hide In Picture carrier ended before the hidden data did; the password or carrier is wrong.");
+                    }
+                }
+            }
+            for (;;) {
+                t2++;
+                if (t2 > table2.length) t2 = 1;
+                if (table2[t2 - 1] !== 0) {
+                    var start1 = (t2 - 1) * tableSize + 1;
+                    var end3 = t2 === table2.length ? table1.length : t2 * tableSize;
+                    for (pos1 = start1; pos1 <= end3; pos1++) {
+                        if (table1[pos1 - 1] !== 0) {
+                            start = (pos1 - 1) * tableSize + 1;
+                            end2 = pos1 === table1.length ? dataLength : pos1 * tableSize;
+                            for (pos = start; pos <= end2; pos++) {
+                                if (data[pos - 1] < currentBit) return pos;
+                            }
+                            fail("The Hide In Picture carrier ended before the hidden data did; the password or carrier is wrong.");
+                        }
+                    }
+                }
+            }
+        }
+
+        function nextPosition() {
+            if (bitsLeft === 0) {
+                currentBit += HIP_BIT_POS;
+                bitValue *= 2;
+                initPositions();
+            }
+            var pos = findUnused();
+            var t1 = Math.floor((pos - 1) / tableSize) + 1;
+            table1[t1 - 1]--;
+            var t2 = Math.floor((t1 - 1) / tableSize) + 1;
+            table2[t2 - 1]--;
+            bitsLeft--;
+            return pos;
+        }
+
+        initPositions();
+        return {
+            setKey: function (next) {
+                random = hipRandom(hipShaChain(next, 256, true), dataLength);
+            },
+            readByte: function () {
+                var value = 0;
+                for (var bit = 0; bit < 8; bit++) {
+                    var pos = nextPosition();
+                    if (data[pos - 1] & bitValue) value |= 1 << bit;
+                    data[pos - 1] += HIP_BIT_POS;
+                }
+                return value;
+            }
+        };
+    }
+
+    function hipCompareRgb(a, b) {
+        for (var i = 0; i < 3; i++) {
+            if (a[i] !== b[i]) return a[i] - b[i];
+        }
+        return 0;
+    }
+
+    // HIP's sort_pal: pick the highest remaining B,G,R colour each time and
+    // put identical colours in the same rank. The rank is what the carrier's
+    // pixels carry, not the palette index.
+    function hipPaletteRanks(palette, transparent) {
+        var work = [];
+        for (var i = 0; i < palette.length; i++) work.push(palette[i] ? palette[i].slice() : null);
+        if (transparent >= 0 && transparent < work.length) work[transparent] = null;
+        var groups = [];
+        var last = null;
+        for (;;) {
+            var best = -1;
+            var current = [-1, -1, -1];
+            for (i = 0; i < work.length; i++) {
+                if (work[i] && hipCompareRgb(work[i], current) > 0) {
+                    current = work[i];
+                    best = i;
+                }
+            }
+            if (best < 0) break;
+            if (last && hipCompareRgb(current, last) === 0) groups[groups.length - 1].push(best);
+            else groups.push([best]);
+            last = current;
+            work[best] = null;
+        }
+        var inverse = new Array(palette.length);
+        for (i = 0; i < inverse.length; i++) inverse[i] = -1;
+        for (i = 0; i < groups.length; i++) {
+            for (var k = 0; k < groups[i].length; k++) inverse[groups[i][k]] = i;
+        }
+        return {groups: groups, inverse: inverse};
+    }
+
+    function hipHex(value, label) {
+        var text = value == null ? "" : String(value).trim().replace(/^#/, "");
+        if (!/^[0-9a-fA-F]+$/.test(text)) {
+            fail("The " + label + " must be hex: two digits for a palette index or six for RRGGBB.");
+        }
+        return text;
+    }
+
+    function hipTransparent(value, palette, bits, fallback) {
+        var text = value == null ? "" : String(value).trim();
+        if (!text || /^(auto|none|no)$/i.test(text)) return fallback;
+        text = hipHex(text, "Transparent colour");
+        if (text.length === 2) {
+            if (bits !== 8) {
+                fail("A two-digit transparent colour is a palette index and only applies to 8-bit pictures; use RRGGBB for a 24-bit BMP.");
+            }
+            var index = parseInt(text, 16);
+            if (index >= palette.length) fail("The transparent palette index is not in this picture's palette.");
+            return index;
+        }
+        if (text.length !== 6) {
+            fail("The Transparent colour must be two hex digits (palette index) or six hex digits (RRGGBB), or empty for none.");
+        }
+        var rgb = [parseInt(text.slice(4, 6), 16), parseInt(text.slice(2, 4), 16), parseInt(text.slice(0, 2), 16)];
+        if (bits === 24) return rgb;
+        for (var i = 0; i < palette.length; i++) {
+            if (hipCompareRgb(palette[i], rgb) === 0) return i;
+        }
+        fail("That transparent colour is not in this picture's palette.");
+    }
+
+    function hipBmpCarrier(bytes, transparentArg) {
+        if (bytes.length < 26 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("The input does not start with BM, so it is not a BMP carrier.");
+        }
+        var dataOffset = readLE32(bytes, 10);
+        var headerSize = readLE32(bytes, 14);
+        var width, height, bits, paletteAt, entrySize, colors;
+        if (headerSize === 12) {
+            width = readLE16(bytes, 18);
+            height = readLE16(bytes, 20);
+            bits = readLE16(bytes, 24);
+            paletteAt = 26;
+            entrySize = 3;
+            colors = 256;
+        } else if (headerSize === 40) {
+            width = readLE32(bytes, 18) | 0;
+            height = readLE32(bytes, 22) | 0;
+            bits = readLE16(bytes, 28);
+            if (readLE16(bytes, 26) !== 1) fail("This BMP does not declare a single colour plane.");
+            if (readLE32(bytes, 30) !== 0) fail("This BMP is compressed; Hide In Picture only writes uncompressed bitmaps.");
+            paletteAt = 14 + headerSize;
+            entrySize = 4;
+            colors = readLE32(bytes, 46) || 256;
+        } else {
+            fail("This BMP uses an unknown header size (" + headerSize + ").");
+        }
+        if (headerSize === 12 && readLE16(bytes, 22) !== 1) fail("This BMP does not declare a single colour plane.");
+        if (width <= 0 || height <= 0) {
+            fail("This BMP is empty or top-down; Hide In Picture writes ordinary bottom-up bitmaps with positive dimensions.");
+        }
+        if (bits !== 8 && bits !== 24) {
+            fail("Hide In Picture BMP carriers are 8- or 24-bit; this one uses " + bits + "-bit pixels.");
+        }
+        if (width * height > HIP_MAX_SAMPLES) fail("This BMP has more than 64 million pixels; it is too large for this page.");
+
+        var palette = null;
+        if (bits === 8) {
+            if (colors > 256 || colors < 1) fail("This BMP's palette size is invalid.");
+            if (paletteAt + colors * entrySize > bytes.length) fail("This BMP's palette is truncated.");
+            palette = [];
+            for (var i = 0; i < colors; i++) {
+                var at = paletteAt + i * entrySize;
+                palette.push([bytes[at], bytes[at + 1], bytes[at + 2]]);
+            }
+        }
+        var transparent = palette ? hipTransparent(transparentArg, palette, bits, -1)
+            : hipTransparent(transparentArg, [], bits, -1);
+        var rowBytes = width * (bits / 8);
+        var stride = (rowBytes + 3) & ~3;
+        if (dataOffset + stride * height > bytes.length) fail("This BMP's pixel data is truncated.");
+
+        var samples = [];
+        var ranks = null;
+        if (bits === 8) ranks = hipPaletteRanks(palette, transparent);
+        var pixelAt, x, y, row;
+        for (y = height - 1; y >= 0; y--) {
+            row = dataOffset + y * stride;
+            if (bits === 24) {
+                for (x = 0; x < width; x++) {
+                    pixelAt = row + x * 3;
+                    if (Array.isArray(transparent) && hipCompareRgb([bytes[pixelAt], bytes[pixelAt + 1], bytes[pixelAt + 2]], transparent) === 0) continue;
+                    samples.push(bytes[pixelAt], bytes[pixelAt + 1], bytes[pixelAt + 2]);
+                }
+            } else {
+                for (x = 0; x < width; x++) {
+                    var index = bytes[row + x];
+                    if (index === transparent) continue;
+                    if (ranks.inverse[index] < 0) fail("This BMP uses a palette entry that Hide In Picture could not have written.");
+                    samples.push(ranks.inverse[index]);
+                }
+            }
+        }
+        return samples;
+    }
+
+    function hipLzw(data, minimumCode, expected) {
+        if (minimumCode < 2 || minimumCode > 8) fail("This GIF uses an invalid LZW code size.");
+        var clear = 1 << minimumCode;
+        var end = clear + 1;
+        var bits = minimumCode + 1;
+        var dictionary = [];
+        function reset() {
+            dictionary = [];
+            for (var i = 0; i < clear; i++) dictionary.push([i]);
+            dictionary.push([]);
+            dictionary.push([]);
+            bits = minimumCode + 1;
+        }
+        reset();
+        var at = 0, buffer = 0, available = 0, old = null;
+        var out = [];
+        while (out.length < expected) {
+            while (available < bits) {
+                if (at >= data.length) fail("This GIF's LZW stream ends before all pixels are decoded.");
+                buffer |= data[at++] << available;
+                available += 8;
+            }
+            var code = buffer & ((1 << bits) - 1);
+            buffer >>>= bits;
+            available -= bits;
+            if (code === clear) {
+                reset();
+                old = null;
+                continue;
+            }
+            if (code === end) break;
+            var entry;
+            if (code < dictionary.length) entry = dictionary[code];
+            else if (code === dictionary.length && old) entry = old.concat(old[0]);
+            else fail("This GIF has an invalid LZW code.");
+            for (var i = 0; i < entry.length; i++) out.push(entry[i]);
+            if (old) dictionary.push(old.concat(entry[0]));
+            old = entry;
+            if (dictionary.length === (1 << bits) && bits < 12) bits++;
+        }
+        if (out.length < expected) fail("This GIF's LZW stream decodes to fewer pixels than its image declares.");
+        return out;
+    }
+
+    function hipGifCarrier(bytes, transparentArg) {
+        if (bytes.length < 13 || bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46) {
+            fail("The input does not start with GIF, so it is not a GIF carrier.");
+        }
+        var at = 13;
+        var palette = null;
+        var packed = bytes[10];
+        if (packed & 0x80) {
+            var colors = 2 << (packed & 0x07);
+            if (13 + colors * 3 > bytes.length) fail("This GIF's global colour table is truncated.");
+            palette = [];
+            for (var i = 0; i < colors; i++) {
+                var colorAt = 13 + i * 3;
+                palette.push([bytes[colorAt], bytes[colorAt + 1], bytes[colorAt + 2]]);
+            }
+            at = 13 + colors * 3;
+        }
+        var transparent = -1;
+        var width = 0, height = 0, interlaced = false;
+        for (;;) {
+            if (at >= bytes.length) fail("This GIF ends before its image block.");
+            var type = bytes[at++];
+            if (type === 0x21) {
+                var label = bytes[at++];
+                if (label === 0xf9) {
+                    var size = bytes[at++];
+                    if (size !== 4) fail("This GIF has a malformed graphic control extension.");
+                    var flags = bytes[at++];
+                    at += 2;
+                    var index = bytes[at++];
+                    if (flags & 1) transparent = index;
+                    if (bytes[at++] !== 0) fail("This GIF has a malformed graphic control extension.");
+                } else {
+                    while (bytes[at] !== 0) at += bytes[at] + 1;
+                    at++;
+                }
+            } else if (type === 0x2c) {
+                at += 4;
+                width = readLE16(bytes, at); at += 2;
+                height = readLE16(bytes, at); at += 2;
+                var imageFlags = bytes[at++];
+                interlaced = Boolean(imageFlags & 0x40);
+                if (imageFlags & 0x80) {
+                    var localColors = 2 << (imageFlags & 0x07);
+                    if (at + localColors * 3 > bytes.length) fail("This GIF's local colour table is truncated.");
+                    palette = [];
+                    for (i = 0; i < localColors; i++) {
+                        colorAt = at + i * 3;
+                        palette.push([bytes[colorAt], bytes[colorAt + 1], bytes[colorAt + 2]]);
+                    }
+                    at += localColors * 3;
+                }
+                break;
+            } else if (type === 0x3b) {
+                fail("This GIF has no image block.");
+            } else {
+                fail("This GIF uses an unknown block type before its image.");
+            }
+        }
+        if (!palette) fail("This GIF has no colour table.");
+        if (!width || !height) fail("This GIF's image has no pixels.");
+        if (width * height > HIP_MAX_SAMPLES) fail("This GIF has more than 64 million pixels; it is too large for this page.");
+        var minimumCode = bytes[at++];
+        var compressed = [];
+        while (bytes[at] !== 0) {
+            var blockSize = bytes[at++];
+            if (at + blockSize > bytes.length) fail("This GIF's image data is truncated.");
+            for (i = 0; i < blockSize; i++) compressed.push(bytes[at++]);
+        }
+        var pixels = hipLzw(compressed, minimumCode, width * height);
+        if (interlaced) {
+            var ordered = new Array(width * height);
+            var starts = [0, 4, 2, 1];
+            var steps = [8, 8, 4, 2];
+            var sequence = 0;
+            for (var step = 0; step < 4; step++) {
+                for (var y = starts[step]; y < height; y += steps[step]) {
+                    for (var x = 0; x < width; x++) ordered[y * width + x] = pixels[sequence++];
+                }
+            }
+            pixels = ordered;
+        }
+        transparent = hipTransparent(transparentArg, palette, 8, transparent);
+        var ranks = hipPaletteRanks(palette, transparent);
+        var samples = [];
+        for (i = 0; i < pixels.length; i++) {
+            index = pixels[i];
+            if (index === transparent) continue;
+            if (ranks.inverse[index] < 0) fail("This GIF uses a palette entry that Hide In Picture could not have written.");
+            samples.push(ranks.inverse[index]);
+        }
+        return samples;
+    }
+
+    function hipCrc32(bytes) {
+        var crc = 0xffffffff;
+        for (var i = 0; i < bytes.length; i++) {
+            crc ^= bytes[i];
+            for (var bit = 0; bit < 8; bit++) {
+                crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+            }
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function hipCipher(name, key) {
+        if (name === "Blowfish") {
+            var blowfish = bfExpandKey(Uint8Array.from(key));
+            return {
+                blockSize: 8,
+                encrypt: function (block) {
+                    var out = Uint8Array.from(block);
+                    bfEncryptBytes(out, blowfish);
+                    return out;
+                }
+            };
+        }
+        if (name === "Rijndael") {
+            var rounds = aesExpandKey(Uint8Array.from(key));
+            return {
+                blockSize: 16,
+                encrypt: function (block) {
+                    return aesEncryptBlock(block, rounds);
+                }
+            };
+        }
+        fail("Choose Auto, Blowfish or Rijndael for the Hide In Picture cipher.");
+    }
+
+    // A byte-for-byte port of HIP's CFB decrypt_data, including its tail
+    // behaviour, so chunk boundaries produce the same stream the vendor reads.
+    function hipStream(cipher, iv) {
+        var blockSize = cipher.blockSize;
+        var vector = Array.from(cipher.encrypt(blockSize === 16 ? iv.concat(iv) : iv));
+        var used = 0;
+        return function (data) {
+            var out = new Uint8Array(data.length);
+            var i;
+            if (used === blockSize) {
+                vector = Array.from(cipher.encrypt(vector));
+                used = 0;
+            }
+            if (used + data.length <= blockSize) {
+                for (i = 0; i < data.length; i++) {
+                    out[i] = data[i] ^ vector[used + i];
+                    vector[used + i] = data[i];
+                }
+                used += data.length;
+                return out;
+            }
+            var taken = blockSize - used;
+            for (i = 0; i < taken; i++) {
+                out[i] = data[i] ^ vector[used + i];
+                vector[used + i] = data[i];
+            }
+            vector = Array.from(cipher.encrypt(vector));
+            used = 0;
+            var encBytes = taken;
+            while (encBytes + blockSize <= data.length) {
+                for (i = 0; i < blockSize; i++) {
+                    out[encBytes + i] = data[encBytes + i] ^ vector[i];
+                    vector[i] = data[encBytes + i];
+                }
+                vector = Array.from(cipher.encrypt(vector));
+                encBytes += blockSize;
+            }
+            var tail = data.length - encBytes;
+            for (i = 0; i < tail; i++) {
+                out[encBytes + i] = data[encBytes + i] ^ vector[i];
+                vector[i] = data[encBytes + i];
+            }
+            used = tail;
+            return out;
+        };
+    }
+
+    function hideInPictureExtract(input, passwordArg, cipherArg, transparentArg) {
+        var bytes = toBytes(input);
+        var password = Array.from(utf8Encode(passwordArg == null ? "" : String(passwordArg)));
+        var samples;
+        if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+            samples = hipBmpCarrier(bytes, transparentArg);
+        } else if (bytes.length >= 3 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+            samples = hipGifCarrier(bytes, transparentArg);
+        } else {
+            fail("Hide In Picture carriers are BMP or GIF pictures; this input is neither.");
+        }
+        if (!samples.length) fail("This picture has no pixels left after its transparent colour, so it cannot hold a Hide In Picture payload.");
+
+        var reader = hipScatter(samples, password);
+        var salt = [];
+        for (var i = 0; i < 8; i++) salt.push(reader.readByte());
+        var key = salt.concat(password);
+        reader.setKey(key);
+        var iv = [];
+        for (i = 0; i < 8; i++) iv.push(reader.readByte());
+        var encryptedId = new Uint8Array(3);
+        for (i = 0; i < 3; i++) encryptedId[i] = reader.readByte();
+
+        var cipherName = cipherArg == null ? "Auto" : String(cipherArg);
+        var expanded = hipShaChain(key, 32, false);
+        var chosen = null;
+        var names = cipherName === "Auto" ? ["Blowfish", "Rijndael"] : [cipherName];
+        for (i = 0; i < names.length; i++) {
+            var candidate = hipCipher(names[i], expanded);
+            var probe = hipStream(candidate, iv)(encryptedId);
+            if (probe[0] === HIP_ID[0] && probe[1] === HIP_ID[1] && probe[2] === HIP_ID[2]) {
+                chosen = candidate;
+                break;
+            }
+        }
+        if (!chosen) {
+            if (cipherName === "Auto") {
+                fail("No Hide In Picture header was found. Check the password; a carrier hidden with a different password normally fails here. Use the BMP or GIF HIP saved, not a re-saved or converted copy.");
+            }
+            fail("No Hide In Picture header was found with the " + cipherName + " cipher. Check the password and cipher setting.");
+        }
+
+        var stream = hipStream(chosen, iv);
+        var id = stream(encryptedId);
+        if (id[0] !== HIP_ID[0] || id[1] !== HIP_ID[1] || id[2] !== HIP_ID[2]) {
+            fail("The Hide In Picture header did not decrypt consistently. Check the password and cipher.");
+        }
+        function readCipher(count) {
+            var data = new Uint8Array(count);
+            for (var n = 0; n < count; n++) data[n] = reader.readByte();
+            return stream(data);
+        }
+
+        var flags = readCipher(1)[0];
+        if (flags & 0xfe) fail("This Hide In Picture header sets reserved flags, so it is not a HIP 2.1 file this decoder supports.");
+        var sizeBytes = readCipher(4);
+        var size = sizeBytes[0] + sizeBytes[1] * 0x100 + sizeBytes[2] * 0x10000 + sizeBytes[3] * 0x1000000;
+        var compression = readCipher(1)[0];
+        if (compression !== 0) {
+            fail("This Hide In Picture file uses compression method " + compression + "; HIP 2.1 only writes uncompressed files.");
+        }
+        var nameLength = readCipher(1)[0];
+        var nameBytes = readCipher(nameLength);
+        var extraLengthBytes = readCipher(2);
+        var extraLength = extraLengthBytes[0] + extraLengthBytes[1] * 0x100;
+        readCipher(extraLength);
+        if (size > MAX_OUTPUT) fail("The Hide In Picture payload is larger than this page will decode.");
+        if (size > samples.length * 8) {
+            fail("The Hide In Picture header asks for " + size + " bytes, more than this carrier can hold; the password or carrier is wrong.");
+        }
+
+        var payload = new Uint8Array(size);
+        var done = 0;
+        while (done < size) {
+            var chunk = Math.min(4096, size - done);
+            payload.set(readCipher(chunk), done);
+            done += chunk;
+        }
+        if (flags & 1) {
+            var crcBytes = readCipher(4);
+            var stored = crcBytes[0] + crcBytes[1] * 0x100 + crcBytes[2] * 0x10000 + crcBytes[3] * 0x1000000;
+            if (hipCrc32(payload) !== (stored >>> 0)) {
+                fail("Hide In Picture's CRC-32 check failed, so the hidden file is corrupt or the carrier was modified.");
+            }
+        }
+        return toNamedFile(payload, utf8Decode(nameBytes), "hip.payload.bin");
+    }
+
     return {
         toBytes: toBytes,
         extractStegX: stegxExtract,
@@ -10302,6 +12197,11 @@ var CF_STEGO = (function () {
         f5FromCoefficients: f5FromCoefficients,
         f5FromJpeg: f5FromJpeg,
         snowExtract: snowExtract,
+        extractGifshuffle: gifshuffleDecode,
+        extractStegoLSB: stegolsbExtract,
+        extractHide4PGP: hide4pgpExtract,
+        extractDIIT: diitExtract,
+        extractHideInPicture: hideInPictureExtract,
         wavStegParse: wavStegParse,
         wavStegFromWav: wavStegFromWav,
         snowIceKey: snowIceKey,

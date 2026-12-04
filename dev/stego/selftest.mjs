@@ -746,6 +746,55 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("SNOW Extract", "text\t        \n", ["", false]));
 }
 
+/* -------------------------------------------------------------- Gifshuffle */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Gifshuffle Extract");
+    check("Gifshuffle has four vendor carriers", fixtures.length === 4,
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const ice = fixtures.find(f => f.id === "gifshuffle-ice");
+    if (ice) {
+        try {
+            const carrier = fs.readFileSync(new URL(ice.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(ice.payload, fixtureDir));
+            const wrong = ice.values.slice();
+            wrong[0] = "wrong-gifshuffle-pass";
+            await wrongSecret("Gifshuffle rejects a wrong password (does not reveal the payload)",
+                () => runOp(ice.operation, carrier, wrong), expected);
+        } catch (err) {
+            report("Gifshuffle wrong-password rejection", String(err && err.message ? err.message : err));
+        }
+    }
+    const legacy = fixtures.find(f => f.id === "gifshuffle-ice-v1");
+    if (legacy) {
+        try {
+            const carrier = fs.readFileSync(new URL(legacy.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(legacy.payload, fixtureDir));
+            const wrong = legacy.values.slice();
+            wrong[2] = false;
+            await wrongSecret("Gifshuffle rejects a -1 carrier without Legacy v1 (does not reveal the payload)",
+                () => runOp(legacy.operation, carrier, wrong), expected);
+        } catch (err) {
+            report("Gifshuffle legacy-option rejection", String(err && err.message ? err.message : err));
+        }
+    }
+    // A plain 2x2 GIF whose four-colour palette is already in natural order:
+    // the permutation decodes to zero, so there is no leading-one sentinel.
+    const plainGif = Buffer.from("R0lGODlhAgACAPEAAAAAAAAAAQAAAgAAAyH5BAAAAAAALAAAAAACAAIAAAIChFEAOw==", "base64");
+    await throws("Gifshuffle rejects a plain GIF with a sorted palette",
+        () => runOp("Gifshuffle Extract", plainGif, ["", false, false]));
+}
+
 /* --------------------------------------------------------------- zwsp-steg */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);
@@ -1124,6 +1173,231 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const nonPcm = Buffer.from(mono);
     nonPcm.writeUInt16LE(3, 20); // WAVE_FORMAT_IEEE_FLOAT in the fmt chunk
     await throws("WavSteg rejects non-PCM WAV samples", () => runOp("WavSteg Extract", nonPcm, [2, 8]));
+}
+
+/* --------------------------------------------------------------- StegoLSB */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "StegoLSB Image Extract");
+    check("StegoLSB has four vendor carriers", fixtures.length === 4,
+        JSON.stringify(fixtures.map(f => f.id)));
+    check("StegoLSB fixtures cover RGB, RGBA and BMP carriers",
+        ["stegolsb-rgb-n1", "stegolsb-rgb-n2", "stegolsb-rgba-n2", "stegolsb-bmp-n2"]
+            .every(id => fixtures.some(fixture => fixture.id === id)),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const rgb = fixtures.find(f => f.id === "stegolsb-rgb-n2");
+    if (rgb) {
+        try {
+            const carrier = fs.readFileSync(new URL(rgb.carrier, fixtureDir));
+            await throws(`${rgb.id} rejects the wrong -n`, () => runOp(rgb.operation, carrier, ["1"]));
+        } catch (err) {
+            report(`${rgb.id} wrong -n`, String(err && err.message ? err.message : err));
+        }
+    }
+    // A solid white RGB PNG has every carrier bit set, so its length tag is
+    // far larger than the image's capacity and decoding has to stop.
+    const plain = PNG.sync.write({width: 32, height: 24, data: Buffer.alloc(32 * 24 * 4, 0xff)}, {colorType: 2});
+    await throws("StegoLSB rejects a plain PNG", () => runOp("StegoLSB Image Extract", plain, ["2"]));
+
+    function stegolsbChunk(type, data) {
+        const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(data.length);
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(zlib.crc32(body) >>> 0);
+        return Buffer.concat([length, body, crc]);
+    }
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(2, 0);
+    ihdr.writeUInt32BE(2, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 3;
+    const palettePng = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        stegolsbChunk("IHDR", ihdr),
+        stegolsbChunk("PLTE", Buffer.from([0, 0, 0, 255, 255, 255])),
+        stegolsbChunk("IDAT", zlib.deflateSync(Buffer.alloc(2 * (1 + 2)))),
+        stegolsbChunk("IEND", Buffer.alloc(0))
+    ]);
+    await throws("StegoLSB rejects a palette PNG",
+        () => runOp("StegoLSB Image Extract", palettePng, ["2"]));
+}
+
+/* --------------------------------------------------------------- Hide4PGP */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Hide4PGP Extract");
+    check("Hide4PGP has four vendor carriers", fixtures.length === 4,
+        JSON.stringify(fixtures.map(f => f.id)));
+    check("Hide4PGP fixtures cover 24-bit BMP, palette BMP, 16-bit WAV and 8-bit VOC",
+        ["hide4pgp-bmp24", "hide4pgp-bmp8", "hide4pgp-wav16", "hide4pgp-voc8"]
+            .every(id => fixtures.some(fixture => fixture.id === id)),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    // The manifest records Auto; prove the explicit type check on the 24-bit BMP.
+    const bmp = fixtures.find(f => f.id === "hide4pgp-bmp24");
+    if (bmp) {
+        try {
+            const carrier = fs.readFileSync(new URL(bmp.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(bmp.payload, fixtureDir));
+            bytes(`${bmp.id} · explicit Carrier=BMP`, await runOp(bmp.operation, carrier, ["BMP"]), expected);
+        } catch (err) {
+            report(`${bmp.id} explicit BMP`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    // A plain 24-bit BMP of zeroed pixels decodes a length far beyond its
+    // capacity, so the same rejection a real non-carrier hits is exercised.
+    const plain = Buffer.alloc(54 + 64 * 64 * 3);
+    plain.write("BM", 0, "ascii");
+    plain.writeUInt32LE(plain.length, 2);
+    plain.writeUInt32LE(54, 10);
+    plain.writeUInt32LE(40, 14);
+    plain.writeInt32LE(64, 18);
+    plain.writeInt32LE(64, 22);
+    plain.writeUInt16LE(1, 26);
+    plain.writeUInt16LE(24, 28);
+    await throws("Hide4PGP rejects a plain BMP",
+        () => runOp("Hide4PGP Extract", plain, ["Auto"]));
+    await throws("Hide4PGP rejects a truncated carrier",
+        () => runOp("Hide4PGP Extract", Buffer.from(bmp ? fs.readFileSync(new URL(bmp.carrier, fixtureDir)) : []).subarray(0, 100), ["Auto"]));
+    await throws("Hide4PGP rejects the wrong explicit Carrier",
+        () => runOp("Hide4PGP Extract", bmp ? fs.readFileSync(new URL(bmp.carrier, fixtureDir)) : Buffer.alloc(0), ["WAV"]));
+}
+
+/* ------------------------------------------------------------------- DIIT */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "DIIT Extract");
+    check("DIIT has the five retained vendor carriers", fixtures.length === 5,
+        JSON.stringify(fixtures.map(f => f.id)));
+    check("DIIT fixtures cover BlindHide, HideSeek, FilterFirst, BattleSteg and DynamicBattleSteg",
+        ["diit-blindhide", "diit-hideseek", "diit-filterfirst", "diit-battlesteg", "diit-dynamicbattlesteg"]
+            .every(id => fixtures.some(fixture => fixture.id === id)),
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    // BlindHide ignores the password, so use HideSeek, whose shot stream is seeded.
+    const seek = fixtures.find(f => f.id === "diit-hideseek");
+    if (seek) {
+        try {
+            const carrier = fs.readFileSync(new URL(seek.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(seek.payload, fixtureDir));
+            const wrong = seek.values.slice();
+            wrong[1] = "wrong-diit-pass";
+            await wrongSecret("DIIT does not reveal the payload with a wrong password",
+                () => runOp(seek.operation, carrier, wrong), expected);
+        } catch (err) {
+            report("DIIT wrong-password rejection", String(err && err.message ? err.message : err));
+        }
+    }
+
+    const blind = fixtures.find(f => f.id === "diit-blindhide");
+    if (blind) {
+        // A plain 32x32 RGBA PNG whose first 32 writable bits are all 1 decodes
+        // to a negative 32-bit length: the capacity rejection a non-carrier hits.
+        const plain = Buffer.alloc(32 * 32 * 4);
+        for (let i = 0; i < 32 * 32; i++) {
+            plain[i * 4] = 0x0f;
+            plain[i * 4 + 1] = 0x0f;
+            plain[i * 4 + 2] = 0x0f;
+            plain[i * 4 + 3] = 255;
+        }
+        const plainPng = PNG.sync.write({width: 32, height: 32, data: plain});
+        await throws("DIIT rejects a plain PNG",
+            () => runOp(blind.operation, plainPng, blind.values));
+    }
+}
+
+/* -------------------------------------------------------- Hide In Picture */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Hide In Picture Extract");
+    check("Hide In Picture has four vendor carriers", fixtures.length === 4,
+        JSON.stringify(fixtures.map(f => f.id)));
+    check("Hide In Picture fixtures cover Blowfish+CRC, Rijndael without CRC, an 8-bit BMP and a transparent GIF",
+        ["hip-blowfish-crc", "hip-rijndael", "hip-8bit", "hip-transparent"]
+            .every(id => fixtures.some(fixture => fixture.id === id)),
+        JSON.stringify(fixtures.map(f => f.id)));
+
+    async function readHip(fixture, carrier, values) {
+        const cls = registry[fixture.operation];
+        const raw = await new cls().run(arrayBuffer(Buffer.from(carrier)), values);
+        if (!Array.isArray(raw) || !raw.length) throw new Error("not a List<File>");
+        return {bytes: Buffer.from(await raw[0].arrayBuffer()), name: raw[0].name};
+    }
+
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const result = await readHip(fixture, carrier, fixture.values);
+            bytes(`${fixture.id} · ${fixture.tool}`, result.bytes, expected);
+            check(`${fixture.id} keeps the stored file name`, result.name === fixture.storedName,
+                `${result.name} vs ${fixture.storedName}`);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const blowfish = fixtures.find(f => f.id === "hip-blowfish-crc");
+    if (blowfish) {
+        try {
+            const carrier = fs.readFileSync(new URL(blowfish.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(blowfish.payload, fixtureDir));
+            bytes(`hip-blowfish-crc · Auto cipher`,
+                await runOp(blowfish.operation, carrier, ["browser-hip-pass", "Auto", ""]), expected);
+
+            const wrong = blowfish.values.slice();
+            wrong[0] = "wrong-hip-pass";
+            await wrongSecret("Hide In Picture does not reveal the payload with a wrong password",
+                () => runOp(blowfish.operation, carrier, wrong), expected);
+
+            // Bit 0 of pixel byte 31 carries payload/CRC rather than a header
+            // field, so this corruption passes the HP header and fails the CRC.
+            const corrupt = Buffer.from(carrier);
+            corrupt[85] ^= 1;
+            let message = "";
+            try {
+                await runOp(blowfish.operation, corrupt, blowfish.values);
+            } catch (err) {
+                message = String(err && err.message ? err.message : err);
+            }
+            check("Hide In Picture rejects a carrier whose CRC-32 no longer matches",
+                /CRC-32/.test(message), message || "decoded without an error");
+        } catch (err) {
+            report("Hide In Picture rejections", String(err && err.message ? err.message : err));
+        }
+    }
 }
 
 /* --------------------------------- Stegify / Cloacked Pixel / LSBSteg */

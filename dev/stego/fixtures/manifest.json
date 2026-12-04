@@ -478,6 +478,378 @@
       "verified": "./snow -Q -C -p snow-pass snow-ascii.txt verify.txt (byte-for-byte match with snow-ascii.payload.txt)"
     },
     {
+      "id": "gifshuffle-plain",
+      "operation": "Gifshuffle Extract",
+      "values": [
+        "",
+        false,
+        false
+      ],
+      "carrier": "gifshuffle-plain.gif",
+      "payload": "gifshuffle.payload.bin",
+      "mime": "image/gif",
+      "tool": "Gifshuffle 2.0 (Matthew Kwan)",
+      "cover": "procedural 320x240 GIF with 240 unique palette colours; cover not committed",
+      "command": "./gifshuffle -Q -f gifshuffle.payload.bin cover.gif gifshuffle-plain.gif",
+      "verified": "./gifshuffle -Q gifshuffle-plain.gif verify.bin (byte-for-byte match with gifshuffle.payload.bin)",
+      "also": "The carrier has 1556 bits (194 bytes) of palette capacity."
+    },
+    {
+      "id": "gifshuffle-compressed",
+      "operation": "Gifshuffle Extract",
+      "values": [
+        "",
+        true,
+        false
+      ],
+      "carrier": "gifshuffle-compressed.gif",
+      "payload": "gifshuffle.payload.bin",
+      "mime": "image/gif",
+      "tool": "Gifshuffle 2.0 (Matthew Kwan)",
+      "cover": "procedural 320x240 GIF with 240 unique palette colours; cover not committed",
+      "command": "./gifshuffle -Q -C -f gifshuffle.payload.bin cover.gif gifshuffle-compressed.gif",
+      "verified": "./gifshuffle -Q -C gifshuffle-compressed.gif verify.bin (byte-for-byte match with gifshuffle.payload.bin)",
+      "also": "The optional -C Huffman layer."
+    },
+    {
+      "id": "gifshuffle-ice",
+      "operation": "Gifshuffle Extract",
+      "values": [
+        "gifshuffle-pass",
+        true,
+        false
+      ],
+      "carrier": "gifshuffle-ice.gif",
+      "payload": "gifshuffle.payload.bin",
+      "mime": "image/gif",
+      "tool": "Gifshuffle 2.0 (Matthew Kwan)",
+      "cover": "procedural 320x240 GIF with 240 unique palette colours; cover not committed",
+      "command": "./gifshuffle -Q -C -p gifshuffle-pass -f gifshuffle.payload.bin cover.gif gifshuffle-ice.gif",
+      "verified": "./gifshuffle -Q -C -p gifshuffle-pass gifshuffle-ice.gif verify.bin (byte-for-byte match with gifshuffle.payload.bin)",
+      "also": "The password enables the ICE 1-bit CFB message layer and the encrypted palette ordering."
+    },
+    {
+      "id": "gifshuffle-ice-v1",
+      "operation": "Gifshuffle Extract",
+      "values": [
+        "gifshuffle-pass",
+        true,
+        true
+      ],
+      "carrier": "gifshuffle-ice-v1.gif",
+      "payload": "gifshuffle.payload.bin",
+      "mime": "image/gif",
+      "tool": "Gifshuffle 2.0 (Matthew Kwan)",
+      "cover": "procedural 320x240 GIF with 240 unique palette colours; cover not committed",
+      "command": "./gifshuffle -Q -C -p gifshuffle-pass -1 -f gifshuffle.payload.bin cover.gif gifshuffle-ice-v1.gif",
+      "verified": "./gifshuffle -Q -C -p gifshuffle-pass -1 gifshuffle-ice-v1.gif verify.bin (byte-for-byte match with gifshuffle.payload.bin)",
+      "also": "Legacy -1 natural palette ordering; the message bits remain ICE-encrypted."
+    },
+    {
+      "id": "stegolsb-rgb-n1",
+      "operation": "StegoLSB Image Extract",
+      "values": [
+        "1"
+      ],
+      "carrier": "stegolsb-rgb-n1.png",
+      "payload": "stegolsb.payload.bin",
+      "mime": "image/png",
+      "tool": "stego-lsb 1.7.4 CLI (stegolsb steglsb; Ryan Gibson; MIT)",
+      "cover": "procedural 320x240 RGB PNG (seeded plasma with Gaussian noise); cover not committed",
+      "command": "stegolsb steglsb -h -i covers/rgb.png -s stegolsb.payload.bin -o stegolsb-rgb-n1.png -n 1",
+      "verified": "stegolsb steglsb -r -i stegolsb-rgb-n1.png -o verify.bin -n 1 (byte-for-byte match with stegolsb.payload.bin)",
+      "also": "Three-byte little-endian length tag; 28,800 bytes of capacity at one LSB per channel."
+    },
+    {
+      "id": "stegolsb-rgb-n2",
+      "operation": "StegoLSB Image Extract",
+      "values": [
+        "2"
+      ],
+      "carrier": "stegolsb-rgb-n2.png",
+      "payload": "stegolsb.payload.bin",
+      "mime": "image/png",
+      "tool": "stego-lsb 1.7.4 CLI (stegolsb steglsb; Ryan Gibson; MIT)",
+      "cover": "procedural 320x240 RGB PNG (seeded plasma with Gaussian noise); cover not committed",
+      "command": "stegolsb steglsb -h -i covers/rgb.png -s stegolsb.payload.bin -o stegolsb-rgb-n2.png -n 2",
+      "verified": "stegolsb steglsb -r -i stegolsb-rgb-n2.png -o verify.bin -n 2 (byte-for-byte match with stegolsb.payload.bin)",
+      "also": "The same RGB cover at two LSBs per channel; 57,600 bytes of capacity."
+    },
+    {
+      "id": "stegolsb-rgba-n2",
+      "operation": "StegoLSB Image Extract",
+      "values": [
+        "2"
+      ],
+      "carrier": "stegolsb-rgba-n2.png",
+      "payload": "stegolsb.payload.bin",
+      "mime": "image/png",
+      "tool": "stego-lsb 1.7.4 CLI (stegolsb steglsb; Ryan Gibson; MIT)",
+      "cover": "procedural 320x240 RGBA PNG (seeded plasma with Gaussian noise and varied alpha); cover not committed",
+      "command": "stegolsb steglsb -h -i covers/rgba.png -s stegolsb.payload.bin -o stegolsb-rgba-n2.png -n 2",
+      "verified": "stegolsb steglsb -r -i stegolsb-rgba-n2.png -o verify.bin -n 2 (byte-for-byte match with stegolsb.payload.bin)",
+      "also": "Four channel values per pixel, so the alpha channel carries payload bits too; 76,800 bytes of capacity."
+    },
+    {
+      "id": "stegolsb-bmp-n2",
+      "operation": "StegoLSB Image Extract",
+      "values": [
+        "2"
+      ],
+      "carrier": "stegolsb-rgb-n2.bmp",
+      "payload": "stegolsb.payload.bin",
+      "mime": "image/bmp",
+      "tool": "stego-lsb 1.7.4 CLI (stegolsb steglsb; Ryan Gibson; MIT)",
+      "cover": "procedural 320x240 24-bit BMP (seeded plasma with Gaussian noise); cover not committed",
+      "command": "stegolsb steglsb -h -i covers/rgb.bmp -s stegolsb.payload.bin -o stegolsb-rgb-n2.bmp -n 2",
+      "verified": "stegolsb steglsb -r -i stegolsb-rgb-n2.bmp -o verify.bin -n 2 (byte-for-byte match with stegolsb.payload.bin)",
+      "also": "Pillow reads 24-bit BMP as bottom-up BGR rows; 57,600 bytes of capacity."
+    },
+    {
+      "id": "hide4pgp-bmp24",
+      "operation": "Hide4PGP Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "hide4pgp-24.bmp",
+      "payload": "hide4pgp.payload.bin",
+      "mime": "image/bmp",
+      "tool": "Hide4PGP 2.0 (Heinz Repp)",
+      "cover": "procedural 320x240 24-bit BMP (seeded sine plasma with modular noise); cover not committed",
+      "command": "Hide4PGP covers/rgb24.bmp hide4pgp.payload.bin (the BMP is rewritten in place; carrier copied to hide4pgp-24.bmp)",
+      "verified": "Hide4PGP -q -x hide4pgp-24.bmp verify.bin (byte-for-byte match with hide4pgp.payload.bin)",
+      "also": "Two low bits per pixel byte, spread over the whole carrier; reported capacity 57,594 bytes."
+    },
+    {
+      "id": "hide4pgp-bmp8",
+      "operation": "Hide4PGP Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "hide4pgp-8.bmp",
+      "payload": "hide4pgp.payload.bin",
+      "mime": "image/bmp",
+      "tool": "Hide4PGP 2.0 (Heinz Repp)",
+      "cover": "procedural 320x240 256-colour BMP (adaptive palette over the same seeded plasma); cover not committed",
+      "command": "Hide4PGP covers/pal8.bmp hide4pgp.payload.bin (the BMP is rewritten in place; carrier copied to hide4pgp-8.bmp)",
+      "verified": "Hide4PGP -q -x hide4pgp-8.bmp verify.bin (byte-for-byte match with hide4pgp.payload.bin)",
+      "also": "One bit per pixel from the palette entry's red LSB, with a full 256-entry palette at pixel offset 1078; reported capacity 9,598 bytes."
+    },
+    {
+      "id": "hide4pgp-wav16",
+      "operation": "Hide4PGP Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "hide4pgp-16.wav",
+      "payload": "hide4pgp.payload.bin",
+      "mime": "audio/wav",
+      "tool": "Hide4PGP 2.0 (Heinz Repp)",
+      "cover": "procedural mono 16-bit 8 kHz WAV (seeded two-tone with modular noise); cover not committed",
+      "command": "Hide4PGP covers/mono16.wav hide4pgp.payload.bin (the WAV is rewritten in place; carrier copied to hide4pgp-16.wav)",
+      "verified": "Hide4PGP -q -x hide4pgp-16.wav verify.bin (byte-for-byte match with hide4pgp.payload.bin)",
+      "also": "Four low bits per little-endian 16-bit sample; 8,000 frames; reported capacity 3,992 bytes."
+    },
+    {
+      "id": "hide4pgp-voc8",
+      "operation": "Hide4PGP Extract",
+      "values": [
+        "Auto"
+      ],
+      "carrier": "hide4pgp-8.voc",
+      "payload": "hide4pgp.payload.bin",
+      "mime": "audio/x-voc",
+      "tool": "Hide4PGP 2.0 (Heinz Repp)",
+      "cover": "procedural mono 8-bit 8 kHz Creative Voice file (seeded tone with modular noise, one voice-data block); cover not committed",
+      "command": "Hide4PGP covers/mono8.voc hide4pgp.payload.bin (the VOC is rewritten in place; carrier copied to hide4pgp-8.voc)",
+      "verified": "Hide4PGP -q -x hide4pgp-8.voc verify.bin (byte-for-byte match with hide4pgp.payload.bin)",
+      "also": "One low bit per byte in the VOC voice-data block; reported capacity 998 bytes."
+    },
+    {
+      "id": "diit-blindhide",
+      "operation": "DIIT Extract",
+      "values": [
+        "BlindHide",
+        "browser-diit-pass",
+        "1",
+        "4",
+        "Laplace",
+        false
+      ],
+      "carrier": "diit-blindhide.png",
+      "payload": "diit.payload.bin",
+      "mime": "image/png",
+      "tool": "Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk; GPL-2)",
+      "cover": "procedural 320x240 24-bit RGB PNG (seeded sine plasma); cover not committed",
+      "command": "Harness.java (compiled against the vendor diit/ classes) encode BlindHide(0,3) over the cover with diit.payload.bin and password browser-diit-pass",
+      "verified": "Harness.java decode in a fresh JVM (byte-for-byte match with diit.payload.bin)",
+      "also": "Sequential scan: pixels row-major, then blue, green and red, then bits 0-3. The 32-bit header is read most-significant bit first and reversed to get the 180-byte length."
+    },
+    {
+      "id": "diit-hideseek",
+      "operation": "DIIT Extract",
+      "values": [
+        "HideSeek",
+        "browser-diit-pass",
+        "1",
+        "4",
+        "Laplace",
+        false
+      ],
+      "carrier": "diit-hideseek.png",
+      "payload": "diit.payload.bin",
+      "mime": "image/png",
+      "tool": "Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk; GPL-2)",
+      "cover": "procedural 320x240 24-bit RGB PNG (seeded sine plasma); cover not committed",
+      "command": "Harness.java (compiled against the vendor diit/ classes) encode HideSeek(0,3) over the cover with diit.payload.bin and password browser-diit-pass",
+      "verified": "Harness.java decode in a fresh JVM (byte-for-byte match with diit.payload.bin)",
+      "also": "PRandom draws x, y, layer 0-2 and a bit in the 0-3 range; a drawn position that was already used is redrawn. MD5('browser-diit-pass') gives the Java long seed 455679360414605300."
+    },
+    {
+      "id": "diit-filterfirst",
+      "operation": "DIIT Extract",
+      "values": [
+        "FilterFirst",
+        "browser-diit-pass",
+        "1",
+        "4",
+        "Laplace",
+        false
+      ],
+      "carrier": "diit-filterfirst.png",
+      "payload": "diit.payload.bin",
+      "mime": "image/png",
+      "tool": "Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk; GPL-2)",
+      "cover": "procedural 320x240 24-bit RGB PNG (seeded sine plasma); cover not committed",
+      "command": "Harness.java (compiled against the vendor diit/ classes) encode FilterFirst(0,3,10,5,2,5,Laplace(1,8)) over the cover with diit.payload.bin and password browser-diit-pass",
+      "verified": "Harness.java decode in a fresh JVM (byte-for-byte match with diit.payload.bin)",
+      "also": "Laplace(1,8) scores use only bits 4-7 of each channel, which the payload never changes; the picker starts on the lowest-scored pixel, then walks down from the highest through the sorted list."
+    },
+    {
+      "id": "diit-battlesteg",
+      "operation": "DIIT Extract",
+      "values": [
+        "BattleSteg",
+        "browser-diit-pass",
+        "1",
+        "4",
+        "Laplace",
+        false
+      ],
+      "carrier": "diit-battlesteg.png",
+      "payload": "diit.payload.bin",
+      "mime": "image/png",
+      "tool": "Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk; GPL-2)",
+      "cover": "procedural 320x240 24-bit RGB PNG (seeded sine plasma); cover not committed",
+      "command": "Harness.java (compiled against the vendor diit/ classes) encode BattleSteg(0,3,10,5,2,1,Laplace(1,8)) over the cover with diit.payload.bin and password browser-diit-pass",
+      "verified": "Harness.java decode in a fresh JVM (byte-for-byte match with diit.payload.bin)",
+      "also": "Ships are the top tenth of Laplace scores, extended to neighbours at or above the median after a fixed Random(0) shuffle of tied scores; shots are random, with ranged clusters after a hit."
+    },
+    {
+      "id": "diit-dynamicbattlesteg",
+      "operation": "DIIT Extract",
+      "values": [
+        "DynamicBattleSteg",
+        "browser-diit-pass",
+        "1",
+        "4",
+        "Laplace",
+        false
+      ],
+      "carrier": "diit-dynamicbattlesteg.png",
+      "payload": "diit.payload.bin",
+      "mime": "image/png",
+      "tool": "Digital Invisible Ink Toolkit 1.5 (Kathryn Hempstalk; GPL-2)",
+      "cover": "procedural 320x240 24-bit RGB PNG (seeded sine plasma); cover not committed",
+      "command": "Harness.java (compiled against the vendor diit/ classes) encode DynamicBattleSteg(0,3,10,5,2,1,Laplace(1,8)) over the cover with diit.payload.bin and password browser-diit-pass",
+      "verified": "Harness.java decode in a fresh JVM (byte-for-byte match with diit.payload.bin)",
+      "also": "The bounded TreeSet keeps the best tenth of Laplace scores, then the same BattleSteg random/ranged shot walk is used. The vendor's DynamicFilterFirst is not shipped: its encoder and decoder build different pixel lists, so it cannot read its own carriers."
+    },
+    {
+      "id": "hip-blowfish-crc",
+      "operation": "Hide In Picture Extract",
+      "values": [
+        "browser-hip-pass",
+        "Blowfish",
+        ""
+      ],
+      "cipher": "Blowfish",
+      "crc": true,
+      "transparent": "",
+      "storedName": "hip-payload.bin",
+      "carrier": "hip-blowfish-crc.bmp",
+      "payload": "hip.payload.bin",
+      "mime": "image/bmp",
+      "tool": "Hide In Picture 2.1 (Davi Tassinari de Figueiredo; GPL-2)",
+      "cover": "procedural 320x240 24-bit BMP (diagonal RGB ramp with a deterministic one-bit dither); cover not committed",
+      "command": "hip h COVER24.BMP PAYLOAD.BIN OUT.BMP -pbrowser-hip-pass -ea -c -y -q -fhip-payload.bin (DOSBox 0.74-3, vendor hip_en.exe)",
+      "verified": "hip r hip-blowfish-crc.bmp verify.bin -pbrowser-hip-pass (byte-for-byte match with hip.payload.bin)",
+      "also": "Blowfish CFB with the CRC-32 flag set; 180 bytes stored under hip-payload.bin."
+    },
+    {
+      "id": "hip-rijndael",
+      "operation": "Hide In Picture Extract",
+      "values": [
+        "browser-hip-pass",
+        "Rijndael",
+        ""
+      ],
+      "cipher": "Rijndael",
+      "crc": false,
+      "transparent": "",
+      "storedName": "hip-payload.bin",
+      "carrier": "hip-rijndael.bmp",
+      "payload": "hip.payload.bin",
+      "mime": "image/bmp",
+      "tool": "Hide In Picture 2.1 (Davi Tassinari de Figueiredo; GPL-2)",
+      "cover": "procedural 320x240 24-bit BMP (the same diagonal RGB ramp); cover not committed",
+      "command": "hip h COVER24.BMP PAYLOAD.BIN OUT.BMP -pbrowser-hip-pass -eb -C -y -q -fhip-payload.bin (DOSBox 0.74-3, vendor hip_en.exe)",
+      "verified": "hip r hip-rijndael.bmp verify.bin -pbrowser-hip-pass (byte-for-byte match with hip.payload.bin)",
+      "also": "Rijndael (AES-256) CFB with the CRC-32 flag clear; 16-byte blocks and no checksum in the carrier."
+    },
+    {
+      "id": "hip-8bit",
+      "operation": "Hide In Picture Extract",
+      "values": [
+        "browser-hip-pass",
+        "Blowfish",
+        ""
+      ],
+      "cipher": "Blowfish",
+      "crc": true,
+      "transparent": "",
+      "storedName": "hip-payload.bin",
+      "carrier": "hip-8bit.bmp",
+      "payload": "hip.payload.bin",
+      "mime": "image/bmp",
+      "tool": "Hide In Picture 2.1 (Davi Tassinari de Figueiredo; GPL-2)",
+      "cover": "procedural 320x240 256-colour BMP (grayscale diagonal ramp, all 256 palette entries distinct); cover not committed",
+      "command": "hip h COVER8.BMP PAYLOAD.BIN OUT.BMP -pbrowser-hip-pass -ea -c -y -q -fhip-payload.bin (DOSBox 0.74-3, vendor hip_en.exe)",
+      "verified": "hip r hip-8bit.bmp verify.bin -pbrowser-hip-pass (byte-for-byte match with hip.payload.bin)",
+      "also": "Palette picture: each pixel carries the rank of its colour in HIP's descending B,G,R sort, not the palette index. 76,800 pixel samples, Blowfish CFB, CRC-32."
+    },
+    {
+      "id": "hip-transparent",
+      "operation": "Hide In Picture Extract",
+      "values": [
+        "browser-hip-pass",
+        "Blowfish",
+        "00"
+      ],
+      "cipher": "Blowfish",
+      "crc": true,
+      "transparent": "00",
+      "storedName": "hip-payload.bin",
+      "carrier": "hip-transparent.gif",
+      "payload": "hip.payload.bin",
+      "mime": "image/gif",
+      "tool": "Hide In Picture 2.1 (Davi Tassinari de Figueiredo; GPL-2)",
+      "cover": "procedural 320x240 GIF89a with palette index 0 transparent and a gradient lens on the opaque pixels; cover not committed",
+      "command": "hip h COVERGIF.GIF PAYLOAD.BIN OUT.GIF -pbrowser-hip-pass -ea -c -y -q -fhip-payload.bin (DOSBox 0.74-3, vendor hip_en.exe)",
+      "verified": "hip r hip-transparent.gif verify.bin -pbrowser-hip-pass (byte-for-byte match with hip.payload.bin)",
+      "also": "GIF transparency is loaded from the Graphic Control Extension automatically; 25,733 transparent pixels were left untouched, leaving 51,067 samples. Blowfish CFB with CRC-32."
+    },
+    {
       "id": "zwsp-steg-3",
       "operation": "zwsp-steg Extract",
       "values": [

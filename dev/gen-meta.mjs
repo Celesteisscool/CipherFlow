@@ -89,6 +89,11 @@ const STEGO_LAB_FIXTURES = {
     "SilentEye Extract": "silenteye-wav8",
     "Stegpy Extract": "stegpy-jpeg",
     "SNOW Extract": "snow-ascii",
+    "Gifshuffle Extract": "gifshuffle-plain",
+    "StegoLSB Image Extract": "stegolsb-rgb-n2",
+    "Hide4PGP Extract": "hide4pgp-bmp8",
+    "DIIT Extract": "diit-blindhide",
+    "Hide In Picture Extract": "hip-transparent",
     "zwsp-steg Extract": "zwsp-steg-3",
     "Steg Extract": "steg",
     "PDFStego Extract": "pdfstego",
@@ -125,7 +130,8 @@ const STEGO_LAB_NAMES = {
     "JSteg-Shell Extract": "jstegshell-note.txt",
     "wbStego4open Extract": "wbstego.txt",
     "StegoSuite Extract": "message.txt",
-    "HStego Extract": "hstego.payload.bin"
+    "HStego Extract": "hstego.payload.bin",
+    "Hide In Picture Extract": "hip-payload.bin"
 };
 const stegoLabChecks = new Map();
 {

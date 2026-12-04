@@ -1491,7 +1491,7 @@ select.control { padding-right: 4px; }
 .magic-op { font-size: 9.4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .magic-row.on .magic-op { color: color-mix(in srgb, var(--node-accent) 80%, var(--ink)); }
 .magic-preview { font-family: var(--mono); font-size: 8.3px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.magic-score { position: relative; flex: 0 0 auto; width: 40px; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.magic-score { position: relative; flex: 0 0 auto; width: 40px; height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .magic-bar { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--node-accent); }
 .magic-value { flex: 0 0 auto; width: 22px; text-align: right; font-size: 8.2px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .magic-notes { margin-top: 4px; color: var(--faint); font-size: 8.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -922,8 +922,10 @@ class ChefEngine {
                 waiter.done = Number(msg.data.done) || 0;
                 waiter.lastOp = String(msg.data.op || waiter.lastOp);
                 if (waiter.onProgress) {
-                    // A reporter belongs to the caller; it must not break the probe.
-                    try { waiter.onProgress({done: waiter.done, total: waiter.total, op: waiter.lastOp}); } catch {}
+                    // A reporter belongs to the caller; it must not break the probe. A row
+                    // rides along once the previous candidate has finished, so the card can
+                    // show a ranking while the sweep is still running.
+                    try { waiter.onProgress({done: waiter.done, total: waiter.total, op: waiter.lastOp, row: msg.data.row || null}); } catch {}
                 }
                 return;
             }
@@ -1090,14 +1092,18 @@ async function probeMagic(input, candidates, modules, chunks, onProgress) {
     const runToken = ++magicRunToken;
     const collect = (res, start) => (res.results || []).map((row, i) => ({...row, __index: start + i}));
     // Each worker reports its own slice; the node wants one running count for the sweep.
+    // Finished rows are collected here as they arrive, in completion order: the live card
+    // only needs the set, and the final ranking restores catalogue order below.
     const progress = slices.map(() => ({done: 0, op: ""}));
+    const partial = [];
     const tasks = slices.map((slice, sliceIndex) => (async () => {
         const report = next => {
             progress[sliceIndex] = next;
+            if (next.row) partial.push({...next.row, __index: slice.start + Math.max(0, next.done - 1)});
             if (!onProgress) return;
             let done = 0;
             for (const part of progress) done += part.done;
-            onProgress({done, total, op: next.op || ""});
+            onProgress({done, total, op: next.op || "", rows: partial});
         };
         // Slice zero is the primary worker's, so even a two-slice sweep reuses it.
         if (sliceIndex > 0) {
@@ -4034,6 +4040,8 @@ function updatePreviewEl(wrap, node) {
     // A node that has never run holds a null output. A successful run can legitimately
     // produce zero bytes, so presence decides whether there is a result, not its length.
     const has = Boolean(bytes);
+    // A Magic sweep paints its card while it runs, before there is an output to show.
+    const magicLive = node.op === "Magic" && Boolean(node._magicRunning);
     const files = node._files?.length ? node._files : null;
     const selected = files ? preferredFileIndex(node, files) : 0;
     const shownLen = shown ? shown.length : 0;
@@ -4077,7 +4085,7 @@ function updatePreviewEl(wrap, node) {
     } else {
         pv = previewBytes(bytes, mode, limit);
     }
-    wrap.classList.toggle("empty", !has);
+    wrap.classList.toggle("empty", !has && !magicLive);
     wrap.classList.toggle("full", full);
     wrap.dataset.kind = kind;
     let body;
@@ -4111,7 +4119,7 @@ function updatePreviewEl(wrap, node) {
     if (node.op === "Magic" && Array.isArray(node._magic)) {
         const probed = node._magicProbed == null ? node._magic.length : node._magicProbed;
         const ran = node._magicRan == null ? node._magic.length : node._magicRan;
-        fileLabel = `${node._magic.length} ranked · ${ran}/${probed} ran · `;
+        fileLabel = `${node._magicRunning ? "live · " : ""}${node._magic.length} ranked · ${ran}/${probed} ran · `;
     }
     // A switch says which case it took, since the output alone does not show that.
     if (node.type === "switch" && node._switchLabel) fileLabel = `${node._switchLabel} · `;
@@ -4122,7 +4130,7 @@ function updatePreviewEl(wrap, node) {
         : "";
     wrap.innerHTML = `
         <div class="preview-head">
-            <span class="bytes">${fileLabel}${has ? formatBytes(bundled && !allEntries ? shownLen : bytes.length) : (node._error ? "error" : "—")}</span>
+            <span class="bytes">${fileLabel}${magicLive ? "testing" : (has ? formatBytes(bundled && !allEntries ? shownLen : bytes.length) : (node._error ? "error" : "—"))}</span>
             <span class="spacer"></span>
             ${pager}
             <button class="preview-toggle${full ? " on" : ""}" data-action="preview-full" data-node="${node.id}" aria-pressed="${full ? "true" : "false"}" title="Show the whole output instead of its first stretch">Full</button>
@@ -4137,14 +4145,25 @@ function updatePreviewEl(wrap, node) {
 
 // The Magic node shows its ranking: pick a row to make that candidate the node's output.
 function magicListHtml(node) {
+    const live = Boolean(node._magicRunning);
     if (!node._magic.length) {
-        return `<pre>Nothing in the library produced usable output for this input.</pre>`;
+        return live
+            ? `<pre>Testing the library — rankings appear here as results arrive…</pre>`
+            : `<pre>Nothing in the library produced usable output for this input.</pre>`;
     }
-    const best = node._magic[0].score || 1;
+    // The first row is the finding, not necessarily the highest raw score: findings lead the
+    // list even when a near-miss scored higher. Scale against the whole list so a later row
+    // cannot draw a bar wider than its track and run over the value beside it.
+    const best = node._magic.reduce((max, row) => Math.max(max, Number(row.score) || 0), 0) || 1;
+    // While the sweep is running the first row is the best so far, so it wears the selection
+    // until the final ranking settles what is actually chosen.
+    const chosen = live ? 0 : (node.magicChoice || 0);
     const rows = node._magic.map((row, i) => {
-        const width = Math.max(3, Math.round(100 * Math.max(0, row.score) / Math.max(1, Math.max(best, 0))));
+        const width = Math.min(100, Math.max(3, Math.round(100 * Math.max(0, row.score) / Math.max(1, best))));
         const label = row.label || row.op;
-        return `<button class="magic-row${i === (node.magicChoice || 0) ? " on" : ""}" data-magic-pick="${i}" data-node="${node.id}" title="Use ${esc(label)} as this node's output">
+        // A live row is a preview of a moving ranking: picking it now would pin an index
+        // that means something else once the final order lands, so it waits for the sweep.
+        return `<button class="magic-row${i === chosen ? " on" : ""}" data-magic-pick="${i}" data-node="${node.id}"${live ? " disabled" : ""} title="${live ? "Ranking in progress" : `Use ${esc(label)} as this node's output`}">
             <span class="magic-rank">${i + 1}</span>
             <span class="magic-main">
                 <span class="magic-op">${esc(label)}</span>
@@ -4154,13 +4173,13 @@ function magicListHtml(node) {
             <span class="magic-value">${Math.round(row.score)}</span>
         </button>`;
     }).join("");
-    const notes = node._magic[clamp(node.magicChoice || 0, 0, node._magic.length - 1)].notes || [];
+    const notes = node._magic[clamp(chosen, 0, node._magic.length - 1)].notes || [];
     const warning = node._magicWarning ? `<div class="magic-warning">${esc(node._magicWarning)}</div>` : "";
     // A ranked list with rows marked "(key)" needs to say which key they were run with, since
     // a key that produced nothing is the answer too.
     const keyNote = node._magicKey ? `key “${esc(node._magicKey)}” · ` : "";
     return `${warning}<div class="magic-list" title="Ranked by how much each result looks like real output">${rows}</div>
-        <div class="magic-notes">${keyNote}${notes.length ? esc(notes.join(" · ")) : "best result"}</div>`;
+        <div class="magic-notes">${keyNote}${notes.length ? esc(notes.join(" · ")) : (live ? "updating live — best result so far" : "best result")}</div>`;
 }
 
 // The Diff card: the verdict, then the two values with every changed character marked.
@@ -7119,9 +7138,14 @@ function magicStegoCandidates(name, meta, key, carrier) {
     return out;
 }
 
-function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0) {
+function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, stegoFirst = false) {
     const loaded = engine.loadedModules();
     const out = [];
+    // The stego extractors sit at the end of the catalogue. A file is the carrier they were
+    // built for, so a file input runs them before the cipher sweep instead of after it —
+    // otherwise a slow operation earlier in the catalogue can use the whole probe budget
+    // and the extractor for this carrier never gets a turn.
+    const stegoOut = [];
     for (const [name, meta] of Object.entries(OPS)) {
         if (meta.flowControl) continue;
         if (MAGIC_NOISE.has(name)) continue;
@@ -7134,7 +7158,8 @@ function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputS
         if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
         const stego = magicStegoCandidates(name, meta, key, carrier);
         if (stego) {
-            out.push(...stego);
+            if (stegoFirst) stegoOut.push(...stego);
+            else out.push(...stego);
             continue;
         }
         // Keyed first, so a keyed decode and its unkeyed twin landing on the same text keep
@@ -7143,7 +7168,7 @@ function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputS
         out.push({op: name, args: meta.defaults || []});
         out.push(...magicShiftVariants(name, meta));
     }
-    return out;
+    return stegoFirst ? [...stegoOut, ...out] : out;
 }
 
 // A candidate has to read better than the input it came from to count as a find; anything
@@ -7210,7 +7235,7 @@ function magicStegoFinding(row) {
     return Boolean(row && row.stego && row.solid);
 }
 
-function rankMagicResults(results, inputText, limit = Infinity) {
+function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
     const baseline = magicInputQuality(inputText);
     const best = new Map();
     for (const result of results) {
@@ -7230,9 +7255,19 @@ function rankMagicResults(results, inputText, limit = Infinity) {
             const cut = text.search(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
             if (cut > 0) scoring = text.slice(0, cut);
         }
-        const scored = scoreMagicResult(scoring, inputText, result.op);
+        // A live card re-ranks the whole pool several times a second. A row's score depends
+        // only on its own text, so the sweep can cache it and make later paints cheap;
+        // without this the repaints compete with the workers for the main thread.
+        let scored = memo ? memo.get(result) : null;
+        if (!scored) {
+            scored = scoreMagicResult(scoring, inputText, result.op);
+            if (memo) memo.set(result, scored);
+        }
         if (scored.score <= -400 && !stego) continue;
-        const {notes, knownWords, structural, reads} = scored;
+        const {knownWords, structural, reads} = scored;
+        // Notes are added to below when a prior applies; the cached copy must not collect
+        // the same line again on the next paint.
+        const notes = scored.notes.slice();
         // One nudge per operation, then the same caps, so the prior can only reorder results
         // that were already close and can never lift a capped result above its ceiling.
         const opPrior = MAGIC_OP_PRIOR.get(result.op) || 0;
@@ -7367,7 +7402,7 @@ const MAGIC_BENCHMARK = [
     {name: "gibberish", input: "qzxvbnm plkjhgf wxyzzy", expect: null}
 ];
 
-async function runMagicNode(node, inputBytes, argValues) {
+async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const topN = clamp(Math.round(Number(argValues[0]) || 10), 1, 40);
     const scope = String(argValues[1] || "Everything (loads every module)");
     const includeSlow = Boolean(argValues[2]);
@@ -7380,7 +7415,12 @@ async function runMagicNode(node, inputBytes, argValues) {
     const buffer = inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength);
     if (!inputBytes.length) return {error: "Magic needs an input", rows: []};
 
-    const candidates = magicCandidates(scope, includeSlow, key, magicCarrierKind(inputBytes), inputBytes.length);
+    const carrier = magicCarrierKind(inputBytes);
+    // A wired File node, or a file attached to the Magic node, is a file input even when the
+    // file is text. A binary carrier from anywhere is treated the same way: it is not typed
+    // text, and every stego extractor in the sweep has already been matched to its format.
+    const candidates = magicCandidates(scope, includeSlow, key, carrier, inputBytes.length,
+        Boolean(opts.fileInput) || carrier !== "text");
     if (!candidates.length) return {error: "No operations matched that scope", rows: []};
     node._magicKey = key;
     // Clear the last sweep before this one starts: a timeout must not leave the previous
@@ -7411,15 +7451,41 @@ async function runMagicNode(node, inputBytes, argValues) {
         keyed ? `${keyed} of them with the key` : ""
     ].filter(Boolean).join(" "));
     let lastProgressPaint = 0;
-    const probe = await probeMagic(buffer, candidates, modules, chunks, progress => {
-        node._magicRan = progress.done;
-        node._magicLastOp = progress.op;
-        const now = Date.now();
-        if (now - lastProgressPaint > 250 || progress.done === progress.total) {
-            lastProgressPaint = now;
-            setRunStatus("running", `Magic: ${progress.done} of ${progress.total} tested…`);
-        }
-    });
+    let lastLivePaint = 0;
+    const liveMemo = new Map();
+    // A sweep can run for half a minute. Show the card as testing immediately, then keep
+    // the ranking current while the workers report rows, so Magic never looks frozen.
+    node._magicWarning = "";
+    node._magicRunning = true;
+    refreshNodePreview(node);
+    let probe;
+    let settled = false;
+    try {
+        probe = await probeMagic(buffer, candidates, modules, chunks, progress => {
+            node._magicRan = progress.done;
+            node._magicLastOp = progress.op;
+            const now = Date.now();
+            const finished = progress.done === progress.total;
+            if (now - lastProgressPaint > 250 || finished) {
+                lastProgressPaint = now;
+                setRunStatus("running", `Magic: ${progress.done} of ${progress.total} tested…`);
+            }
+            // Rank what has arrived so far on a short throttle. This is a preview of the
+            // answer, not the answer: the final ranking replaces the list below.
+            if (progress.rows && progress.rows.length && (finished || now - lastLivePaint > 400)) {
+                lastLivePaint = now;
+                node._magic = rankMagicResults(progress.rows, inputText, topN, liveMemo);
+                refreshNodePreview(node);
+            }
+        });
+        settled = true;
+    } finally {
+        node._magicRunning = false;
+        // A timeout leaves the last live ranking on screen; drop its live dressing now
+        // rather than leaving "testing" over a sweep that has already failed. A finished
+        // sweep repaints with the real ranking once the chosen result has been baked.
+        if (!settled) refreshNodePreview(node);
+    }
     const ranked = rankMagicResults(probe.results || [], inputText, topN);
     node._magicProbed = candidates.length;
     node._magicRan = (probe.results || []).length;
@@ -7563,7 +7629,10 @@ async function executeGraph(nodes, edges, opts = {}) {
                     const listMode = Boolean(mainItems) || argLists.length > 0;
                     const listCount = Math.max(mainItems ? mainItems.length : 0, ...argLists.map(a => a.items.length), 0);
                     if (node.op === "Magic") {
-                        const magic = await runMagicNode(node, inputBytes, resolved.values);
+                        const sourceNode = main.source == null ? null : nodeByIdIn(nodes, main.source);
+                        const magic = await runMagicNode(node, inputBytes, resolved.values, {
+                            fileInput: Boolean(node.inputFileAttached) || sourceNode?.type === "file"
+                        });
                         if (magic.error && !magic.rows.length) throw new Error(magic.error);
                         node._magic = magic.rows;
                         node._files = magic.files || null;

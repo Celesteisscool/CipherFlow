@@ -43,11 +43,17 @@
             ? data.input
             : (data.input && data.input.buffer ? data.input.buffer.slice(0) : new ArrayBuffer(0));
         const list = data.candidates || [];
+        // The finished row from the previous candidate rides the next progress message, so
+        // the host can rank what has already come back instead of waiting for the whole
+        // sweep. Nothing extra is posted: the row hitches a ride on a message that was
+        // being sent anyway.
+        let carried = null;
         for (let i = 0; i < list.length; i++) {
             const candidate = list[i];
             // One message per candidate lets a timed-out sweep name the operation it was
             // inside instead of reporting a blank count.
-            self.postMessage({action: "cipherflowProbeProgress", data: {id: data.id, done: i, total: list.length, op: candidate.op}});
+            self.postMessage({action: "cipherflowProbeProgress", data: {id: data.id, done: i, total: list.length, op: candidate.op, row: carried}});
+            carried = null;
             const started = Date.now();
             try {
                 const res = await self.chef.bake(source.slice(0), [{op: candidate.op, args: candidate.args || []}], {returnType: "string"});
@@ -67,8 +73,9 @@
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});
             }
+            carried = results[results.length - 1];
         }
-        self.postMessage({action: "cipherflowProbeProgress", data: {id: data.id, done: list.length, total: list.length, op: ""}});
+        self.postMessage({action: "cipherflowProbeProgress", data: {id: data.id, done: list.length, total: list.length, op: "", row: carried}});
         self.postMessage({action: "cipherflowProbeDone", data: {id: data.id, results: results, ms: Date.now() - (data.started || Date.now())}});
     });
 })();

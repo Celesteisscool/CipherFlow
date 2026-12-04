@@ -691,6 +691,59 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await runOp("SilentEye Extract", bmp, ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
     bytes("SilentEye Auto finds a WAV ending header",
         await runOp("SilentEye Extract", wav, ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]), file);
+    {
+        const bmpPixels = T.silentEyeReadBmp(bmp);
+        const rgba = Buffer.alloc(bmpPixels.width * bmpPixels.height * 4);
+        for (let i = 0; i < bmpPixels.width * bmpPixels.height; i++) {
+            rgba[i * 4] = bmpPixels.pixels[i * 3];
+            rgba[i * 4 + 1] = bmpPixels.pixels[i * 3 + 1];
+            rgba[i * 4 + 2] = bmpPixels.pixels[i * 3 + 2];
+            rgba[i * 4 + 3] = 255;
+        }
+        const bmpPng = PNG.sync.write({width: bmpPixels.width, height: bmpPixels.height, data: rgba}, {colorType: 6});
+        bytes("SilentEye reads a PNG conversion of a BMP carrier",
+            await runOp("SilentEye Extract", bmpPng,
+                ["PNG", "3", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
+        bytes("SilentEye Auto detects a PNG carrier",
+            await runOp("SilentEye Extract", bmpPng,
+                ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
+    }
+    {
+        // An indexed PNG whose palette paints every entry the same colour is
+        // flat in RGB; its content is in the index plane, which SilentEye cannot
+        // read. The operation should say that rather than report a bad payload.
+        const chunk = (type, data) => {
+            const out = Buffer.alloc(12 + data.length);
+            out.writeUInt32BE(data.length, 0);
+            out.write(type, 4, "latin1");
+            data.copy(out, 8);
+            out.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type, "latin1"), data])), 8 + data.length);
+            return out;
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(4, 0);
+        ihdr.writeUInt32BE(4, 4);
+        ihdr[8] = 8;
+        ihdr[9] = 3;
+        const plte = Buffer.alloc(24);
+        for (let i = 0; i < 8; i++) plte[i * 3 + 2] = 255;
+        const rows = [];
+        for (let y = 0; y < 4; y++) rows.push(Buffer.from([0, 0, 1, 2, 3]));
+        const flatPng = Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            chunk("IHDR", ihdr),
+            chunk("PLTE", plte),
+            chunk("IDAT", zlib.deflateSync(Buffer.concat(rows))),
+            chunk("IEND", Buffer.alloc(0))
+        ]);
+        try {
+            await runOp("SilentEye Extract", flatPng, ["PNG", "2", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "R", "2", ""]);
+            report("SilentEye explains a uniform-palette PNG", "operation returned data");
+        } catch (err) {
+            check("SilentEye explains a uniform-palette PNG",
+                /palette entries all map to/.test(String(err && err.message)), String(err && err.message));
+        }
+    }
     await wrongSecret("SilentEye does not reveal the BMP message with the wrong bit count",
         () => runOp("SilentEye Extract", bmp, ["BMP", "4", "Signature (BMP/JPEG)", "Equidistribution (EQUI)", "RGB", "2", ""]), text);
     await wrongSecret("SilentEye does not reveal the BMP message with the wrong colours",
@@ -705,6 +758,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     bytes("SilentEye Auto finds a JPEG signature header",
         await runOp("SilentEye Extract", jpegCarrier,
             ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", "", 5]), jpegText);
+    bytes("SilentEye Auto finds a JPEG bottom header",
+        await runOp("SilentEye Extract", fs.readFileSync(new URL("silenteye-jpeg-bottom.jpg", fixtureDir)),
+            ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", "silenteye-jpeg-bottom", 11]), jpegText);
     bytes("SilentEye reads a JPEG carrier through the block walk",
         await runOp("SilentEye Extract", jpegBlock,
             ["JPEG", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "silenteye-jpeg-seed", 9]), jpegBlockPayload);
@@ -719,6 +775,68 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["JPEG", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "", 5]));
     await throws("SilentEye rejects a non-carrier image",
         () => runOp("SilentEye Extract", PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6}), ["Auto", "3", "Auto", "Equidistribution (EQUI)", "RGB", "2", ""]));
+}
+
+/* --------------------------------------------------- PNG palette index plane */
+{
+    const chunk = (type, data) => {
+        const out = Buffer.alloc(12 + data.length);
+        out.writeUInt32BE(data.length, 0);
+        out.write(type, 4, "latin1");
+        data.copy(out, 8);
+        out.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(type, "latin1"), data])), 8 + data.length);
+        return out;
+    };
+    const indexedPng = (width, height, depth, indices, paletteSize) => {
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(width, 0);
+        ihdr.writeUInt32BE(height, 4);
+        ihdr[8] = depth;
+        ihdr[9] = 3;
+        const plte = Buffer.alloc(paletteSize * 3);
+        for (let i = 0; i < paletteSize; i++) {
+            plte[i * 3] = i * 17;
+            plte[i * 3 + 1] = 255 - i * 17;
+            plte[i * 3 + 2] = i;
+        }
+        const stride = Math.ceil(width * depth / 8);
+        const raw = Buffer.alloc(height * (stride + 1));
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const value = indices[y * width + x];
+                if (depth === 8) {
+                    raw[y * (stride + 1) + 1 + x] = value;
+                } else if (depth === 4) {
+                    const at = y * (stride + 1) + 1 + (x >> 1);
+                    if (x % 2 === 0) raw[at] |= value << 4;
+                    else raw[at] |= value;
+                }
+            }
+        }
+        return Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            chunk("IHDR", ihdr),
+            chunk("PLTE", plte),
+            chunk("IDAT", zlib.deflateSync(raw)),
+            chunk("IEND", Buffer.alloc(0))
+        ]);
+    };
+    const indices8 = [0, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 0];
+    const plane8 = await runOp("PNG Palette Index Reveal", indexedPng(4, 4, 8, indices8, 8), []);
+    const decoded8 = PNG.sync.read(plane8);
+    const mismatch8 = indices8.findIndex((value, i) => decoded8.data[i * 4] !== Math.round(value * 255 / 7) ||
+        decoded8.data[i * 4 + 1] !== decoded8.data[i * 4] || decoded8.data[i * 4 + 2] !== decoded8.data[i * 4]);
+    check("PNG Palette Index Reveal expands an 8-bit index plane",
+        decoded8.width === 4 && decoded8.height === 4 && mismatch8 === -1,
+        `w=${decoded8.width} h=${decoded8.height} firstMismatch=${mismatch8} ${JSON.stringify([...decoded8.data.subarray(0, 8)])}`);
+    const indices4 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    const plane4 = await runOp("PNG Palette Index Reveal", indexedPng(4, 4, 4, indices4, 16), []);
+    const decoded4 = PNG.sync.read(plane4);
+    check("PNG Palette Index Reveal unpacks a 4-bit index plane",
+        indices4.every((value, i) => decoded4.data[i * 4] === Math.round(value * 255 / 15)),
+        JSON.stringify([...decoded4.data.subarray(0, 8)]));
+    await throws("PNG Palette Index Reveal rejects a true-colour PNG",
+        () => runOp("PNG Palette Index Reveal", PNG.sync.write({width: 2, height: 2, data: Buffer.alloc(16, 128)}, {colorType: 6}), []));
 }
 
 /* -------------------------------------------------------------------- SNOW */

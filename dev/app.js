@@ -7150,14 +7150,9 @@ function magicStegoCandidates(name, meta, key, carrier) {
     return out;
 }
 
-function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, stegoFirst = false) {
+function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, fileInput = false) {
     const loaded = engine.loadedModules();
     const out = [];
-    // The stego extractors sit at the end of the catalogue. A file is the carrier they were
-    // built for, so a file input runs them before the cipher sweep instead of after it —
-    // otherwise a slow operation earlier in the catalogue can use the whole probe budget
-    // and the extractor for this carrier never gets a turn.
-    const stegoOut = [];
     for (const [name, meta] of Object.entries(OPS)) {
         if (meta.flowControl) continue;
         if (MAGIC_NOISE.has(name)) continue;
@@ -7170,17 +7165,20 @@ function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputS
         if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
         const stego = magicStegoCandidates(name, meta, key, carrier);
         if (stego) {
-            if (stegoFirst) stegoOut.push(...stego);
-            else out.push(...stego);
+            // A file is the carrier a stego extractor was built for, and a typed or computed
+            // value is not one. The sweeps stay apart: a file is only asked about
+            // steganography, and everything else is only asked about ciphers.
+            if (fileInput) out.push(...stego);
             continue;
         }
+        if (fileInput) continue;
         // Keyed first, so a keyed decode and its unkeyed twin landing on the same text keep
         // the keyed row, which is the one that says what was done to get there.
         out.push(...magicKeyedVariants(name, meta, key));
         out.push({op: name, args: meta.defaults || []});
         out.push(...magicShiftVariants(name, meta));
     }
-    return stegoFirst ? [...stegoOut, ...out] : out;
+    return out;
 }
 
 // A candidate has to read better than the input it came from to count as a find; anything
@@ -7429,10 +7427,11 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
 
     const carrier = magicCarrierKind(inputBytes);
     // A wired File node, or a file attached to the Magic node, is a file input even when the
-    // file is text. A binary carrier from anywhere is treated the same way: it is not typed
-    // text, and every stego extractor in the sweep has already been matched to its format.
-    const candidates = magicCandidates(scope, includeSlow, key, carrier, inputBytes.length,
-        Boolean(opts.fileInput) || carrier !== "text");
+    // file is text. Magic runs exactly one kind of sweep over it: the stego extractors that
+    // can read this carrier. Typed or computed text gets the rest of the library and no
+    // extractors, so neither sweep spends its budget on operations that can only refuse it.
+    const fileInput = Boolean(opts.fileInput);
+    const candidates = magicCandidates(scope, includeSlow, key, carrier, inputBytes.length, fileInput);
     if (!candidates.length) return {error: "No operations matched that scope", rows: []};
     node._magicKey = key;
     // Clear the last sweep before this one starts: a timeout must not leave the previous

@@ -124,6 +124,7 @@ self.CipherFlowStegoTest = {
     silentEyeAesDecrypt: CF_STEGO.silentEyeAesDecrypt,
     silentEyeJpegStegoTable: CF_STEGO.silentEyeJpegStegoTable,
     silentEyeJpegFromRgba: CF_STEGO.silentEyeJpegFromRgba,
+    revealPngPalette: CF_STEGO.revealPngPalette,
     stegpyExtract: CF_STEGO.stegpyExtract,
     stegpyVideoParseMp4: CF_STEGO.stegpyVideoParseMp4,
     stegpyVideoLumaBits: CF_STEGO.stegpyVideoLumaBits,

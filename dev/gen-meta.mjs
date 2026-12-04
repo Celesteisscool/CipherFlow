@@ -786,7 +786,9 @@ for (const name of opNames) {
             op: name,
             kind: "probe",
             input: "",
-            skip: "Needs a real carrier from this tool, plus its password and format settings; open one with a File Input node."
+            skip: name === "PNG Palette Index Reveal"
+                ? "Run it on an indexed PNG whose palette hides the index plane; open one with a File Input node."
+                : "Needs a real carrier from this tool, plus its password and format settings; open one with a File Input node."
         });
         continue;
     }

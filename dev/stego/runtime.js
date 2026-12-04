@@ -8654,8 +8654,47 @@ var CF_STEGO = (function () {
         };
     }
 
+    function silentEyeImageFromRgba(rgba, width, height) {
+        var pixels = new Uint8Array(width * height * 3);
+        for (var i = 0, at = 0; i < rgba.length; i += 4, at += 3) {
+            pixels[at] = rgba[i];
+            pixels[at + 1] = rgba[i + 1];
+            pixels[at + 2] = rgba[i + 2];
+        }
+        return {width: width, height: height, pixels: pixels};
+    }
+
+    function silentEyePngFlatPalette(bytes) {
+        if (bytes.length < 33) return null;
+        var at = 8, colorType = -1, entries = [];
+        while (at + 12 <= bytes.length) {
+            var length = readBE32(bytes, at);
+            if (at + 12 + length > bytes.length) break;
+            var type = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+            if (type === "IHDR") {
+                colorType = bytes[at + 17];
+            } else if (type === "PLTE") {
+                for (var i = 0; i + 2 < length; i += 3) {
+                    entries.push((bytes[at + 8 + i] << 16) | (bytes[at + 9 + i] << 8) | bytes[at + 10 + i]);
+                }
+            } else if (type === "IDAT" || type === "IEND") {
+                break;
+            }
+            at += 12 + length;
+        }
+        if (colorType !== 3 || !entries.length) return null;
+        for (var e = 1; e < entries.length; e++) {
+            if (entries[e] !== entries[0]) return null;
+        }
+        return {color: entries[0], count: entries.length};
+    }
+
     function silentEyeBmpFromBytes(input, bits, colors, position, distribution) {
-        var image = silentEyeReadBmp(input);
+        return silentEyeBmpFromImage(silentEyeReadBmp(input), bits, colors, position, distribution);
+    }
+
+    function silentEyeBmpFromImage(image, bits, colors, position, distribution, label) {
+        var carrierName = label || "BMP";
         var width = image.width;
         var height = image.height;
         var pixels = image.pixels;
@@ -8676,7 +8715,7 @@ var CF_STEGO = (function () {
             startX = Math.floor(width * 0.95);
             startY = Math.floor(height * 0.95);
             if (((width - startX) + (height - startY) * width) < headerPixels) {
-                fail("This BMP is too small for SilentEye's signature header position.");
+                fail("This " + carrierName + " is too small for SilentEye's signature header position.");
             }
         } else if (position !== "TOP") {
             fail("SilentEye's BMP plug-in has no header position called " + position + ".");
@@ -8693,15 +8732,15 @@ var CF_STEGO = (function () {
             if (x === width - 1) y++;
             x = (x + 1) % width;
         }
-        if (headerBits < 32) fail("This BMP ended before SilentEye's 32-bit header was complete.");
+        if (headerBits < 32) fail("This " + carrierName + " ended before SilentEye's 32-bit header was complete.");
 
         var size = readLE32(header.bytes(), 0);
-        if (!size) fail("This BMP has no SilentEye payload: the header's length is zero.");
-        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
+        if (!size) fail("This " + carrierName + " has no SilentEye payload: the header's length is zero.");
         var capacity = Math.floor(bits * colorsUsed * (width * height - headerPixels) / 8);
         if (size > capacity) {
-            fail("The BMP header claims " + size + " bytes, more than this image can hold with these settings; it may not be a SilentEye carrier, or the options may be wrong.");
+            fail("The " + carrierName + " header claims " + size + " bytes, more than this image can hold with these settings; it may not be a SilentEye carrier, or the options may be wrong.");
         }
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
 
         var sizeNbPixel = headerPixels;
         var nbPixelAvailable = width * height - sizeNbPixel;
@@ -8762,7 +8801,7 @@ var CF_STEGO = (function () {
             if (dataBits < totalBits) pos = nextPosition(pos.x, pos.y, step);
         }
         if (sink.at() !== size) {
-            fail("This BMP ended before the whole SilentEye payload was recovered (the header claims " + size + " bytes).");
+            fail("This " + carrierName + " ended before the whole SilentEye payload was recovered (the header claims " + size + " bytes).");
         }
         return sink.bytes();
     }
@@ -8882,12 +8921,12 @@ var CF_STEGO = (function () {
         if (headerBits < 32) fail("This JPEG ended before SilentEye's 32-bit header was complete.");
         var size = header >>> 0;
         if (!size) fail("This JPEG has no SilentEye payload: the header's length is zero.");
-        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
 
         var capacity = Math.floor((Math.floor(width * height / 64) - 32) / 8);
         if (size > capacity) {
             fail("The JPEG header claims " + size + " bytes, more than this image can hold with these settings; it may not be a SilentEye carrier, or the luminance interval, header position or passphrase may be wrong.");
         }
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
 
         var step = Math.floor((gridWidth * gridHeight - 32) / (size * 8));
         if (step <= 0) step = 1;
@@ -8999,11 +9038,11 @@ var CF_STEGO = (function () {
         if (headerBits < 32) fail("This WAV ended before SilentEye's 32-bit header was complete.");
         var size = readLE32(header.bytes(), 0);
         if (!size) fail("This WAV has no SilentEye payload: the header's length is zero.");
-        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
         var capacity = Math.floor(frames * channelsUsed * bits / 8);
         if (size > capacity) {
             fail("The WAV header claims " + size + " bytes, more than this file can hold with these settings; it may not be a SilentEye carrier, or the options may be wrong.");
         }
+        if (size > MAX_OUTPUT) fail("The SilentEye payload is larger than this page will decode.");
 
         var sampleDataNeed = Math.ceil((size * 8) / (channelsUsed * bits));
         var step = 1;
@@ -9096,51 +9135,7 @@ var CF_STEGO = (function () {
         }
     }
 
-    async function silentEyeExtract(input, carrierArg, bitsArg, positionArg, distributionArg, colorsArg, channelsArg, passphrase, kArg) {
-        var bytes = toBytes(input);
-        var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
-        if (carrier === "AUTO") {
-            if (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) carrier = "BMP";
-            else if (bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") carrier = "WAV";
-            else if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) carrier = "JPEG";
-            else fail("SilentEye Extract needs a BMP, WAV or JPEG carrier written by SilentEye's BMP, WAV or JPEG plug-in (this file is none of them).");
-        }
-        if (carrier !== "BMP" && carrier !== "WAV" && carrier !== "JPEG") {
-            fail("Choose Auto, BMP, WAV or JPEG as the SilentEye carrier type.");
-        }
-        var position = String(positionArg == null ? "Auto" : positionArg).toUpperCase();
-        if (position === "AUTO") position = carrier === "WAV" ? "ENDING" : "SIGNATURE";
-        if (carrier === "WAV") {
-            if (position === "TOP") position = "BEGINNING";
-            else if (position === "BOTTOM") position = "ENDING";
-            else if (position === "SIGNATURE") fail("SilentEye's WAV plug-in has no signature header position; choose Top/beginning, Bottom/ending or Auto.");
-        }
-        var pass = passphrase == null ? "" : String(passphrase);
-        var buffer;
-
-        if (carrier === "JPEG") {
-            var k = kArg == null ? 5 : Number(kArg);
-            if (!isFinite(k) || Math.floor(k) !== k || k < 2 || k > 40) {
-                fail("SilentEye's JPEG plug-in uses a luminance interval from 2 to 40; choose a whole number in that range.");
-            }
-            if (position !== "TOP" && position !== "BOTTOM" && position !== "SIGNATURE") {
-                fail("SilentEye's JPEG plug-in has no header position called " + position + ".");
-            }
-            var image = await decodeImage(bytes);
-            buffer = silentEyeJpegFromRgba(image.data, image.width, image.height, k, position, pass);
-        } else {
-            var bits = Number(bitsArg);
-            if (!isFinite(bits) || Math.floor(bits) !== bits || bits < 1 || bits > 6) {
-                fail("SilentEye uses 1 to 6 bits per colour or sample channel; choose a whole number in that range.");
-            }
-            var distribution = String(distributionArg == null ? "EQUI" : distributionArg).toUpperCase() === "INLINE" ? "INLINE" : "EQUI";
-            if (carrier === "BMP") {
-                buffer = silentEyeBmpFromBytes(bytes, bits, String(colorsArg || "RGB"), position, distribution);
-            } else {
-                buffer = silentEyeWavFromBytes(bytes, bits, channelsArg, position, distribution);
-            }
-        }
-
+    async function silentEyeDecode(buffer, carrier, pass) {
         var candidates = [buffer];
         var inflated = await silentEyeUncompress(buffer);
         if (inflated) candidates.unshift(inflated);
@@ -9159,17 +9154,254 @@ var CF_STEGO = (function () {
                     if (parsed) return toNamedFile(parsed.data, parsed.name ? utf8Decode(parsed.name) : "", "silenteye-message.txt");
                 }
             }
-            fail("This carrier does not decrypt to a SilentEye message with that passphrase and these options. Check the passphrase, the 1-6 bit count, header position, distribution, colours/channels and AES variant.");
+            return null;
         }
 
         for (var i = 0; i < candidates.length; i++) {
             var direct = silentEyeParseData(candidates[i]);
             if (direct) return toNamedFile(direct.data, direct.name ? utf8Decode(direct.name) : "", "silenteye-message.txt");
         }
+        return null;
+    }
+
+    async function silentEyeExtract(input, carrierArg, bitsArg, positionArg, distributionArg, colorsArg, channelsArg, passphrase, kArg) {
+        var bytes = toBytes(input);
+        var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
+        if (carrier === "AUTO") {
+            if (bytes.length > 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) carrier = "BMP";
+            else if (bytes.length > 12 && wavFourCC(bytes, 0) === "RIFF" && wavFourCC(bytes, 8) === "WAVE") carrier = "WAV";
+            else if (bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8) carrier = "JPEG";
+            else if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+                bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) carrier = "PNG";
+            else fail("SilentEye Extract needs a BMP, WAV, JPEG or PNG carrier written by SilentEye's BMP, WAV or JPEG plug-in (this file is none of them).");
+        }
+        if (carrier !== "BMP" && carrier !== "WAV" && carrier !== "JPEG" && carrier !== "PNG") {
+            fail("Choose Auto, BMP, WAV, JPEG or PNG as the SilentEye carrier type.");
+        }
+        var position = String(positionArg == null ? "Auto" : positionArg).toUpperCase();
+        var autoPosition = position === "AUTO";
+        var positions;
+        if (carrier === "WAV") {
+            if (position === "AUTO") positions = ["ENDING", "BEGINNING"];
+            else if (position === "TOP") positions = ["BEGINNING"];
+            else if (position === "BOTTOM") positions = ["ENDING"];
+            else if (position === "SIGNATURE") fail("SilentEye's WAV plug-in has no signature header position; choose Top/beginning, Bottom/ending or Auto.");
+            else positions = [position];
+        } else if (autoPosition) {
+            // The vendor's JPEG class starts on BOTTOM while its BMP plug-in is
+            // usually written at SIGNATURE, so Auto tries each position the
+            // plug-in supports and keeps the first output that parses as a
+            // SilentEye blob.
+            positions = ["SIGNATURE", "BOTTOM", "TOP"];
+        } else {
+            positions = [position];
+        }
+        var pass = passphrase == null ? "" : String(passphrase);
+        var image = null;
+        var bits = 0;
+        var distribution = "EQUI";
+        var k = 5;
+
+        if (carrier === "JPEG") {
+            k = kArg == null ? 5 : Number(kArg);
+            if (!isFinite(k) || Math.floor(k) !== k || k < 2 || k > 40) {
+                fail("SilentEye's JPEG plug-in uses a luminance interval from 2 to 40; choose a whole number in that range.");
+            }
+            if (!autoPosition && position !== "TOP" && position !== "BOTTOM" && position !== "SIGNATURE") {
+                fail("SilentEye's JPEG plug-in has no header position called " + position + ".");
+            }
+            image = await decodeImage(bytes);
+        } else {
+            bits = Number(bitsArg);
+            if (!isFinite(bits) || Math.floor(bits) !== bits || bits < 1 || bits > 6) {
+                fail("SilentEye uses 1 to 6 bits per colour or sample channel; choose a whole number in that range.");
+            }
+            distribution = String(distributionArg == null ? "EQUI" : distributionArg).toUpperCase() === "INLINE" ? "INLINE" : "EQUI";
+            if (carrier === "PNG") {
+                // SilentEye has no PNG plug-in, so a PNG is read as the BMP
+                // carrier it was converted from: PNG is lossless, so its RGB
+                // pixels are the BMP plug-in's pixel values. An indexed PNG
+                // whose palette paints every entry the same colour cannot
+                // carry those pixels at all: the visible image is flat and the
+                // only content is in the palette indices, which the vendor's
+                // BMP plug-in never sees.
+                var flatPalette = silentEyePngFlatPalette(bytes);
+                if (flatPalette) {
+                    var flatHex = ("00000" + flatPalette.color.toString(16)).slice(-6);
+                    fail("This PNG is an indexed image whose " + flatPalette.count + " palette entries all map to #" + flatHex + ", so every pixel is the same colour and the pixels cannot hold SilentEye data. The image content sits in the palette indices, which SilentEye's BMP plug-in does not read; use the BMP, JPEG or WAV carrier SilentEye wrote, or a true-colour PNG conversion of it.");
+                }
+                var decoded = await decodeImage(bytes);
+                image = silentEyeImageFromRgba(decoded.data, decoded.width, decoded.height);
+            }
+        }
+
+        for (var pi = 0; pi < positions.length; pi++) {
+            var buffer;
+            try {
+                if (carrier === "JPEG") {
+                    buffer = silentEyeJpegFromRgba(image.data, image.width, image.height, k, positions[pi], pass);
+                } else if (carrier === "BMP") {
+                    buffer = silentEyeBmpFromBytes(bytes, bits, String(colorsArg || "RGB"), positions[pi], distribution);
+                } else if (carrier === "PNG") {
+                    buffer = silentEyeBmpFromImage(image, bits, String(colorsArg || "RGB"), positions[pi], distribution, "PNG");
+                } else {
+                    buffer = silentEyeWavFromBytes(bytes, bits, channelsArg, positions[pi], distribution);
+                }
+            } catch (err) {
+                if (!autoPosition) throw err;
+                continue;
+            }
+            var found = await silentEyeDecode(buffer, carrier, pass);
+            if (found) return found;
+        }
+
+        if (pass && carrier !== "JPEG") {
+            fail("This carrier does not decrypt to a SilentEye message with that passphrase and these options. Check the passphrase, the 1-6 bit count, header position, distribution, colours/channels and AES variant.");
+        }
         if (carrier === "JPEG") {
             fail("This JPEG does not contain a SilentEye message with these options. Check the luminance interval, header position and passphrase; re-saving or re-compressing the image also destroys the payload.");
         }
+        if (carrier === "PNG") {
+            fail("This PNG does not contain a SilentEye message with these options. SilentEye writes BMP, WAV and JPEG carriers, so a PNG has to be a lossless conversion of the BMP carrier; check the 1-6 bit count, header position, distribution and colours/channels.");
+        }
         fail("This carrier does not contain a SilentEye message with these options. Check the 1-6 bit count, header position, distribution and colours/channels; enable the passphrase field for an encrypted carrier.");
+    }
+
+    /* ---------------------------------------------------- PNG INDEX PLANE
+     * An indexed PNG stores palette indices, not colours. When several palette
+     * entries share a colour (or every entry does), the rendered image hides
+     * the index plane, which is still a bitmap. Walk the chunks, inflate the
+     * IDAT stream, undo the scanline filters and write the indices as an
+     * 8-bit greyscale PNG: index 0 is black and the last palette entry white.
+     * Non-interlaced 1-, 2-, 4- and 8-bit indexed PNGs are read here.
+     */
+    var PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+    function pngCrc32(bytes) {
+        var crc = 0xffffffff;
+        for (var i = 0; i < bytes.length; i++) {
+            crc ^= bytes[i];
+            for (var bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+    }
+
+    function pngChunk(type, data) {
+        var out = new Uint8Array(12 + data.length);
+        writeBE32(out, 0, data.length);
+        for (var i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+        out.set(data, 8);
+        writeBE32(out, 8 + data.length, pngCrc32(out.subarray(4, 8 + data.length)));
+        return out;
+    }
+
+    async function pngDeflate(bytes) {
+        if (typeof CompressionStream !== "function") {
+            fail("This browser cannot compress PNG image data (CompressionStream is missing).");
+        }
+        var stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    async function pngIndexPlane(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 33 || !isPng(bytes)) fail("PNG Palette Index Reveal needs a PNG file.");
+        var at = 8, width = 0, height = 0, depth = 0, colorType = -1, interlace = 0;
+        var paletteSize = 0, idat = [];
+        while (at + 12 <= bytes.length) {
+            var length = readBE32(bytes, at);
+            if (length > bytes.length - at - 12) fail("This PNG is truncated.");
+            var type = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+            var dataAt = at + 8;
+            if (type === "IHDR") {
+                if (length !== 13) fail("This PNG has a malformed IHDR chunk.");
+                width = readBE32(bytes, dataAt);
+                height = readBE32(bytes, dataAt + 4);
+                depth = bytes[dataAt + 8];
+                colorType = bytes[dataAt + 9];
+                interlace = bytes[dataAt + 12];
+            } else if (type === "PLTE") {
+                paletteSize = Math.floor(length / 3);
+            } else if (type === "IDAT") {
+                idat.push(bytes.subarray(dataAt, dataAt + length));
+            } else if (type === "IEND") {
+                break;
+            }
+            at += 12 + length;
+        }
+        if (!width || !height) fail("This PNG has no image header.");
+        if (colorType !== 3) fail("This PNG is not an indexed image (colour type " + colorType + "), so it has no palette indices to reveal.");
+        if (depth !== 1 && depth !== 2 && depth !== 4 && depth !== 8) {
+            fail("PNG Palette Index Reveal reads 1-, 2-, 4- and 8-bit indexed PNGs; this one uses " + depth + " bits per index.");
+        }
+        if (interlace) fail("PNG Palette Index Reveal does not read interlaced PNGs.");
+        if (!paletteSize) fail("This PNG has no palette.");
+        if (!idat.length) fail("This PNG has no image data.");
+        var raw;
+        try {
+            var inflate = new Blob(idat).stream().pipeThrough(new DecompressionStream("deflate"));
+            raw = new Uint8Array(await new Response(inflate).arrayBuffer());
+        } catch (err) {
+            fail("This PNG's image data could not be inflated.");
+        }
+        var stride = Math.ceil(width * depth / 8);
+        var rowBytes = stride + 1;
+        if (raw.length < height * rowBytes) fail("This PNG's image data is truncated.");
+        var indices = new Uint8Array(width * height);
+        var prev = new Uint8Array(stride);
+        var row = new Uint8Array(stride);
+        var mask = (1 << depth) - 1;
+        for (var y = 0; y < height; y++) {
+            var filter = raw[y * rowBytes];
+            row.set(raw.subarray(y * rowBytes + 1, y * rowBytes + 1 + stride));
+            for (var x = 0; x < stride; x++) {
+                var left = x >= 1 ? row[x - 1] : 0;
+                var up = prev[x];
+                var upLeft = x >= 1 ? prev[x - 1] : 0;
+                var value = row[x];
+                if (filter === 1) value += left;
+                else if (filter === 2) value += up;
+                else if (filter === 3) value += (left + up) >> 1;
+                else if (filter === 4) {
+                    var p = left + up - upLeft;
+                    var pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upLeft);
+                    value += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+                } else if (filter !== 0) {
+                    fail("This PNG uses an unknown scanline filter (" + filter + ").");
+                }
+                row[x] = value & 0xff;
+            }
+            for (var px = 0; px < width; px++) {
+                var bit = px * depth;
+                indices[y * width + px] = (row[bit >> 3] >> (8 - depth - (bit & 7))) & mask;
+            }
+            var swap = prev;
+            prev = row;
+            row = swap;
+        }
+        return {width: width, height: height, paletteSize: paletteSize, indices: indices};
+    }
+
+    async function revealPngPalette(input) {
+        var plane = await pngIndexPlane(input);
+        var maxIndex = Math.max(1, plane.paletteSize - 1);
+        var grey = new Uint8Array(plane.width * plane.height);
+        for (var i = 0; i < plane.indices.length; i++) {
+            grey[i] = Math.min(255, Math.round(plane.indices[i] * 255 / maxIndex));
+        }
+        var raw = new Uint8Array(plane.height * (plane.width + 1));
+        for (var y = 0; y < plane.height; y++) {
+            raw[y * (plane.width + 1)] = 0;
+            raw.set(grey.subarray(y * plane.width, (y + 1) * plane.width), y * (plane.width + 1) + 1);
+        }
+        var compressed = await pngDeflate(raw);
+        var ihdr = new Uint8Array(13);
+        writeBE32(ihdr, 0, plane.width);
+        writeBE32(ihdr, 4, plane.height);
+        ihdr[8] = 8;
+        ihdr[9] = 0;
+        var png = concatBytes(new Uint8Array(PNG_SIGNATURE), pngChunk("IHDR", ihdr), pngChunk("IDAT", compressed), pngChunk("IEND", new Uint8Array(0)));
+        return toNamedFile(png, "palette-indices.png", "palette-indices.png");
     }
 
     /* --------------------------------------------------------------- STEGPY
@@ -12260,6 +12492,7 @@ var CF_STEGO = (function () {
         silentEyeAesDecrypt: silentEyeAesDecrypt,
         silentEyeJpegStegoTable: silentEyeJpegStegoTable,
         silentEyeJpegFromRgba: silentEyeJpegFromRgba,
+        revealPngPalette: revealPngPalette,
         extractWavSteg: wavstegExtract,
         extractHiddenWave: hiddenWaveExtract,
         extractStegano: extractStegano,

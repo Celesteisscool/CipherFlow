@@ -53,11 +53,14 @@ const analyticsHead = GOATCOUNTER_ENDPOINT ? `
         },
         set: function (value) {
             on = Boolean(value);
-            try {
-                if (on) localStorage.setItem(KEY, "on");
-                else localStorage.removeItem(KEY);
-            } catch (e) { /* storage unavailable */ }
+            try { localStorage.setItem(KEY, on ? "on" : "off"); } catch (e) { /* storage unavailable */ }
             if (on) this.load();
+        },
+        decided: function () {
+            try {
+                var value = localStorage.getItem(KEY);
+                return value === "on" || value === "off";
+            } catch (e) { return true; }
         }
     };
     if (on) window.cipherflowAnalytics.load();
@@ -72,6 +75,19 @@ const analyticsSettings = GOATCOUNTER_ENDPOINT ? `
                 </div>
                 <p class="kb-fixed">Off by default and saved in this browser only. Once on, each page load is counted once; turning it off stops the count from the next load. Your graphs and everything you type stay on this machine either way.</p>
             </details>` : "";
+// The same question, asked once, in a bar at the foot of the page. Both answers are stored, so
+// the bar never returns; Settings is where either answer is changed afterwards.
+const consentBanner = GOATCOUNTER_ENDPOINT ? `
+<div class="consent" id="consent" role="region" aria-label="Anonymous page counts" hidden>
+    <div class="consent-text">
+        <b>Help me make CipherFlow better</b>
+        <p>May I count this page load? It tells me how many people open CipherFlow and roughly where they come from — no cookies, no identifier, and never the text, files or keys you put through it. Off unless you say yes.</p>
+    </div>
+    <div class="consent-actions">
+        <button class="btn-secondary" id="consentNo" type="button">No thanks</button>
+        <button class="btn-primary" id="consentYes" type="button">Share anonymous counts</button>
+    </div>
+</div>` : "";
 const MODULE_DIR = path.join(ROOT, "dev/modules/modules");
 
 const WORKER_PATH = "/tmp/chefworker.js";
@@ -620,7 +636,7 @@ ${css}
 </div>
 
 <input type="file" id="openFileInput" accept="application/json,.json" hidden>
-<div id="toasts"></div>
+<div id="toasts"></div>${consentBanner}
 
 <script type="application/json" id="symbolIndex">${jsonForScript(JSON.stringify(symbolIndex))}</script>
 

@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="353">
-<meta name="cipherflow-version" content="1.0.5.2">
+<meta name="cipherflow-version" content="1.0.5.3">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -48,11 +48,14 @@
         },
         set: function (value) {
             on = Boolean(value);
-            try {
-                if (on) localStorage.setItem(KEY, "on");
-                else localStorage.removeItem(KEY);
-            } catch (e) { /* storage unavailable */ }
+            try { localStorage.setItem(KEY, on ? "on" : "off"); } catch (e) { /* storage unavailable */ }
             if (on) this.load();
+        },
+        decided: function () {
+            try {
+                var value = localStorage.getItem(KEY);
+                return value === "on" || value === "off";
+            } catch (e) { return true; }
         }
     };
     if (on) window.cipherflowAnalytics.load();
@@ -4330,6 +4333,39 @@ textarea.note-text {
 .load-guard-cold:hover,
 .load-guard-keep:hover { border-color: var(--line-strong); }
 
+/* --------------------------------------------------------------- page-count consent
+   Asked once, in a bar at the foot of the page. It leaves the canvas usable, so it can wait
+   for an answer instead of blocking the editor; both answers are stored and it never returns.
+   Below the tour, toasts and modals, above the canvas and its controls. */
+.consent {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    z-index: 115;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: min(660px, calc(100vw - 32px));
+    padding: 13px 15px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    animation: toast-in 150ms ease both;
+}
+.consent[hidden] { display: none; }
+.consent-text { flex: 1; min-width: 0; }
+.consent-text b { display: block; color: var(--ink); font-size: 12.5px; font-weight: 650; }
+.consent-text p { margin: 3px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.consent-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.consent-actions .btn-primary,
+.consent-actions .btn-secondary { padding: 6px 11px; font-size: 11px; }
+@media (max-width: 620px) {
+    .consent { flex-direction: column; align-items: stretch; gap: 10px; }
+    .consent-actions { justify-content: flex-end; }
+}
+
 </style>
 </head>
 <body>
@@ -4391,7 +4427,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.2">CipherFlow · v1.0.5.2</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.3">CipherFlow · v1.0.5.3</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -4677,7 +4713,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.5.2">CipherFlow v1.0.5.2</span>
+            <span class="settings-version" title="CipherFlow version 1.0.5.3">CipherFlow v1.0.5.3</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -4686,6 +4722,16 @@ textarea.note-text {
 
 <input type="file" id="openFileInput" accept="application/json,.json" hidden>
 <div id="toasts"></div>
+<div class="consent" id="consent" role="region" aria-label="Anonymous page counts" hidden>
+    <div class="consent-text">
+        <b>Help me make CipherFlow better</b>
+        <p>May I count this page load? It tells me how many people open CipherFlow and roughly where they come from — no cookies, no identifier, and never the text, files or keys you put through it. Off unless you say yes.</p>
+    </div>
+    <div class="consent-actions">
+        <button class="btn-secondary" id="consentNo" type="button">No thanks</button>
+        <button class="btn-primary" id="consentYes" type="button">Share anonymous counts</button>
+    </div>
+</div>
 
 <script type="application/json" id="symbolIndex">{"25paircode":"25-Pair Color Code","abyss":"Abyss Language (Genshin Impact)","acere":"Acéré Cipher","adlam":"Adlam","albhed":"Al Bhed Language","alienlanguage":"Alien Language","alpha_angle":"Alpha Angle System Branding","alphabetcode":"Alphabet Code","alphabet_angels_genii":"Alphabet of Angels and Genii","alphabetum_kaldeorum":"Alphabetum Kaldeorum","alphabots":"Alphabots","alternian":"Alternian Alphabet","signlanguage":"American Sign Language","signlanguage_color":"American Sign Language - Color","amohibia":"Amohibia","ancientalien":"Ancient Alien","ancienthylian":"Ancient Hylian","ancients_stargate":"Ancients Alphabet from Stargate","andorian":"Andorian","anillo":"Anillo","antilife":"Anti-Life","antiker":"Antiker","aquarius":"Aquarius","arcadian":"Arcadian","arthur":"Arthur and the Invisibles Alphabet","astronomical":"Astronomical Symbol","astronomy":"Astronony Symbols","ath":"Ath","atlantis":"Atlantis","aurebesh":"Aurebesh","autobot":"Autobot","baku":"Ba'ku","baal":"Baal","baaldiagonal":"Baal Diagonal","babylonian":"Babylonian Numerals","backslash":"Backslash","ballet":"Ballet","barcode39":"Barcode 39","beams":"Beams","beardedmen":"Bearded Men","betamaze":"Betamaze Cipher","bibi_binary":"Bibi-binary Code","birdsonawire":"Birds On A Wire","blokscript":"Blokscript","blork":"Blork","blox":"Blox","book":"Book","borg":"Borg","box":"Box","brahmi":"Brahmi","braille":"Braille","botw":"Breath of the Wild","builder":"Builder Code - Marvel","bynar":"Bynar","caps":"Caps","centaur":"Centaur","centauri":"Centauri","chappe":"Chappe","chappe2":"Chappe 2","chappe3":"Chappe 3","chinesecode":"Chinese Code","chocolate":"Chocolate","circle":"Circle","circles":"Circles","circularglyphs":"Circular Glyphs","cistern":"Cistern","clock":"Clock Cipher","clutter":"Clutter","code_s":"Code S","codescript":"Codescript","coldcode":"Cold Code","color":"Color","colormusic":"Color Music","colorsquares":"Colored Squares","colorhoney":"ColorHoney","colortokki":"ColorTokki","conway":"Conway","copiale":"Copiale Cipher","covenant":"Covenant","cybertronic":"Cybertronic","dniletters":"D'Ni Letters","dninumbers":"D'Ni Numbers","dadaurka":"Dada Urka","daedric":"Daedric Alphabet","dagger":"Dagger","dancingmen":"Dancing Men","dancingmen2":"Dancing Men 2","dancingmen3":"Dancing Men 3","deadspyscrawls":"Dead Spy Scrawls","decepticon":"Decepticon","demonscript":"Demon Script","deshret":"Deshret Language (Genshin Impact)","devanagari":"Devanagari Numerals","dinotopian":"Dinotopian","dli":"DLI","dna":"DNA","doctor":"Doctor","doop":"Doop","dorabella":"Dorabella","dothraki":"Dothraki Alphabet","dots":"Dots/Stipplecode","dotsies":"Dotsies","drac":"Drac","draconic":"Draconic","dragon_skyrim":"Dragon - Skyrim","dragon2":"Dragon 2","dragon":"Dragon Runes","drazi":"Drazi","droid":"Droid","dwemeri":"Dwemeri","efkolia":"Efkolia","egyptian":"Egyptian Hieroglyphics","elia":"Elia","enochian":"Enochian","eternity":"Eternity","etruscan":"Etruscan","ewok":"Ewok","fabrini":"Fabrini","fairy":"Fairy","fakoo":"Fakoo","fennim":"Fennim","ferengi":"Ferengi","fez":"Fez","flags":"Flags","fonic":"Fonic","forerunner":"Forerunner","foursquare":"Four Square","freezemarks":"Freeze Marks","frenchsign":"French Sign Language","friderici":"Friderici Cipher (Windows)","fringe":"Fringe","futhark":"Futhark","futurama":"Futurama","futurama2":"Futurama 2","gaim":"Gaim","galactic":"Galactic","galacticalphabetmedia":"Galactic 2","gardner":"Gardner","geocacheid":"Geocache Attributes","gerudo":"Gerudo - Zelda","glagolitic":"Glagolitic","glagolitic2":"Glagolitic 2","gnommish":"Gnommish","goblin":"Goblin Tolkien Alphabet","goron":"Goron Language","gravity_falls_author":"Gravity Falls - Author","gravity_falls_bill":"Gravity Falls - Bill","gravity_falls_journal":"Gravity Falls - Journal","gravity_falls_alchemy":"Gravity Falls Alchemy Cipher","gravity_falls_bros":"Gravity Falls Bros' Code","gravity_falls_colors":"Gravity Falls Color Code","gravity_falls_runic":"Gravity Falls Rune Cipher","gravity_falls_theraprism":"Gravity Falls Theraprism Cipher","greatmachine":"Great Machine","hexacode":"Hexacode","hexahue":"Hexahue","hieratic":"Hieratic","hvd":"HVD","hylian":"Hylian","hylian64":"Hylian 64","hymmnos":"Hymmnos","iching":"IChing Hexagrams","iconian":"Iconian","illageralt":"Illageralt Alphabet","illuminati_1":"Illuminati Version 1","illuminati_2":"Illuminati Version 2","inazuman":"Inazuman Language (Genshin Impact)","indianajones":"Indiana Jones","infernal":"Infernal Alphabet","iokharic":"Iokharic Language","itc_zapf_dingbats":"ITC Zapf Dingbats","japanesenumbers":"Japanese Numbers","jenks":"Jenks","kabouter":"Kabouter","kabouter_1947":"Kabouter 1947 Version","kargi":"Kargi","kartrak":"KarTrak","kilrathi":"Kilrathi","kirby":"Kirby (Forgotten Land) Alphabet","kix":"Kix","klingon":"Klingon","klinzhai":"Klinzhai - Klingon","knot_notation":"Knots Notation","kokopelli":"Kokopelli","korean":"Korean","krakoan":"Krakoan","kromagg":"Kromagg Alphabet (Sliders)","kryptonian":"Kryptonian","leprechaun":"Leprechaun","life":"Life","lingua_ignota":"Lingua Ignota","llort":"Llort","lunar":"Lunar","magicode":"Magicode","malachim":"Malachim","malcorian":"Malcorian","mandalorian":"Mandalorian","marain":"Marain","marain1":"Marain 2","markab":"Markab","maryqueenofscots":"Mary Queen of Scots","masterofmagic":"Master of Magic","matoran":"Matoran","maximal":"Maximal","maya_calander":"Mayan Calendar 1","maya_calander2":"Mayan Calendar 2","mayan":"Mayan Numbers 1","mayan1":"Mayan Numbers 2","maze":"Maze","meroitan_hieroglyphs":"Meroitic Hieroglyphs","mesoppotanic":"Mesoppotanic","minbari":"Minbari","minimoys":"Minimoys","mirrornumbers1":"Mirror Numbers 1","mirrornumbers2":"Mirror Numbers 2","monklish":"Monklish Alphabet","moon":"Moon","morsemountain":"Morse Mountain","morseircle":"Morseircle","mourier":"Mourier Alphabet","murray2007":"Murray Version 1","murray2016":"Murray Version 2","murray2003":"Murray Version 3","murray1796":"Murray Version 4","music":"Music Sheet","nko":"N'Ko","narn":"Narn","nato":"NATO Flags","maritime_signals":"Navy Signals Code","nazcaan":"Nazcaan","crouwel":"New Alphabet by Crouwel","ninjargon":"Ninjargon Alphabet (Lego Ninjago)","noita":"Noita Alphabet","nuha":"Nuha","numberpadlines":"Number Pad Lines","numikki":"Numikki","nyctographic":"Nyctographic","ogham":"Ogham","ophidean":"Ophidean","orkhon":"Orkhon","outerrim":"Outer Rim","pakmara":"Pakmara","pasley":"Pasley","pentadic":"Pentadic","pictish_swirl":"Pictish Swirl","pictured_perfect":"Pictured as Perfect Code","pigpen":"Pig Pen Version 1","pigpen2":"Pig Pen Version 2","pipeline":"Pipeline","pixel":"Pixel","planet":"Planet","planetbarcode":"Planet Barcode","poolballs":"Pool Balls","popham":"Popham","postnetbarcode":"Postnet Barcode","precursor":"Precursor","predacon":"Predacon","predator":"Predator","preservers":"Preservers","puzzle":"Puzzle","puzzle_code_black":"Puzzle Code (Black)","quadoo":"Quadoo","r2units":"R2 Units - Star Wars","rata_alada":"RataAlada Cipher (Batman)","reality":"Reality","redherring":"Red Herring","resident_alien":"Resident Alien","retrospection":"Retrospection","rich":"Rich","riddler":"Riddler","romulan":"Romulan","rosicrucian":"Rosicrucian","rm4scc":"Royal Mail (RM4SCC)","sanluca":"San Luca","seltorian":"Seltorian","semaphore_stickmen":"Semaphore - Stick Men","semaphore_angle":"Semaphore Angle","semaphore_clock":"Semaphore Clocks","semaphore":"Semaphore Flags","semaphore_man":"Semaphore Man","semaphore_trousers":"Semaphore Trousers","chainofdeath":"Shadow Chain of Death","sheliak":"Sheliak","shoes":"Shoes Code","sign":"Sign","simlish":"Simlish (From The Sims)","sith":"Sith","slashandpipe":"Slash and Pipe","snooker":"Snooker","solresol":"Solresol","sona":"Son'a","spaceinvaders":"Space Invaders","spick":"Spick","spintype":"Spintype","sprykski":"Sprykski","square_glyphs":"Square Glyphs","stargate_universe":"Stargate Universe","sticks":"Sticks","stray":"Stray","sumerian":"Sumerian","sumeru":"Sumeru Language (Genshin Impact)","symbol_font":"Symbol Font","symbolica":"Symbolica","takcha":"Takcha","tau":"Tau","templar":"Templar","tenctonese":"Tenctonese","tengwar":"Tengwar","terzi":"Terzi","tetragrammaton":"Tetragrammaton","teyvat":"Teyvat Language (Genshin Impact)","theban":"Theban","tholian":"Tholian","threesquare":"Three Square","tictactoe":"Tic Tac Toe","tifinagh":"Tifinagh","time":"Time","tkon":"Tkon","tll_code":"TLL Code","tomtom":"Tomtom","trees":"Trees","triangle":"Triangle","triangles":"Triangles","trolls_alphabet":"Trolls Alphabet","ugaritic":"Ugaritic","ulog":"Ulog","umbaran":"Umbaran - Star Wars","unitology":"Unitology","unown":"Unown - Pokemon Alphabet","utopian":"Utopian","videogame":"Video Game","vidiian":"Vidiian","voodoo":"Voodoo","vorlon":"Vorlon","voth":"Voth","voynich":"Voynich Cipher","vulcan_modern":"Vulcan - Modern","vulcan_old":"Vulcan - Old","wakanda":"Wakanda","webdings":"Webdings Font","window":"Window","wingdings_2":"Wingdings 2 Font","wingdings_3":"Wingdings 3 Font","wingdings":"Wingdings Font","wraith":"Wraith","xelbet":"Xelbet","yankoryani":"Yan Koryani","ygyde":"Ygyde","yinyang":"Yin Yang","zentlardy":"Zentlardy","zeti":"Zeti","zodiac":"Zodiac","zodiac_killer":"Zodiac Killer"}</script>
 
@@ -20987,6 +21033,17 @@ function kbAssign(action, key) {
     toast(`${binding.label}: ${kbKeyLabel(action)}${clash ? ` · ${clash.label} took ${kbKeyLabel(clash.id)}` : ""}`);
 }
 
+// The Settings switch and the banner answer the same stored choice, so whichever one moves,
+// the other is read from here rather than keeping a copy that can drift.
+function syncAnalyticsSwitch() {
+    const el = $("#analyticsSwitch");
+    if (!el) return;
+    const on = Boolean(window.cipherflowAnalytics?.enabled());
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-checked", String(on));
+    el.title = on ? "Page counts are on. Click to stop counting" : "Page counts are off: click to share them";
+}
+
 function openSettings() {
     const modal = $("#settings");
     if (!modal) return;
@@ -20994,6 +21051,7 @@ function openSettings() {
     kbRenderBindings();
     renderPalettes();
     syncPaletteButtons();
+    syncAnalyticsSwitch();
     modal.hidden = false;
     $("#settingsDone")?.focus();
 }
@@ -21020,26 +21078,15 @@ function initSettings() {
     }
     $("#settingsDone")?.addEventListener("click", closeSettings);
     modal.addEventListener("click", ev => { if (ev.target === modal) closeSettings(); });
-    // Page counts are opt-in. The switch writes the same key the head loader reads on the next
-    // load, and the loader is the only thing that ever inserts the count script.
-    const analyticsSwitch = $("#analyticsSwitch");
-    if (analyticsSwitch) {
-        const syncAnalytics = () => {
-            const on = Boolean(window.cipherflowAnalytics?.enabled());
-            analyticsSwitch.classList.toggle("on", on);
-            analyticsSwitch.setAttribute("aria-checked", String(on));
-            analyticsSwitch.title = on
-                ? "Page counts are on. Click to stop counting"
-                : "Page counts are off: click to share them";
-        };
-        syncAnalytics();
-        analyticsSwitch.addEventListener("click", () => {
-            const on = !window.cipherflowAnalytics?.enabled();
-            window.cipherflowAnalytics?.set(on);
-            syncAnalytics();
-            toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
-        });
-    }
+    // Page counts are opt-in. The switch and the banner write the same key the head loader
+    // reads on the next load, and the loader is the only thing that ever inserts the script.
+    $("#analyticsSwitch")?.addEventListener("click", () => {
+        const on = !window.cipherflowAnalytics?.enabled();
+        window.cipherflowAnalytics?.set(on);
+        syncAnalyticsSwitch();
+        toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
+    });
+    syncAnalyticsSwitch();
     $("#kbReset")?.addEventListener("click", () => {
         for (const binding of KB_BINDINGS) kbKeys[binding.id] = binding.def;
         kbAllOn = false;
@@ -21095,7 +21142,29 @@ function initSettings() {
     renderPalettes();
 }
 
+/* The page-count question, asked once in a bar at the foot of the page. Only a build with a
+ * GoatCounter code carries the markup, and both answers are stored, so it never comes back;
+ * Settings is where either one is changed afterwards. */
+function initConsent() {
+    const banner = $("#consent");
+    const api = window.cipherflowAnalytics;
+    if (!banner || !api || api.decided()) return;
+    banner.hidden = false;
+    $("#consentYes")?.addEventListener("click", () => {
+        api.set(true);
+        syncAnalyticsSwitch();
+        banner.hidden = true;
+        toast("Anonymous page counts on — thank you");
+    });
+    $("#consentNo")?.addEventListener("click", () => {
+        api.set(false);
+        syncAnalyticsSwitch();
+        banner.hidden = true;
+    });
+}
+
 initSettings();
+initConsent();
 function helpOpen() {
     const modal = $("#help");
     return Boolean(modal && !modal.hidden);

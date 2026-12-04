@@ -15338,6 +15338,17 @@ function kbAssign(action, key) {
     toast(`${binding.label}: ${kbKeyLabel(action)}${clash ? ` · ${clash.label} took ${kbKeyLabel(clash.id)}` : ""}`);
 }
 
+// The Settings switch and the banner answer the same stored choice, so whichever one moves,
+// the other is read from here rather than keeping a copy that can drift.
+function syncAnalyticsSwitch() {
+    const el = $("#analyticsSwitch");
+    if (!el) return;
+    const on = Boolean(window.cipherflowAnalytics?.enabled());
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-checked", String(on));
+    el.title = on ? "Page counts are on. Click to stop counting" : "Page counts are off: click to share them";
+}
+
 function openSettings() {
     const modal = $("#settings");
     if (!modal) return;
@@ -15345,6 +15356,7 @@ function openSettings() {
     kbRenderBindings();
     renderPalettes();
     syncPaletteButtons();
+    syncAnalyticsSwitch();
     modal.hidden = false;
     $("#settingsDone")?.focus();
 }
@@ -15371,26 +15383,15 @@ function initSettings() {
     }
     $("#settingsDone")?.addEventListener("click", closeSettings);
     modal.addEventListener("click", ev => { if (ev.target === modal) closeSettings(); });
-    // Page counts are opt-in. The switch writes the same key the head loader reads on the next
-    // load, and the loader is the only thing that ever inserts the count script.
-    const analyticsSwitch = $("#analyticsSwitch");
-    if (analyticsSwitch) {
-        const syncAnalytics = () => {
-            const on = Boolean(window.cipherflowAnalytics?.enabled());
-            analyticsSwitch.classList.toggle("on", on);
-            analyticsSwitch.setAttribute("aria-checked", String(on));
-            analyticsSwitch.title = on
-                ? "Page counts are on. Click to stop counting"
-                : "Page counts are off: click to share them";
-        };
-        syncAnalytics();
-        analyticsSwitch.addEventListener("click", () => {
-            const on = !window.cipherflowAnalytics?.enabled();
-            window.cipherflowAnalytics?.set(on);
-            syncAnalytics();
-            toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
-        });
-    }
+    // Page counts are opt-in. The switch and the banner write the same key the head loader
+    // reads on the next load, and the loader is the only thing that ever inserts the script.
+    $("#analyticsSwitch")?.addEventListener("click", () => {
+        const on = !window.cipherflowAnalytics?.enabled();
+        window.cipherflowAnalytics?.set(on);
+        syncAnalyticsSwitch();
+        toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
+    });
+    syncAnalyticsSwitch();
     $("#kbReset")?.addEventListener("click", () => {
         for (const binding of KB_BINDINGS) kbKeys[binding.id] = binding.def;
         kbAllOn = false;
@@ -15446,7 +15447,29 @@ function initSettings() {
     renderPalettes();
 }
 
+/* The page-count question, asked once in a bar at the foot of the page. Only a build with a
+ * GoatCounter code carries the markup, and both answers are stored, so it never comes back;
+ * Settings is where either one is changed afterwards. */
+function initConsent() {
+    const banner = $("#consent");
+    const api = window.cipherflowAnalytics;
+    if (!banner || !api || api.decided()) return;
+    banner.hidden = false;
+    $("#consentYes")?.addEventListener("click", () => {
+        api.set(true);
+        syncAnalyticsSwitch();
+        banner.hidden = true;
+        toast("Anonymous page counts on — thank you");
+    });
+    $("#consentNo")?.addEventListener("click", () => {
+        api.set(false);
+        syncAnalyticsSwitch();
+        banner.hidden = true;
+    });
+}
+
 initSettings();
+initConsent();
 function helpOpen() {
     const modal = $("#help");
     return Boolean(modal && !modal.hidden);

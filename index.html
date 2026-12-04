@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="353">
-<meta name="cipherflow-version" content="1.0.5.3">
+<meta name="cipherflow-version" content="1.0.5.4">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -4427,7 +4427,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.3">CipherFlow · v1.0.5.3</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.4">CipherFlow · v1.0.5.4</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -4713,7 +4713,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.5.3">CipherFlow v1.0.5.3</span>
+            <span class="settings-version" title="CipherFlow version 1.0.5.4">CipherFlow v1.0.5.4</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -20772,6 +20772,9 @@ function endTour() {
     if (tour.el) tour.el.remove();
     tour.el = tour.card = tour.hole = null;
     unloadTourDemo();
+    // The walkthrough is over — finished, skipped or escaped — so the page-count question
+    // may have the foot of the page now.
+    showConsentIfReady();
 }
 function tourKey(ev) {
     if (!tour.open) return;
@@ -21144,12 +21147,18 @@ function initSettings() {
 
 /* The page-count question, asked once in a bar at the foot of the page. Only a build with a
  * GoatCounter code carries the markup, and both answers are stored, so it never comes back;
- * Settings is where either one is changed afterwards. */
+ * Settings is where either one is changed afterwards. A first visit meets the tour first: the
+ * question waits until the walkthrough is finished or skipped, so the two never stack. */
+function showConsentIfReady() {
+    const banner = $("#consent");
+    const api = window.cipherflowAnalytics;
+    if (!banner || !api || api.decided() || tour.open || !tourSeen()) return;
+    banner.hidden = false;
+}
 function initConsent() {
     const banner = $("#consent");
     const api = window.cipherflowAnalytics;
-    if (!banner || !api || api.decided()) return;
-    banner.hidden = false;
+    if (!banner || !api) return;
     $("#consentYes")?.addEventListener("click", () => {
         api.set(true);
         syncAnalyticsSwitch();
@@ -21161,6 +21170,9 @@ function initConsent() {
         syncAnalyticsSwitch();
         banner.hidden = true;
     });
+    // A returning visitor has already met the tour, so the question is ready now; on a first
+    // visit the tour is still to come and endTour asks instead.
+    showConsentIfReady();
 }
 
 initSettings();

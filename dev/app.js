@@ -15077,6 +15077,9 @@ function endTour() {
     if (tour.el) tour.el.remove();
     tour.el = tour.card = tour.hole = null;
     unloadTourDemo();
+    // The walkthrough is over — finished, skipped or escaped — so the page-count question
+    // may have the foot of the page now.
+    showConsentIfReady();
 }
 function tourKey(ev) {
     if (!tour.open) return;
@@ -15449,12 +15452,18 @@ function initSettings() {
 
 /* The page-count question, asked once in a bar at the foot of the page. Only a build with a
  * GoatCounter code carries the markup, and both answers are stored, so it never comes back;
- * Settings is where either one is changed afterwards. */
+ * Settings is where either one is changed afterwards. A first visit meets the tour first: the
+ * question waits until the walkthrough is finished or skipped, so the two never stack. */
+function showConsentIfReady() {
+    const banner = $("#consent");
+    const api = window.cipherflowAnalytics;
+    if (!banner || !api || api.decided() || tour.open || !tourSeen()) return;
+    banner.hidden = false;
+}
 function initConsent() {
     const banner = $("#consent");
     const api = window.cipherflowAnalytics;
-    if (!banner || !api || api.decided()) return;
-    banner.hidden = false;
+    if (!banner || !api) return;
     $("#consentYes")?.addEventListener("click", () => {
         api.set(true);
         syncAnalyticsSwitch();
@@ -15466,6 +15475,9 @@ function initConsent() {
         syncAnalyticsSwitch();
         banner.hidden = true;
     });
+    // A returning visitor has already met the tour, so the question is ready now; on a first
+    // visit the tour is still to come and endTour asks instead.
+    showConsentIfReady();
 }
 
 initSettings();

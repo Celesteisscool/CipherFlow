@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="353">
-<meta name="cipherflow-version" content="1.0.5.4">
+<meta name="cipherflow-version" content="1.0.5.5">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -4427,7 +4427,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.4">CipherFlow · v1.0.5.4</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.5.5">CipherFlow · v1.0.5.5</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -4713,7 +4713,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.5.4">CipherFlow v1.0.5.4</span>
+            <span class="settings-version" title="CipherFlow version 1.0.5.5">CipherFlow v1.0.5.5</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -12175,7 +12175,11 @@ const MAGIC_NOISE = new Set([
     "Get All Casings",
     "Play Media", "Syntax highlighter", "Generate Lorem Ipsum", "Generate HOTP",
     "Generate TOTP", "Generate UUID", "Generate Image", "Generate QR Code",
-    "Generate Barcode", "Magic"
+    "Generate Barcode", "Magic",
+    // Every subset of the input is 2^n entries. On an 8 KB WAV whose bytes split into ~30
+    // tokens this exhausted the renderer before the probe could even time out, taking the
+    // whole page (and any stego result beside it) with it.
+    "Power Set"
 ]);
 
 const MAGIC_COMMON_WORDS = new Set("the and for you that with this from have not are was but all can her his one our out day get has him its new now old see two way who did let put say she too use man men world time year people days thing part place work week case point number group problem fact attack dawn secret code cipher hello world test flag message data key text meet bridge midnight eagle lands land north south east west left right door open close under over inside outside house room water fire earth air light dark night morning evening today tomorrow yesterday friend friends family mother father sister brother home school money food game play read write speak listen start stop begin end first last next many much more most some any every each other another same different good bad great small large long short high low young early late real sure free full able best better please thanks thank sorry yes answer question story book page word words letter letters name names place places city town country road street river mountain sea boat ship train car plane walk run jump sit stand sleep wake eat drink buy sell give take find think know want need like love hate help show tell ask call wait try turn keep hold bring look feel seem leave move live believe hope wish plan idea team order line list side top bottom front back hour minute second week month year always never often sometimes maybe perhaps really very quite just only even also still yet about above across after against along among around before behind below beside between beyond during except inside into near since through toward under until upon within without would could should might must shall will may does did done being been having had has".split(/\s+/));
@@ -12649,32 +12653,173 @@ function magicKeyedVariants(name, meta, key) {
     return [{op: name, args, label: `${name} (key)`, keyed: true}];
 }
 
-// The four unkeyed steganography decoders read a carrier image, not text: on anything else they
-// can only refuse the input. They join the sweep only when the bytes open like an image one of
-// them can read, so an ordinary text sweep does not spend four candidates on a guaranteed miss.
-const MAGIC_IMAGE_OPS = new Set(["OpenStego Extract", "JPHide / JPSeek Extract", "JSteg Extract", "JSteg-Shell Extract", "StegoShare Extract"]);
+// Every steganography decoder reads one family of carriers. Asking a JPEG decoder about a WAV
+// can only produce a refusal, so Magic asks each one only when the input opens as something it
+// can read; a carrier that matches nothing in this table (a raw StegFS volume) still reaches
+// StegFS, which is the one decoder that has no signature to look for. Extractions without a
+// signature requirement are the whole point of the sweep, so these are the only gates.
+const MAGIC_STEG_CARRIERS = new Map([
+    ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
+    ["JPHide / JPSeek Extract", ["jpeg"]],
+    ["JSteg Extract", ["jpeg"]],
+    ["JSteg-Shell Extract", ["jpeg"]],
+    ["F5 Extract", ["jpeg"]],
+    ["SilentEye Extract", ["bmp", "wav", "jpeg"]],
+    ["Stegpy Extract", ["png", "bmp", "webp", "wav", "jpeg", "mp4"]],
+    ["SNOW Extract", ["text"]],
+    ["Gifshuffle Extract", ["gif"]],
+    ["StegoLSB Image Extract", ["png", "bmp"]],
+    ["Hide4PGP Extract", ["bmp", "wav", "voc"]],
+    ["DIIT Extract", ["png"]],
+    ["Hide In Picture Extract", ["bmp", "gif"]],
+    ["zwsp-steg Extract", ["text"]],
+    ["PDFStego Extract", ["pdf"]],
+    ["pdf_hide Extract", ["pdf"]],
+    ["Steg Extract", ["text"]],
+    ["StegFS Extract", []],
+    ["OutGuess Extract", ["jpeg"]],
+    ["StegoShare Extract", ["png", "gif", "bmp", "jpeg", "zip"]],
+    ["HiddenWave Extract", ["wav"]],
+    ["Stegano Extract", ["png"]],
+    ["wbStego4open Extract", ["bmp", "text", "pdf"]],
+    ["StegCloak Extract", ["text"]],
+    ["WavSteg Extract", ["wav"]],
+    ["DeepSound Extract", ["wav", "flac", "ape"]],
+    ["Steghide Extract", ["jpeg", "bmp", "wav", "au"]],
+    ["Stegify/CloackedPixel/LSBSteg Extract", ["png", "bmp"]],
+    ["StegoSuite Extract", ["bmp", "png", "gif", "jpeg"]],
+    ["HStego Extract", ["png", "pgm", "tiff", "jpeg"]],
+    ["MP3Stego Extract", ["mp3"]],
+    ["StegX Extract", ["bmp", "png", "wav", "avi", "flv", "mp3"]],
+    ["StegX (Delta-Sec) Extract", ["png"]],
+    ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]]
+]);
 // Base58 and Base62 turn the whole input into one big integer, so their cost grows far
 // faster than the input. A 94 KB PNG spent the whole 120-second probe budget inside To
 // Base62 and the sweep never finished, so those converters are left out of a large-input
 // sweep. Ordinary inputs still test them.
 const MAGIC_BIG_INTEGER_OPS = new Set(["To Base58", "From Base58", "To Base62", "From Base62"]);
 const MAGIC_BIG_INTEGER_LIMIT = 8 * 1024;
-function magicImageInput(bytes) {
-    if (!bytes || bytes.length < 12) return false;
-    return (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || // PNG
-        (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) ||                        // JPEG
-        (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) ||    // GIF
-        (bytes[0] === 0x42 && bytes[1] === 0x4d && bytes[6] === 0 && bytes[7] === 0 &&          // BMP
-            bytes[8] === 0 && bytes[9] === 0);
+/* What kind of carrier these bytes open as, by signature. "text" means mostly printable, and
+ * "other" is anything Magic cannot name — which is exactly where a raw StegFS volume lands. */
+function magicCarrierKind(bytes) {
+    if (!bytes || bytes.length < 12) return "text";
+    const at = (offset, text) => {
+        for (let i = 0; i < text.length; i++) if (bytes[offset + i] !== text.charCodeAt(i)) return false;
+        return true;
+    };
+    if (bytes[0] === 0x89 && at(1, "PNG")) return "png";
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+    if (at(0, "GIF8")) return "gif";
+    if (at(0, "BM") && bytes[6] === 0 && bytes[7] === 0 && bytes[8] === 0 && bytes[9] === 0) return "bmp";
+    if (at(0, "II*\0") || at(0, "MM\0*")) return "tiff";
+    if (at(0, "P5") || at(0, "P2")) return "pgm";
+    if (at(0, "RIFF")) {
+        if (at(8, "WAVE")) return "wav";
+        if (at(8, "AVI ")) return "avi";
+        if (at(8, "WEBP")) return "webp";
+    }
+    if (at(0, "fLaC")) return "flac";
+    if (at(0, "MAC ")) return "ape";
+    if (at(0, ".snd")) return "au";
+    if (at(0, "Creative Voice File")) return "voc";
+    if (at(0, "%PDF")) return "pdf";
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
+    if (at(0, "FLV")) return "flv";
+    if (at(4, "ftyp")) return "mp4";
+    if (at(0, "ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) return "mp3";
+    // Text can be invisible: zwsp-steg and StegCloak hide a payload in zero-width characters,
+    // and Steg in trailing spaces. Decode as UTF-8 and count every printable character, not
+    // just ASCII, so those carriers are not mistaken for unknown binary.
+    const decoded = new TextDecoder("utf-8", {fatal: false}).decode(bytes.subarray(0, 4096));
+    let printable = 0, total = 0;
+    for (const char of decoded) {
+        const point = char.codePointAt(0);
+        total++;
+        if (point === 9 || point === 10 || point === 13 || point === 0xfeff) printable++;
+        else if (point >= 32 && point !== 0x7f && point !== 0xfffd) printable++;
+    }
+    return total > 0 && printable / total > 0.92 ? "text" : "other";
 }
 
-function magicCandidates(scope, includeSlow, key = "", imageInput = false, inputSize = 0) {
+/* The candidates for one steganography decoder. A field like SilentEye's bit depth, DIIT's
+ * algorithm or WavSteg's LSB count is part of the hiding, not a guess about the ciphertext, so
+ * Magic sweeps the few choices the vendor tool offers instead of trying only the defaults. The
+ * Key is written into whichever field the operation calls Password, Passphrase or Key, and the
+ * unkeyed pass stays beside it: a key typed for another carrier must not hide an unprotected
+ * payload. Returns null for every operation that is not a stego decoder. */
+function magicStegoCandidates(name, meta, key, carrier) {
+    if (meta.module !== "CipherFlowStego") return null;
+    const carriers = MAGIC_STEG_CARRIERS.get(name) || [];
+    if (carrier === "other") {
+        // The raw StegFS volume is the one carrier with no signature at all.
+        if (name !== "StegFS Extract") return [];
+    } else if (!carriers.includes(carrier)) {
+        return [];
+    }
+    const defaults = (meta.defaults || []).slice();
+    const keyAt = magicKeyArgIndex(meta);
+    const variants = [defaults];
+    const add = args => {
+        if (JSON.stringify(args) !== JSON.stringify(defaults)) variants.push(args);
+    };
+    if (name === "SNOW Extract") {
+        add([defaults[0], true]);
+    } else if (name === "Gifshuffle Extract") {
+        add([defaults[0], true, defaults[2]]);
+        add([defaults[0], defaults[1], true]);
+        add([defaults[0], true, true]);
+    } else if (name === "StegoLSB Image Extract") {
+        for (const bits of ["1", "3", "4", "5", "6", "7", "8"]) add([bits]);
+    } else if (name === "DIIT Extract") {
+        for (const algorithm of ["BlindHide", "DynamicBattleSteg", "DynamicFilterFirst", "FilterFirst", "HideSeek"]) {
+            add([algorithm, ...defaults.slice(1)]);
+        }
+    } else if (name === "Hide In Picture Extract") {
+        add([defaults[0], defaults[1], "00"]);
+    } else if (name === "pdf_hide Extract") {
+        add([defaults[0], defaults[1], defaults[2], true, defaults[4]]);
+        add([defaults[0], "6", defaults[2], true, true]);
+    } else if (name === "OutGuess Extract") {
+        add([defaults[0], true]);
+    } else if (name === "WavSteg Extract") {
+        for (const bits of ["1", "3", "4"]) add([bits, defaults[1]]);
+    } else if (name === "Stegify/CloackedPixel/LSBSteg Extract") {
+        add(["Cloacked Pixel", defaults[1]]);
+        add(["LSBSteg", defaults[1]]);
+    } else if (name === "StegX (Delta-Sec) Extract") {
+        add([defaults[0], true]);
+    } else if (name === "SilentEye Extract") {
+        // SilentEye's bit count, header position and distribution are part of the hiding:
+        // the same bits read inline and spread by EQUI are different bytes, and the header
+        // can sit at the top, at the bottom or behind a signature. The vendor example uses
+        // two of these combinations, so Magic sweeps the common ones.
+        for (const bits of ["2", "3", "4"]) {
+            for (const header of ["Top / beginning", "Bottom / ending", "Signature (BMP/JPEG)"]) {
+                for (const distribution of ["Equidistribution (EQUI)", "Inline (INLINE)"]) {
+                    add([defaults[0], bits, header, distribution, ...defaults.slice(4)]);
+                }
+            }
+        }
+    }
+    const out = [];
+    for (const args of variants) {
+        out.push({op: name, args: args.slice()});
+        if (key && keyAt >= 0) {
+            const withKey = args.slice();
+            withKey[keyAt] = key;
+            out.push({op: name, args: withKey, label: `${name} (key)`, keyed: true});
+        }
+    }
+    return out;
+}
+
+function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0) {
     const loaded = engine.loadedModules();
     const out = [];
     for (const [name, meta] of Object.entries(OPS)) {
         if (meta.flowControl) continue;
         if (MAGIC_NOISE.has(name)) continue;
-        if (!imageInput && MAGIC_IMAGE_OPS.has(name)) continue;
         if (inputSize > MAGIC_BIG_INTEGER_LIMIT && MAGIC_BIG_INTEGER_OPS.has(name)) continue;
         // "… Brute Force" and Substitute print a table of every possibility. Magic is the
         // brute force here, and such a table is never the answer it is looking for.
@@ -12682,6 +12827,11 @@ function magicCandidates(scope, includeSlow, key = "", imageInput = false, input
         if (!includeSlow && MAGIC_SKIP.has(name)) continue;
         if (scope === "Core module only" && meta.module !== "Default") continue;
         if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
+        const stego = magicStegoCandidates(name, meta, key, carrier);
+        if (stego) {
+            out.push(...stego);
+            continue;
+        }
         // Keyed first, so a keyed decode and its unkeyed twin landing on the same text keep
         // the keyed row, which is the one that says what was done to get there.
         out.push(...magicKeyedVariants(name, meta, key));
@@ -12747,6 +12897,14 @@ function magicIsRefusal(text) {
     return /^(?:cannot|can ?not|unable to)\b/i.test(line) && !/[.!?]$/.test(line);
 }
 
+// A stego extractor has already checked its own container before it returns anything, so a
+// recovered row with a real word or a recognisable shape is an answer even when the carrier
+// itself reads like English and makes the row's gain negative. Rows with neither are noise
+// from the wrong key or the wrong tool and stay in the ordinary score order.
+function magicStegoFinding(row) {
+    return Boolean(row && row.stego && row.solid);
+}
+
 function rankMagicResults(results, inputText, limit = Infinity) {
     const baseline = magicInputQuality(inputText);
     const best = new Map();
@@ -12755,8 +12913,20 @@ function rankMagicResults(results, inputText, limit = Infinity) {
         const text = String(result.text);
         // The operation refused the input; whatever it said about that is not a decode.
         if (magicIsRefusal(text)) continue;
-        const scored = scoreMagicResult(text, inputText, result.op);
-        if (scored.score <= -400) continue;
+        // A stego decoder that succeeded has already checked its own header, length or
+        // checksum. Its payload can be a picture or a run of bytes, so it is kept even when
+        // the text scorer finds nothing to like; the row can still be clicked for the bytes.
+        const stego = OPS[result.op]?.module === "CipherFlowStego";
+        // WavSteg's zero-byte scan and similar recoveries stop at a length the carrier does
+        // not store, so the payload is followed by the carrier's unused bits. Score and
+        // preview the readable opening, but keep the full bytes for the row's output.
+        let scoring = text;
+        if (stego) {
+            const cut = text.search(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+            if (cut > 0) scoring = text.slice(0, cut);
+        }
+        const scored = scoreMagicResult(scoring, inputText, result.op);
+        if (scored.score <= -400 && !stego) continue;
         const {notes, knownWords, structural, reads} = scored;
         // One nudge per operation, then the same caps, so the prior can only reorder results
         // that were already close and can never lift a capped result above its ceiling.
@@ -12788,6 +12958,7 @@ function rankMagicResults(results, inputText, limit = Infinity) {
             op: result.op,
             label: result.label || result.op,
             keyed,
+            stego,
             args: result.args || OPS[result.op]?.defaults || [],
             score,
             gain: score - baseline,
@@ -12799,18 +12970,33 @@ function rankMagicResults(results, inputText, limit = Infinity) {
             solid: !reportOnly && (knownWords > 0 || structural) && magicOpClass(result.op) !== "encode",
             reportOnly,
             reads,
+            knownWords,
             ms: result.ms,
-            preview: text.replace(/\s+/g, " ").slice(0, 120)
+            preview: scoring.replace(/\s+/g, " ").slice(0, 120)
         };
         const seen = best.get(key);
-        if (!seen || seen.score < score) best.set(key, row);
+        if (!seen || (stego && !seen.stego) || seen.score < score) best.set(key, row);
     }
-    const ranked = [...best.values()].sort((a, b) => b.score - a.score || a.ms - b.ms);
+    // A payload an extractor actually recovered is an answer, not a guess: the decoder
+    // validated its own header, length or checksum. When it also carries a real word or a
+    // recognisable structure, it leads the list even if a cipher guess happens to score
+    // higher on the same carrier. Short payloads name their tool and then say one thing, so
+    // they are judged on that evidence rather than on the 55% word ratio prose needs.
+    const ranked = [...best.values()].sort((a, b) => {
+        const aHit = magicStegoFinding(a);
+        const bHit = magicStegoFinding(b);
+        if (aHit !== bHit) return aHit ? -1 : 1;
+        return b.score - a.score || a.ms - b.ms;
+    });
     // Findings first: results that read better than their input and carry some evidence of
     // being language. Below them the runners-up still earn a place — a list that stops after
     // the two operations that happened to contain a dictionary word tells the user less than
     // one that also shows what came close. Scores stay honest, so the order is still visible.
-    const findings = ranked.filter(row => row.solid && row.gain >= MAGIC_MIN_GAIN);
+    // A stego extraction is judged on its own text, not against the carrier: invisible
+    // characters leave the cover reading like English, so its gain is negative even when
+    // the payload is exactly what was hidden.
+    const findings = ranked.filter(row => magicStegoFinding(row)
+        || (row.solid && row.gain >= MAGIC_MIN_GAIN));
     const alsoRan = ranked.filter(row => !row.solid && row.gain >= MAGIC_MIN_GAIN);
     // Runners-up are worth listing only while they are close enough to be interesting; a 30
     // beside an 83 is noise with a rank number in front of it. A report/extractor is never a
@@ -12889,7 +13075,7 @@ async function runMagicNode(node, inputBytes, argValues) {
     const buffer = inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength);
     if (!inputBytes.length) return {error: "Magic needs an input", rows: []};
 
-    const candidates = magicCandidates(scope, includeSlow, key, magicImageInput(inputBytes), inputBytes.length);
+    const candidates = magicCandidates(scope, includeSlow, key, magicCarrierKind(inputBytes), inputBytes.length);
     if (!candidates.length) return {error: "No operations matched that scope", rows: []};
     node._magicKey = key;
     // Clear the last sweep before this one starts: a timeout must not leave the previous
@@ -12945,8 +13131,10 @@ async function runMagicNode(node, inputBytes, argValues) {
     // decoder that only scrambled it by a letter has a negative gain even at 90. Only a
     // result that beats its input, reads, and clears the confidence bar is an answer.
     const bestRow = ranked[0];
-    const convincing = Boolean(bestRow) && bestRow.score >= MAGIC_CONFIDENT_SCORE
-        && bestRow.reads && bestRow.solid && bestRow.gain >= MAGIC_MIN_GAIN;
+    const convincing = Boolean(bestRow) && (
+        (bestRow.score >= MAGIC_CONFIDENT_SCORE && bestRow.reads && bestRow.solid
+            && bestRow.gain >= MAGIC_MIN_GAIN)
+        || (magicStegoFinding(bestRow) && bestRow.score >= 30));
     const warning = convincing ? "" : "Nothing looks convincing: these are the closest matches";
     const response = await engine.bakeOp(best.op, best.args, buffer, {returnType: "ArrayBuffer", timeout: 30000});
     if (response?.error) return {error: response.error.displayStr || String(response.error), rows: ranked, warning};

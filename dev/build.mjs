@@ -192,8 +192,9 @@ const modules = moduleFiles.map(file => ({
 const meta = fs.readFileSync(path.join(ROOT, "dev/meta.json"), "utf8");
 const tests = JSON.parse(fs.readFileSync(path.join(ROOT, "dev/testplan.json"), "utf8"));
 const css = fs.readFileSync(path.join(ROOT, "dev/styles.css"), "utf8");
-// The Bad Apple node plays the PV from a file beside the page; the browser fetches it when the
-// first card is placed, so dev/app.js just names the path and no copy is inlined here.
+// The toy nodes play from files beside the page: the Bad Apple PV and the DOOM engine, each
+// fetched only when its card is first used, so dev/app.js just names the paths and no copy is
+// inlined here.
 const app = fs.readFileSync(path.join(ROOT, "dev/app.js"), "utf8");
 // The symbol tag vocabulary and its measurements, shared with the build scripts: the app
 // runs this exact file over a picture, dev/symbols/tags.mjs runs it over the shipped art.
@@ -251,7 +252,9 @@ for (const item of tests.tests) {
 }
 fs.writeFileSync(path.join(ASSET_DIR, "testplan.json"), JSON.stringify(tests));
 fs.copyFileSync(path.join(ROOT, "dev/badapple.webm"), path.join(ASSET_DIR, "badapple.webm"));
-const fixedAssets = ["chefworker.js", "glyphs.json", "testplan.json", "badapple.webm"]
+// The DOOM node boots this module: linuxdoom-1.10 built to WebAssembly, shareware WAD inside.
+fs.copyFileSync(path.join(ROOT, "dev/doom.wasm"), path.join(ASSET_DIR, "doom.wasm"));
+const fixedAssets = ["chefworker.js", "glyphs.json", "testplan.json", "badapple.webm", "doom.wasm"]
     .reduce((n, name) => n + fs.statSync(path.join(ASSET_DIR, name)).size, 0);
 const assetBytes = fixedAssets + testplanFixtureBytes + modules.reduce((n, m) => n + Buffer.byteLength(m.source), 0);
 console.log("assets:", (assetBytes / 1024 / 1024).toFixed(1), "MB in", modules.length, "modules");
@@ -510,7 +513,7 @@ ${css}
                     <li><b>PNG Chunks</b> reads a PNG's container the way pngcheck does: every chunk with its length and CRC, the IHDR dimensions and colour type, tEXt/zTXt/iTXt text, and anything appended after IEND.</li>
                     <li><b>PDF Scan</b> is the pdfid/pdfinfo view: header and version, object, stream and page counts, title/author strings, the risky markers (/JS, /OpenAction, /Launch, /EmbeddedFile, /Encrypt…), every %%EOF, and data appended after the last one.</li>
                     <li><b>Image Info</b> is identify: format, dimensions, bit depth, frames and metadata for PNG, JPEG, GIF, WebP and BMP.</li>
-                    <li><b>Spectrogram</b> draws audio as a frequency plot over time: scroll or pinch to zoom the time axis, hold <kbd>Shift</kbd> while scrolling to zoom the frequency band, drag the picture to move it and double-click to fit the file again. Its <b>Merge channels</b> switch folds left and right into one plot instead of giving each a lane, and the whole file leaves on the node's output wire as a PNG of the same plot.</li>
+                    <li><b>Spectrogram</b> draws audio as a frequency plot over time: upload an audio file on the card or wire one in, then scroll or pinch to zoom the time axis, hold <kbd>Shift</kbd> while scrolling to zoom the frequency band, drag the picture to move it and double-click to fit the file again. Its <b>Merge channels</b> switch folds left and right into one plot instead of giving each a lane, and the whole file leaves on the node's output wire as a PNG of the same plot.</li>
                     <li><b>Audio Levels</b> is the loudness measurement — peak, RMS, DC offset, clipping and silence.</li>
                 </ul>
                 <p>Each takes bytes on its left port and hands back one text report.</p>

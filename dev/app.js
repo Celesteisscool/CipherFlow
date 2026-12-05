@@ -586,6 +586,9 @@ function nodeInPorts(node, lookup) {
         case "badapple":
             // A toy: nothing goes in, nothing comes out. It only plays.
             return [];
+        case "doom":
+            // A game, not a step: no wire reaches it in either direction.
+            return [];
         default:
             return ["main"];
     }
@@ -605,6 +608,8 @@ function nodeOutPorts(node, lookup) {
             // The game on one wire and every legal move in it on the other.
             return ["out", "legal"];
         case "badapple":
+            return [];
+        case "doom":
             return [];
         case "note":
             return [];
@@ -1393,9 +1398,17 @@ function makeNode(type, opts = {}) {
         node.fen = Boolean(opts.fen);
     } else if (type === "spectrogram") {
         // Where the card is looking and whether the channels are folded together. The view is
-        // saved with the node; the grid it looks at is rebuilt from the wire.
+        // saved with the node; the grid it looks at is rebuilt from the wire or from the file
+        // attached to the card itself.
         node.mergeTracks = Boolean(opts.mergeTracks);
         node.spec = opts.spec ? specView(opts.spec) : null;
+        // An audio file can sit on the card, so a spectrogram is one node rather than a File
+        // node in front of a viewer. The bytes are kept the way every other attachment is.
+        node.specFileData = typeof opts.specFileData === "string" ? opts.specFileData : "";
+        node.specFileName = opts.specFileName || "";
+        node.specFileSize = Number(opts.specFileSize) || 0;
+        node.specFileMime = opts.specFileMime || "";
+        node.specFileAttached = Boolean(node.specFileData) || Boolean(opts.specFileAttached);
     }
     node._output = null;
     node._error = "";
@@ -1548,6 +1561,11 @@ function cleanNodeForSave(n) {
         fen: n.type === "chess" ? Boolean(n.fen) : undefined,
         mergeTracks: n.type === "spectrogram" ? Boolean(n.mergeTracks) : undefined,
         spec: n.type === "spectrogram" && n.spec ? {...n.spec} : undefined,
+        specFileData: n.type === "spectrogram" ? (n.specFileData || "") : undefined,
+        specFileName: n.type === "spectrogram" ? n.specFileName : undefined,
+        specFileSize: n.type === "spectrogram" ? n.specFileSize : undefined,
+        specFileMime: n.type === "spectrogram" ? n.specFileMime : undefined,
+        specFileAttached: n.type === "spectrogram" && n.specFileAttached ? true : undefined,
         gateHeld: n.type === "gate" ? String(n.gateHeld || "") : undefined,
         fullPreview: n.fullPreview ? true : undefined,
         collapsed: Boolean(n.collapsed),
@@ -1623,7 +1641,7 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
     // which keeps the wire and shows the same value.
     const wasOutput = raw.type === "output";
     const type = wasOutput ? "input" : raw.type;
-    if (!["input", "file", "pngchunks", "pdfscan", "imginfo", "spectrogram", "audiolevels", "join", "diff", "hex", "template", "math", "switch", "chess", "gate", "compact", "expand", "pick", "fork", "op", "fn", "fnin", "fnout", "symbol", "badapple", "note"].includes(type)) return null;
+    if (!["input", "file", "pngchunks", "pdfscan", "imginfo", "spectrogram", "audiolevels", "join", "diff", "hex", "template", "math", "switch", "chess", "gate", "compact", "expand", "pick", "fork", "op", "fn", "fnin", "fnout", "symbol", "badapple", "doom", "note"].includes(type)) return null;
     if (type === "op" && (!raw.op || !OPS[raw.op])) return null;
     if (type === "fn" && !raw.fnId) return null;
     // The text and file nodes were renamed once they grew a port on each side. A saved title
@@ -1678,6 +1696,11 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
             fen: Boolean(raw.fen),
             mergeTracks: Boolean(raw.mergeTracks),
             spec: raw.spec && typeof raw.spec === "object" ? raw.spec : null,
+            specFileData: typeof raw.specFileData === "string" ? raw.specFileData : "",
+            specFileName: typeof raw.specFileName === "string" ? raw.specFileName : "",
+            specFileSize: Number(raw.specFileSize) || 0,
+            specFileMime: typeof raw.specFileMime === "string" ? raw.specFileMime : "",
+            specFileAttached: Boolean(raw.specFileAttached),
             gateHeld: typeof raw.gateHeld === "string" ? raw.gateHeld : "",
             portPick: Number(raw.portPick) || 0,
             typedInputs: readTypedInputs(raw.typedInputs),
@@ -1778,6 +1801,7 @@ function saveLocalNow() {
             const payload = serializeGraph(graphToSave());
             payload.nodes = payload.nodes.map(n => {
                 if (n.type === "file") return {...n, fileData: "", fileAttached: false};
+                if (n.type === "spectrogram" && n.specFileAttached) return {...n, specFileData: "", specFileAttached: false};
                 if (n.type === "op" && n.inputFileAttached) return {...n, inputFileData: "", inputFileAttached: false};
                 return n;
             });
@@ -2010,6 +2034,7 @@ function sourceTitle(node) {
     if (node.type === "symbol") return node.title || symbolCipherName(node.symbolCipher);
     if (node.type === "chess") return node.title || "Chess";
     if (node.type === "badapple") return node.title || "Bad Apple";
+    if (node.type === "doom") return node.title || "DOOM";
     if (node.type === "gate") return node.title || "Gate";
     if (node.type === "join") return node.title || "Join";
     if (node.type === "diff") return node.title || "Diff";
@@ -2048,6 +2073,7 @@ function nodeCategoryLabel(node) {
     if (node.type === "symbol") return "Symbols";
     if (node.type === "chess") return "Chess";
     if (node.type === "badapple") return "Silly Stuff";
+    if (node.type === "doom") return "Silly Stuff";
     if (node.type === "gate") return "Gate";
     if (node.type === "join") return "Join";
     if (node.type === "diff") return "Diff";
@@ -2104,6 +2130,8 @@ function renderAllNodes() {
     scheduleEdges();
     // A removed card takes its clip with it; this also clears what a loaded graph left behind.
     paintBadAppleCards();
+    // A removed card takes its game with it, too.
+    paintDoomCards();
     kbApply();
 }
 
@@ -2197,6 +2225,8 @@ function buildNode(node) {
         body.appendChild(buildChessNode(node));
     } else if (node.type === "badapple") {
         body.appendChild(buildBadAppleNode(node));
+    } else if (node.type === "doom") {
+        body.appendChild(buildDoomNode(node));
     } else if (node.type === "note") {
         body.appendChild(buildNoteNode(node));
     } else if (node.type === "join") {
@@ -2753,6 +2783,31 @@ async function readFileToNode(node, file) {
         node._error = "";
         renderAllNodes();
         onGraphEdited(true);
+    } catch (err) {
+        toast("Could not read that file: " + err.message, "error");
+    }
+}
+
+// Attach an audio file to a Spectrogram node's own card, so it can be looked at without a
+// File node in front of it. A wire still wins while one is connected, as it does on an
+// operation's own input, and the attachment comes back when the wire is removed.
+async function readFileToSpecNode(node, file) {
+    if (file.size > 24 * 1024 * 1024) {
+        toast("That file is larger than 24 MB. The page keeps input in memory.", "error");
+        return;
+    }
+    try {
+        const buffer = await file.arrayBuffer();
+        node.specFileData = bytesToB64(new Uint8Array(buffer));
+        node.specFileAttached = true;
+        node.specFileName = file.name;
+        node.specFileSize = file.size;
+        node.specFileMime = file.type || "application/octet-stream";
+        node._sig = "";
+        node._error = "";
+        renderAllNodes();
+        onGraphEdited(true);
+        toast(`Spectrogram file: ${file.name}`);
     } catch (err) {
         toast("Could not read that file: " + err.message, "error");
     }
@@ -6279,9 +6334,13 @@ function inputSignature(node, incoming, results, opts) {
     }
     if (node.type === "spectrogram") {
         // The file and the merge switch decide the picture, so both are part of what a run
-        // depends on. The view is not: it only changes what the card shows.
+        // depends on. The view is not: it only changes what the card shows. The card's own
+        // attachment counts as its file, because with nothing wired in it is all there is.
         const a = sourceBytesForPort(incoming, node.id, "main", results);
-        return JSON.stringify(["spectrogram", Boolean(node.mergeTracks), a.sig]);
+        const own = node.specFileAttached
+            ? ["file", node.specFileName, node.specFileSize, fnvBytes(specLocalBytes(node) || new Uint8Array(0))]
+            : ["none"];
+        return JSON.stringify(["spectrogram", Boolean(node.mergeTracks), own, a.sig]);
     }
     if (node.type === "chess") {
         // The move list is the node's own text, unless a wire is feeding it one, and the game
@@ -7795,12 +7854,17 @@ async function executeGraph(nodes, edges, opts = {}) {
                 sig = sigHash(inputSignature(node, incoming, results, opts));
                 if (!force && node._sig === sig && node._output) { out = node._output; reused++; countIt = false; }
                 else if (!error) {
-                    if (main.bytes == null || !main.bytes.length) error = "Pipe an audio file into this node.";
+                    // A wire wins while it is connected; with nothing wired in, the audio file
+                    // attached to the card itself is what is analysed. The wire is read from
+                    // this run's edges rather than from the canvas, which may be showing
+                    // another graph.
+                    const bytes = incoming.get(node.id)?.has("main") ? main.bytes : specLocalBytes(node);
+                    if (!bytes || !bytes.length) error = "Upload an audio file, or pipe one into this node.";
                     else {
                         // Unpacking MP3, OGG, FLAC and the rest is the browser's work and is
                         // asynchronous, so the run waits on the analysis rather than passing a
                         // promise down the wire.
-                        const analysis = await specAnalyse(main.bytes, Boolean(node.mergeTracks));
+                        const analysis = await specAnalyse(bytes, Boolean(node.mergeTracks));
                         if (!analysis.lanes.length) error = analysis.error || "That is not audio this browser can decode.";
                         else out = await specPng(analysis);
                     }
@@ -9624,13 +9688,14 @@ const GRAPH_ITEMS = [
     {type: "math", label: "Math", icon: "math", keys: "arithmetic math calculate calculator formula expression add subtract multiply divide power modulo numbers input", about: "Evaluate an arithmetic expression over several inputs"},
     {type: "chess", label: "Chess", icon: "chess", section: "Silly Stuff", keys: "chess board moves game pgn san notation play pieces position", about: "Read a move list, or play moves on the board"},
     {type: "badapple", label: "Bad Apple", icon: "play", section: "Silly Stuff", keys: "bad apple video pv silhouette animation song play music silly meme", about: "Plays the Bad Apple!! shadow-art PV — no wires, no output, just the video"},
+    {type: "doom", label: "DOOM", icon: "play", section: "Silly Stuff", keys: "doom game play shareware fps shooter id software classic fun e1m1 knee deep in the dead", about: "Plays the DOOM shareware episode — no wires, no output, just the game"},
     {type: "switch", label: "Switch", icon: "switch", keys: "case map dictionary lookup match key value replace choose branch input", about: "Pick an output by matching the input"},
     {type: "gate", label: "Gate", icon: "play", keys: "gate break loop cycle feedback hold step release press pause iteration repeat feedback", about: "Hold a wire and let a loop run a step at a time"},
     {type: "magic", label: "Magic", icon: "wand", keys: "detect decrypt guess rank auto", about: "Rank every operation in the library for this input"},
     {type: "pngchunks", label: "PNG Chunks", icon: "file", section: "Multimedia", keys: "pngcheck png chunks crc ihdr text chunk steg metadata inspect image", about: "Validate a PNG's chunks, CRCs, dimensions and text"},
     {type: "pdfscan", label: "PDF Scan", icon: "doc", section: "Multimedia", keys: "pdfid pdfinfo pdf objects streams javascript embedded scan document steg hidden", about: "Count a PDF's objects, pages and risky features"},
     {type: "imginfo", label: "Image Info", icon: "search", section: "Multimedia", keys: "identify image dimensions format exif jpeg gif webp bmp png metadata steg", about: "Report an image's format, size, depth and metadata"},
-    {type: "spectrogram", label: "Spectrogram", icon: "wave", section: "Multimedia", keys: "audio spectrogram sound spectrum frequencies fft sonogram waterfall zoom pan drag merge mix channels stereo left right wav mp3 ogg flac m4a aac webm multimedia", about: "See audio's frequencies, zoom in, and merge left and right"},
+    {type: "spectrogram", label: "Spectrogram", icon: "wave", section: "Multimedia", keys: "audio spectrogram sound spectrum frequencies fft sonogram waterfall zoom pan drag upload file attach merge mix channels stereo left right wav mp3 ogg flac m4a aac webm multimedia", about: "Upload audio, see its frequencies, zoom in, and merge left and right"},
     {type: "audiolevels", label: "Audio Levels", icon: "wave", section: "Multimedia", keys: "audio levels peak rms loudness dbfs clipping silence dc offset crest dynamics steg samples wav mp3 ogg flac m4a", about: "Measure an audio file's peak, RMS, DC offset, clipping and silence"}
 ];
 // Split once: each section draws its own tools, and the audits are appended to the
@@ -10706,6 +10771,7 @@ function createGraphNode(type) {
     if (type === "switch") return makeNode("switch", {title: "Switch"});
     if (type === "chess") return makeNode("chess", {title: "Chess"});
     if (type === "badapple") return makeNode("badapple", {title: "Bad Apple"});
+    if (type === "doom") return makeNode("doom", {title: "DOOM"});
     if (type === "note") return makeNode("note", {title: "Note"});
     if (type === "gate") return makeNode("gate", {title: "Gate"});
     if (["compact", "expand", "pick", "fork", "pngchunks", "pdfscan", "imginfo",
@@ -10748,7 +10814,8 @@ const GRAPH_NODE_SIZES = {
     diff: [360, 260], hex: [400, 320], template: [340, 240], math: [340, 240],
     switch: [360, 260], gate: [310, 170], compact: [340, 250], expand: [340, 250],
     fork: [310, 170], pick: [310, 160], fn: [310, 190], fnin: [340, 300],
-    fnout: [340, 190], symbol: [380, 380], badapple: [330, 220], chess: [380, 430],
+    fnout: [340, 190], symbol: [380, 380], badapple: [330, 220], doom: [520, 420],
+    chess: [380, 430],
     magic: [360, 240], pngchunks: [340, 240], pdfscan: [340, 240], imginfo: [340, 240],
     spectrogram: [430, 380], audiolevels: [400, 260]
 };
@@ -11352,6 +11419,7 @@ function shareableGraph() {
     const strip = node => {
         if (!node || typeof node !== "object") return;
         if (node.fileAttached || node.fileData) { node.fileData = ""; node.fileAttached = false; stripped++; }
+        if (node.specFileAttached || node.specFileData) { node.specFileData = ""; node.specFileAttached = false; stripped++; }
         if (Array.isArray(node.ports)) {
             for (const port of node.ports) {
                 if (port && typeof port === "object" && port.sampleFileData) {
@@ -14675,6 +14743,7 @@ function previewTextSelected() {
 function bindGlobalEvents() {
     bindCanvasEvents(stage, nodesLayer);
     bindKeyboardNodeNav();
+    bindDoomKeys();
 
     stage.addEventListener("dragover", ev => {
         if (ev.dataTransfer?.types?.includes("Files")) {
@@ -16729,6 +16798,26 @@ function specWireBytes(node, port) {
     return nodeOutputBytes(source);
 }
 
+// The bytes of the card's own attachment, decoded once and kept until the saved base64 is
+// replaced. The picture repaints on every drag and wheel tick, so decoding the file on each
+// one would make a large attachment unusable.
+function specLocalBytes(node) {
+    if (!node.specFileAttached) return null;
+    if (node._specFileBytes && node._specFileBytes.data === node.specFileData) return node._specFileBytes.bytes;
+    try {
+        const bytes = b64ToBytes(node.specFileData || "");
+        node._specFileBytes = {data: node.specFileData, bytes};
+        return bytes;
+    } catch (_) { return null; }
+}
+
+// What the card is analysing: the wire wins while it is connected, exactly as an operation's
+// own input does; with nothing wired in, the audio file attached to the card is used.
+function specSourceBytes(node) {
+    if (edgeInto(node.id, "main")) return specWireBytes(node, "main");
+    return specLocalBytes(node);
+}
+
 // A window onto the grid, as fractions of the file (x) and of the band (y). Whatever a save
 // or a hand-edited file carries is read back into a sane window here.
 function specView(raw) {
@@ -16865,7 +16954,7 @@ async function specPng(analysis) {
 function buildSpectrogramNode(node) {
     const wrap = document.createElement("div");
     wrap.className = "spec-node";
-    wrap.appendChild(fnNote("Audio in — WAV, MP3, OGG, FLAC, M4A, anything the browser plays. Wheel or two fingers zoom the time axis, shift+wheel the band, drag moves the picture, double-click fits the file again."));
+    wrap.appendChild(fnNote("Audio in — upload a file on the card or wire one in (WAV, MP3, OGG, FLAC, M4A, anything the browser plays). Wheel or two fingers zoom the time axis, shift+wheel the band, drag moves the picture, double-click fits the file again."));
     for (const [port, label, hint] of [["main", "Audio", "An audio file to analyse"]]) {
         const edge = edgeInto(node.id, port);
         const row = document.createElement("div");
@@ -16875,6 +16964,81 @@ function buildSpectrogramNode(node) {
             <span class="port-label">${edge ? chipHtml(nodeById(edge.from), edge) : ""}</span>`;
         bindInputPort($(".port.in", row), node.id, port);
         wrap.appendChild(row);
+    }
+    // The card carries its own audio when nothing is wired in: one button opens the picker,
+    // and once a file is attached the same button shows its name and size and can clear it.
+    // With a wire connected the row is hidden, because the wire is what is being analysed.
+    if (!edgeInto(node.id, "main")) {
+        const fileRow = document.createElement("div");
+        fileRow.className = "op-file-field spec-file-row";
+        // A saved or shared graph can carry the name without the bytes. The button then says
+        // what is expected and asks for it again, the way an operation's input file does.
+        const known = node.specFileAttached || Boolean(node.specFileName);
+        const upload = document.createElement("button");
+        upload.type = "button";
+        upload.className = node.specFileAttached ? "op-file-upload" : known ? "op-file-upload missing" : "op-file-btn";
+        upload.title = node.specFileAttached
+            ? "Replace the audio file attached to this node"
+            : known
+                ? `${node.specFileName} (${formatBytes(node.specFileSize || 0)} expected) — attach it again`
+                : "Attach an audio file to this node";
+        const icon = document.createElement("span");
+        icon.className = "op-file-upload-icon";
+        icon.innerHTML = iconFill("file");
+        upload.appendChild(icon);
+        if (known) {
+            const name = document.createElement("span");
+            name.className = "op-file-upload-name";
+            name.textContent = node.specFileName || "Audio file";
+            const size = document.createElement("span");
+            size.className = "bytes";
+            size.textContent = node.specFileAttached
+                ? formatBytes(node.specFileSize || 0)
+                : formatBytes(node.specFileSize || 0) + " expected";
+            upload.append(name, size);
+        } else {
+            const label = document.createElement("span");
+            label.textContent = "Upload audio";
+            upload.appendChild(label);
+        }
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac,.webm,.opus";
+        fileInput.hidden = true;
+        upload.addEventListener("click", ev => {
+            ev.stopPropagation();
+            fileInput.click();
+        });
+        fileInput.addEventListener("change", () => {
+            const file = fileInput.files?.[0];
+            fileInput.value = "";
+            if (file) readFileToSpecNode(node, file);
+        });
+        fileRow.appendChild(upload);
+        if (known) {
+            const clear = document.createElement("button");
+            clear.type = "button";
+            clear.className = "op-file-clear";
+            clear.title = "Remove the attached audio file";
+            clear.setAttribute("aria-label", clear.title);
+            clear.innerHTML = iconFill("x");
+            clear.addEventListener("click", ev => {
+                ev.stopPropagation();
+                node.specFileData = "";
+                node.specFileAttached = false;
+                node.specFileName = "";
+                node.specFileSize = 0;
+                node.specFileMime = "";
+                node._sig = "";
+                node._output = null;
+                node._error = "";
+                renderAllNodes();
+                onGraphEdited(true);
+            });
+            fileRow.appendChild(clear);
+        }
+        wrap.appendChild(fileRow);
+        wrap.appendChild(fileInput);
     }
     const canvas = document.createElement("canvas");
     canvas.className = "spec-canvas";
@@ -16909,7 +17073,7 @@ function buildSpectrogramNode(node) {
     let lastW = 0;
     let lastH = 0;
     const paint = () => {
-        const bytes = specWireBytes(node, "main");
+        const bytes = specSourceBytes(node);
         const merge = Boolean(node.mergeTracks);
         const memo = specCached(bytes, merge);
         const analysis = memo.analysis;
@@ -16934,7 +17098,7 @@ function buildSpectrogramNode(node) {
             const reading = Boolean(bytes && bytes.length) && !analysis;
             ctx.fillStyle = "rgba(255,255,255,0.55)";
             ctx.font = "10px system-ui, sans-serif";
-            ctx.fillText(analysis && analysis.error ? analysis.error : reading ? "Reading the file…" : "Pipe an audio file in", 8, 22);
+            ctx.fillText(analysis && analysis.error ? analysis.error : reading ? "Reading the file…" : "Upload an audio file, or pipe one in", 8, 22);
             readout.textContent = analysis && analysis.error ? "" : reading ? "reading" : "no audio yet";
             note.textContent = "";
             if (reading && pendingKey !== memo.key) {
@@ -17735,6 +17899,449 @@ function buildBadAppleNode(node) {
     // The card is rebuilt on every graph change, so it paints itself from the element that may
     // already be playing rather than from state kept on the card.
     requestAnimationFrame(paintBadAppleCards);
+    return wrap;
+}
+
+/* ================================================================ DOOM node
+ * The Silly Stuff toy: id Software's shareware DOOM — Episode 1, "Knee-Deep in the Dead" — in a card
+ * with no wires at all. The engine is linuxdoom-1.10 built to WebAssembly with the shareware
+ * WAD embedded, so the whole game is one file beside the page (dev/build.mjs copies
+ * dev/doom.wasm into assets/). It is fetched the first time a card is started, which keeps a
+ * graph that never plays Doom from downloading five megabytes of 1993.
+ *
+ * The module imports a tiny host interface — a memory, a clock, a frame pointer, mixed PCM,
+ * and log/exit hooks — and exports main / doom_loop_step / add_browser_event. The game loop
+ * itself runs inside WebAssembly, so this card is a canvas, an audio queue and a key map.
+ * DOOM is GPL-2.0; the shareware WAD may be copied and shared. See NOTICE.
+ */
+const DOOM_BINARY = "assets/doom.wasm";
+const DOOM_WIDTH = 640;   // Doom renders 320x200; this port presents it at 2x.
+const DOOM_HEIGHT = 400;
+const DOOM_FRAME_BYTES = DOOM_WIDTH * DOOM_HEIGHT * 4;   // RGBA8888
+const DOOM_MEMORY_PAGES = 104;   // the guest's declared minimum, sound tables included
+const DOOM_SAMPLE_RATE = 11025;  // 16-bit stereo PCM, one block per Doom tic
+const DOOM_VOLUME = 0.5;
+const DOOM_LOG_LINES = 12;
+
+// Physical key -> Doom keycode (doomdef.h). Tab is deliberately absent: it is the one key
+// that leaves the game without the mouse.
+const DOOM_KEYS = {
+    ArrowLeft: 0xac, ArrowRight: 0xae, ArrowUp: 0xad, ArrowDown: 0xaf,
+    ControlLeft: 0x9d, ControlRight: 0x9d, Space: 32,
+    ShiftLeft: 0xb6, ShiftRight: 0xb6, AltLeft: 0xb8, AltRight: 0xb8,
+    Comma: 44, Period: 46, Enter: 13, NumpadEnter: 13, Escape: 27,
+    Backspace: 127, KeyY: 121, KeyN: 110,
+    Digit1: 49, Digit2: 50, Digit3: 51, Digit4: 52, Digit5: 53, Digit6: 54, Digit7: 55
+};
+
+// One module, one game. Compiling the file takes a moment and two cartridges would be two
+// soundtracks, so the card that starts last takes the engine and the old one stops.
+// `screens` keeps each card's canvas across the repaints that rebuild the cards, so a
+// running game keeps painting into the same element instead of losing it.
+const doom = {module: null, loading: null, game: null, screens: new Map()};
+const doomHeld = new Set();
+
+function doomCardFor(node) {
+    let canvas = doom.screens.get(node.id);
+    if (canvas) return canvas;
+    canvas = document.createElement("canvas");
+    canvas.className = "doom-screen";
+    canvas.width = DOOM_WIDTH;
+    canvas.height = DOOM_HEIGHT;
+    canvas.tabIndex = 0;
+    canvas.dataset.doomScreen = "";
+    canvas.setAttribute("role", "application");
+    canvas.setAttribute("aria-label", "DOOM — click the screen to play");
+    canvas.addEventListener("blur", releaseDoomKeys);
+    // Clicking the picture takes the keyboard, and the click must not also pick up the card.
+    canvas.addEventListener("pointerdown", ev => {
+        ev.stopPropagation();
+        canvas.focus({preventScroll: true});
+    });
+    doom.screens.set(node.id, canvas);
+    return canvas;
+}
+
+// The file is big, so it is fetched and compiled once and every later boot reuses the module.
+function doomModule() {
+    if (doom.module) return Promise.resolve(doom.module);
+    if (doom.loading) return doom.loading;
+    doom.loading = fetch(DOOM_BINARY)
+        .then(res => {
+            if (!res.ok) throw new Error(`the engine returned HTTP ${res.status}`);
+            return res.arrayBuffer();
+        })
+        .then(bytes => WebAssembly.compile(bytes))
+        .then(module => { doom.module = module; return module; })
+        .catch(err => { doom.loading = null; throw err; });
+    return doom.loading;
+}
+
+// Doom's chatter is kept on the game instead of the console: with the 1.9 shareware WAD the
+// 1.10 engine refuses to replay its own attract-mode demos and says so several times a
+// second, which would flood a real console.
+function doomLog(game, text) {
+    const line = String(text).replace(/\s+$/, "");
+    if (!line) return;
+    game.log.push(line);
+    if (game.log.length > DOOM_LOG_LINES) game.log.shift();
+}
+
+function doomImports(game, memory) {
+    const text = (ptr, len) => {
+        try { return new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, len)); }
+        catch (_) { return ""; }
+    };
+    return {
+        env: {memory},
+        js: {
+            // Doom's only time source. The port paces its own 35 Hz tics against it.
+            js_milliseconds_since_start: () => (performance.now() - game.startedAt) | 0,
+            js_draw_screen: ptr => {
+                const ctx = game.ctx || (game.ctx = game.canvas.getContext("2d"));
+                if (!ctx) return;
+                try {
+                    // A fresh view per frame: growing guest memory detaches the old ones.
+                    const pixels = new Uint8ClampedArray(memory.buffer, ptr, DOOM_FRAME_BYTES);
+                    ctx.putImageData(new ImageData(pixels, DOOM_WIDTH, DOOM_HEIGHT), 0, 0);
+                    game.frames++;
+                } catch (_) { /* a frame we cannot show is not worth stopping for */ }
+            },
+            js_submit_sound: (ptr, frames) => {
+                if (frames <= 0) return;
+                try {
+                    doomPlayPcm(game, new Int16Array(memory.buffer, ptr, frames * 2));
+                } catch (_) { /* silence beats a crash */ }
+            },
+            js_console_log: (ptr, len) => doomLog(game, text(ptr, len)),
+            js_stdout: (ptr, len) => doomLog(game, text(ptr, len)),
+            js_stderr: (ptr, len) => doomLog(game, text(ptr, len)),
+            // Doom's exit() (quit or I_Error) lands here; the guest traps right after, and
+            // the loop below reports that as a clean stop rather than a crash.
+            js_exit: code => { game.exited = code; }
+        }
+    };
+}
+
+function doomAudioOpen(game) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    try {
+        const ctx = new Ctx();
+        const gain = ctx.createGain();
+        gain.gain.value = DOOM_VOLUME;
+        gain.connect(ctx.destination);
+        // Start is a click, which is the gesture a browser needs before audio may play.
+        ctx.resume().catch(() => {});
+        return {ctx, gain, at: 0};
+    } catch (_) {
+        return null;   // a picture without sound is still Doom
+    }
+}
+
+function doomAudioClose(game) {
+    if (!game.audio) return;
+    try { game.audio.ctx.close(); } catch (_) { /* already closed */ }
+    game.audio = null;
+}
+
+// The guest hands over one block of mixed 16-bit stereo PCM per tic. Each becomes a short
+// buffer queued after the last, so the 35 blocks a second arrive back to back.
+function doomPlayPcm(game, pcm) {
+    const audio = game.audio;
+    if (!audio || game.muted) return;
+    const {ctx, gain} = audio;
+    if (ctx.state !== "running") return;
+    const frames = pcm.length >> 1;
+    if (!frames) return;
+    const buffer = ctx.createBuffer(2, frames, DOOM_SAMPLE_RATE);
+    const left = buffer.getChannelData(0);
+    const right = buffer.getChannelData(1);
+    for (let i = 0; i < frames; i++) {
+        left[i] = pcm[i * 2] / 32768;
+        right[i] = pcm[i * 2 + 1] / 32768;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gain);
+    // If the queue ran dry, start now instead of stacking silence; if it ran far ahead
+    // (after a stall), drop the backlog so the sound stays with the picture.
+    const now = ctx.currentTime;
+    if (audio.at < now + 0.02 || audio.at > now + 0.5) audio.at = now + 0.05;
+    source.start(audio.at);
+    audio.at += frames / DOOM_SAMPLE_RATE;
+    source.addEventListener("ended", () => { try { source.disconnect(); } catch (_) { /* gone */ } });
+}
+
+async function startDoom(node) {
+    const current = doom.game;
+    if (current) {
+        // Already this card's game: the button means pause, not boot a second copy.
+        if (current.nodeId === node.id && (current.state === "running" || current.state === "paused")) return;
+        stopDoom();
+    }
+    const game = {
+        nodeId: node.id,
+        state: "loading",
+        canvas: doomCardFor(node),
+        ctx: null,
+        exports: null,
+        memory: null,
+        audio: null,
+        raf: 0,
+        exited: null,
+        frames: 0,
+        startedAt: performance.now(),
+        muted: false,
+        log: [],
+        message: ""
+    };
+    doom.game = game;
+    paintDoomCards();
+    try {
+        const module = await doomModule();
+        // The card may have been deleted, or another one started, while the file arrived.
+        if (doom.game !== game) return;
+        const memory = new WebAssembly.Memory({initial: DOOM_MEMORY_PAGES});
+        // With a compiled Module, instantiate resolves to the instance itself.
+        const instance = await WebAssembly.instantiate(module, doomImports(game, memory));
+        if (doom.game !== game) return;
+        game.memory = memory;
+        game.exports = instance.exports;
+        game.ctx = game.canvas.getContext("2d");
+        game.startedAt = performance.now();
+        game.audio = doomAudioOpen(game);
+        instance.exports.main(0, 0);
+        game.state = "running";
+        game.raf = requestAnimationFrame(doomTick);
+        game.canvas.focus({preventScroll: true});
+    } catch (err) {
+        if (doom.game !== game) return;
+        game.state = "failed";
+        game.message = String(err?.message || err);
+        paintDoomCards();
+        toast("DOOM could not start: " + game.message, "error");
+        return;
+    }
+    paintDoomCards();
+}
+
+function doomTick() {
+    const game = doom.game;
+    if (!game || game.state !== "running") return;
+    try {
+        game.exports.doom_loop_step();
+    } catch (err) {
+        // After its exit() the guest traps; js_exit has already recorded why.
+        if (game.exited === null) {
+            game.state = "failed";
+            game.message = String(err?.message || err);
+            doomAudioClose(game);
+            releaseDoomKeys();
+            paintDoomCards();
+            return;
+        }
+    }
+    if (game.exited !== null) {
+        game.state = "exited";
+        doomAudioClose(game);
+        releaseDoomKeys();
+        paintDoomCards();
+        return;
+    }
+    game.raf = requestAnimationFrame(doomTick);
+}
+
+function pauseDoom(game) {
+    if (!game || game.state !== "running") return;
+    game.state = "paused";
+    if (game.raf) cancelAnimationFrame(game.raf);
+    game.raf = 0;
+    // Let go of every key first: resuming with a movement key still down would walk.
+    releaseDoomKeys();
+    if (game.audio) game.audio.ctx.suspend().catch(() => {});
+}
+
+function resumeDoom(game) {
+    if (!game || game.state !== "paused") return;
+    game.state = "running";
+    if (game.audio) {
+        game.audio.at = 0;
+        game.audio.ctx.resume().catch(() => {});
+    }
+    game.raf = requestAnimationFrame(doomTick);
+}
+
+function stopDoom() {
+    const game = doom.game;
+    doom.game = null;
+    releaseDoomKeys();
+    if (!game) return;
+    if (game.raf) cancelAnimationFrame(game.raf);
+    game.raf = 0;
+    doomAudioClose(game);
+    game.exports = null;
+    game.memory = null;
+    game.state = "idle";
+}
+
+function doomKeyCode(ev) {
+    if (Object.prototype.hasOwnProperty.call(DOOM_KEYS, ev.code)) return DOOM_KEYS[ev.code];
+    // Letters, digits and punctuation are their own ASCII codes in Doom's key space.
+    if (typeof ev.key === "string" && ev.key.length === 1) return ev.key.charCodeAt(0);
+    return null;
+}
+
+function releaseDoomKeys() {
+    const game = doom.game;
+    if (game && game.exports) {
+        for (const code of doomHeld) {
+            try { game.exports.add_browser_event(1, code); } catch (_) { /* engine gone */ }
+        }
+    }
+    doomHeld.clear();
+}
+
+function bindDoomKeys() {
+    const playing = () => {
+        const game = doom.game;
+        if (!game || game.state !== "running") return null;
+        const el = document.activeElement;
+        return el && el.dataset && el.dataset.doomScreen !== undefined ? game : null;
+    };
+    // Capture on the window, ahead of the editor's own document-level shortcuts: while the
+    // game has the keyboard, an arrow moves the marine instead of panning the canvas.
+    window.addEventListener("keydown", ev => {
+        const game = playing();
+        if (!game) return;
+        if (ev.key === "Tab") return;   // the way out without the mouse
+        ev.preventDefault();
+        ev.stopPropagation();
+        const code = doomKeyCode(ev);
+        if (code === null || ev.repeat) return;
+        doomHeld.add(code);
+        try { game.exports.add_browser_event(0, code); } catch (_) { /* engine gone */ }
+    }, true);
+    window.addEventListener("keyup", ev => {
+        const game = doom.game;
+        if (!game || !game.exports) return;
+        const code = doomKeyCode(ev);
+        if (code === null) return;
+        if (ev.key !== "Tab") { ev.preventDefault(); ev.stopPropagation(); }
+        // A release is forwarded even if focus has already moved away, so nothing sticks.
+        if (doomHeld.delete(code)) {
+            try { game.exports.add_browser_event(1, code); } catch (_) { /* engine gone */ }
+        }
+    }, true);
+    window.addEventListener("blur", releaseDoomKeys);
+}
+
+function doomStatusText(state) {
+    if (state === "loading") return "Loading engine…";
+    if (state === "running") return "Playing · click the screen";
+    if (state === "paused") return "Paused";
+    if (state === "exited") return "DOOM quit — play again";
+    if (state === "failed") return "The engine did not start";
+    return "Shareware · Episode 1";
+}
+
+function paintDoomCards() {
+    const game = doom.game;
+    // Deleting a node must not leave its game running: the card is the only handle on it.
+    if (game && !nodeById(game.nodeId)) stopDoom();
+    for (const id of [...doom.screens.keys()]) if (!nodeById(id)) doom.screens.delete(id);
+    for (const card of document.querySelectorAll(".doom-node")) {
+        const node = nodeById(Number(card.dataset.node));
+        const own = game && node && game.nodeId === node.id ? game : null;
+        const state = own ? own.state : "idle";
+        // A collapsed card hides its canvas; a game nobody can see should stop playing.
+        if (own && state === "running" && node.collapsed) pauseDoom(own);
+        const shown = own ? own.state : "idle";
+        card.classList.toggle("playing", shown === "running");
+        const play = card.querySelector("[data-doom-play]");
+        if (play) {
+            play.disabled = shown === "loading";
+            play.textContent = shown === "running" ? "Pause"
+                : shown === "paused" ? "Resume"
+                    : shown === "loading" ? "Loading…"
+                        : shown === "failed" ? "Try again"
+                            : shown === "exited" ? "Play again"
+                                : "Start";
+        }
+        const mute = card.querySelector("[data-doom-mute]");
+        if (mute) {
+            const muted = Boolean(own && own.muted);
+            mute.disabled = !own || shown !== "running";
+            mute.textContent = muted ? "Sound off" : "Sound on";
+            mute.setAttribute("aria-pressed", muted ? "true" : "false");
+        }
+        const status = card.querySelector("[data-doom-state]");
+        if (status) status.textContent = doomStatusText(shown);
+        const idle = card.querySelector("[data-doom-idle]");
+        if (idle) {
+            idle.hidden = shown !== "idle" && shown !== "loading" && shown !== "failed";
+            const note = idle.querySelector("[data-doom-idle-note]");
+            if (note) {
+                note.textContent = shown === "failed" ? `Could not start: ${own.message}`
+                    : shown === "loading" ? "loading the engine…"
+                        : "shareware · press Start";
+            }
+        }
+    }
+}
+
+function buildDoomNode(node) {
+    const wrap = document.createElement("div");
+    wrap.className = "doom-node";
+    wrap.dataset.node = String(node.id);
+    wrap.innerHTML = `
+        <div class="doom-head">
+            <span class="doom-title">DOOM</span>
+            <span class="doom-state" data-doom-state>Shareware · Episode 1</span>
+        </div>
+        <div class="doom-row">
+            <button type="button" class="doom-btn doom-play" data-doom-play>Start</button>
+            <button type="button" class="doom-btn" data-doom-mute aria-pressed="false" disabled>Sound on</button>
+        </div>
+        <div class="doom-keys">Click the screen · arrows move · Ctrl fire · Space use · Shift run · Esc menu</div>
+    `;
+    const box = document.createElement("div");
+    box.className = "doom-screen-box";
+    // The same canvas element across repaints, so a game in progress keeps its picture.
+    box.appendChild(doomCardFor(node));
+    box.insertAdjacentHTML("beforeend", `
+        <div class="doom-idle" data-doom-idle>
+            <span class="doom-logo" aria-hidden="true">DOOM</span>
+            <span class="doom-idle-note" data-doom-idle-note>shareware · press Start</span>
+        </div>`);
+    wrap.insertBefore(box, wrap.querySelector(".doom-row"));
+    wrap.querySelector("[data-doom-play]").addEventListener("click", () => {
+        const game = doom.game;
+        if (game && game.nodeId === node.id && game.state === "running") {
+            pauseDoom(game);
+            paintDoomCards();
+            return;
+        }
+        if (game && game.nodeId === node.id && game.state === "paused") {
+            resumeDoom(game);
+            paintDoomCards();
+            return;
+        }
+        startDoom(node);
+    });
+    wrap.querySelector("[data-doom-mute]").addEventListener("click", () => {
+        const game = doom.game;
+        if (!game || game.nodeId !== node.id) return;
+        game.muted = !game.muted;
+        if (game.audio) {
+            game.audio.gain.gain.value = game.muted ? 0 : DOOM_VOLUME;
+            if (!game.muted) game.audio.at = 0;
+        }
+        paintDoomCards();
+    });
+    // The card is rebuilt on every graph change, so it paints itself from the game that may
+    // already be running rather than from state kept on the card.
+    requestAnimationFrame(paintDoomCards);
     return wrap;
 }
 

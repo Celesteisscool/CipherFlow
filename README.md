@@ -6,8 +6,8 @@ steganography decoders, the symbol art — runs locally in web workers. Nothing 
 
 The app is `index.html` plus an `assets/` folder. The page carries the shell, the editor and
 the operation catalogue; the CyberChef worker, its operation modules, the symbol alphabets,
-the test plan and the Bad Apple video are fetched from `assets/` the first time a feature
-needs them, then cached by the browser. There is nothing to install and no CDN, and once
+the test plan, the Bad Apple video and the DOOM engine are fetched from `assets/` the first
+time a feature needs them, then cached by the browser. There is nothing to install and no CDN, and once
 those files are cached the app works offline.
 
 **Live site:** <https://celesteisscool.github.io/CipherFlow/>
@@ -39,6 +39,8 @@ those files are cached the app works offline.
   the flask button.
 - **Examples.** Ready-made graphs for Base64, Morse, JWTs, AES, symbol alphabets and a
   steganography gallery with carriers from the tools above.
+- **DOOM in Silly Stuff.** The shareware DOOM (Episode 1) runs in a card of its own: click the screen
+  and play. Nothing is wired in or out — it is there for the fun of it.
 
 The **?** in the node list opens the full reference, and a seven-step tour walks through the
 canvas the first time the page is opened.
@@ -66,15 +68,16 @@ keep working notes out of the tree.
 The shell is **2.5 MB** (0.80 MB Brotli). `assets/` is about **70 MB** in total, but it is not
 one download: the worker is 6.0 MB, the 25 operation modules are about 30.8 MB combined (only
 the modules a recipe names are fetched), the symbol art is 25.8 MB (only when a symbol alphabet
-is opened), the test plan is 2.5 MB (only when the lab is opened) and the Bad Apple video is
-4.7 MB (only when that node is placed). GitHub Pages serves all of it compressed, so the first
+is opened), the test plan is 2.5 MB (only when the lab is opened), the Bad Apple video is
+4.7 MB (only when that node is placed) and the DOOM engine is 5.4 MB (only when that node is
+started). GitHub Pages serves all of it compressed, so the first
 use of each feature pays for its file once; after that it is cached and runs offline.
 
 ## Repository layout
 
 ```
 index.html            the app shell (deployed with assets/)
-assets/               worker, operation modules, glyph art, test plan, Bad Apple PV
+assets/               worker, operation modules, glyph art, test plan, Bad Apple PV, DOOM engine
 dev/app.js            UI source: canvas, nodes, wiring, run loop
 dev/styles.css        UI source: styles
 dev/dcode/            recreated dCode/CacheSleuth operations (payload + runtime + ops)

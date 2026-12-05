@@ -31,6 +31,16 @@ jpeg-js decoder
 pngjs
   MIT License. Used by the CyberChef build and the steganography self-test.
 
+DOOM (shareware), WebAssembly build
+  The DOOM engine is id Software's linuxdoom-1.10, released under the GNU
+  General Public License version 2. assets/doom.wasm is the prebuilt guest from
+  wasmi-labs/wasmi-doom, which builds diekmann/wasm-fizzbuzz's WebAssembly port
+  of that source and adds the original 8-channel software sound mixer; the
+  binary is unmodified. See LICENSES/GPL-2.0.txt.
+  Game data: the DOOM shareware episode (DOOM1.WAD) is embedded in that binary.
+  id Software permits free copies of the shareware release; see
+  LICENSES/DOOM1-SHAREWARE.txt.
+
 Blowfish reference tables
   Constants from Bruce Schneier's public-domain Blowfish reference
   implementation, in dev/stego/blowfish-tables.js.

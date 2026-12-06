@@ -470,6 +470,16 @@
     "check": "PASS"
   },
   {
+    "slug": "bookshelfsymbol7",
+    "name": "Bookshelf Symbol 7 Font",
+    "source": "dcode",
+    "status": "ready",
+    "glyphs": 68,
+    "uniqueFiles": 68,
+    "dcode": 0,
+    "check": "PASS"
+  },
+  {
     "slug": "borg",
     "name": "Borg",
     "source": "cachesleuth",
@@ -776,6 +786,16 @@
     "status": "ready",
     "glyphs": 92,
     "uniqueFiles": 92,
+    "dcode": 0,
+    "check": "PASS"
+  },
+  {
+    "slug": "coptic",
+    "name": "Coptic Alphabet",
+    "source": "dcode",
+    "status": "ready",
+    "glyphs": 35,
+    "uniqueFiles": 35,
     "dcode": 0,
     "check": "PASS"
   },
@@ -1127,6 +1147,16 @@
     "glyphs": 36,
     "uniqueFiles": 36,
     "dcode": 91,
+    "check": "PASS"
+  },
+  {
+    "slug": "enderwalk",
+    "name": "Enderwalk Language",
+    "source": "dcode",
+    "status": "ready",
+    "glyphs": 26,
+    "uniqueFiles": 26,
+    "dcode": 0,
     "check": "PASS"
   },
   {
@@ -2306,6 +2336,16 @@
     "status": "ready",
     "glyphs": 39,
     "uniqueFiles": 39,
+    "dcode": 0,
+    "check": "PASS"
+  },
+  {
+    "slug": "barbier",
+    "name": "Night Writing (Barbier)",
+    "source": "dcode",
+    "status": "ready",
+    "glyphs": 36,
+    "uniqueFiles": 36,
     "dcode": 0,
     "check": "PASS"
   },

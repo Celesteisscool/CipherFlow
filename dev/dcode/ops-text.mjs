@@ -1,8 +1,9 @@
 /* dCode text ciphers ------------------------------------------------------------
  * Ragbaby, Grandpre, Collon, Bazeries, homophonic substitution, triliteral,
- * slidefair, Swagman, Ubchi, route transposition, three-square, trifid and Pollux,
- * recreated from the published descriptions on dcode.fr (the site's code is not
- * embedded or fetched).
+ * slidefair, Swagman, Ubchi, route transposition, three-square, trifid, Pollux,
+ * ASCII shift, K6, K7, the Trithemius Ave Maria, Base100, keyboard change and
+ * keyboard shift, recreated from the published descriptions on dcode.fr (the
+ * site's code is not embedded or fetched).
  *
  * Known-answer vectors come from the worked examples on the dCode pages. Where a
  * page's example depends on a random choice (homophonic substitutes, the random
@@ -17,6 +18,7 @@ const POLYGRAMMIC = "dCode · Polygrammic";
 
 const GRANDPRE_GRID = "VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY";
 const SWAGMAN_KEY = "1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1";
+const K_VARIANTS = ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"];
 
 export const ops = [
     /* ---------------------------------------------------------------- Ragbaby */
@@ -319,6 +321,142 @@ export const ops = [
             {name: "Character pools", type: "option", value: ["Alphanumeric pools", "Numeric pools"]}
         ],
         run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), true)
+    },
+    {
+        name: "ASCII Shift Encode",
+        group: SUBSTITUTION,
+        description: "ASCII shift: every ASCII character (codes 0-127) is moved by a fixed offset, circularly, so a code past 127 returns to 0 and a negative offset moves backwards. Characters above 127 pass through unchanged.",
+        args: [
+            {name: "Shift", type: "number", value: 1}
+        ],
+        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), false)
+    },
+    {
+        name: "ASCII Shift Decode",
+        group: SUBSTITUTION,
+        description: "Inverse ASCII shift: the same circular shift is applied with the offset negated, so decoding uses the offset that produced the ciphertext.",
+        args: [
+            {name: "Shift", type: "number", value: 1}
+        ],
+        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), true)
+    },
+    {
+        name: "K6 Code Encode",
+        group: SUBSTITUTION,
+        description: "K6 code: writes each letter as a number on a scale anchored at K=6. Choose one of the four published variants: increasing or decreasing, wrapped to 1-26 or allowed to run through zero into negative numbers. The separator joins the numbers and Leading zeros pads one-digit positive values.",
+        args: [
+            {name: "Variant", type: "option", value: K_VARIANTS},
+            {name: "Separator", type: "string", value: " "},
+            {name: "Leading zeros", type: "option", value: ["No", "Yes"]}
+        ],
+        run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+    },
+    {
+        name: "K6 Code Decode",
+        group: SUBSTITUTION,
+        description: "Inverse K6 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
+        args: [
+            {name: "Variant", type: "option", value: K_VARIANTS},
+            {name: "Separator", type: "string", value: " "},
+            {name: "Leading zeros", type: "option", value: ["No", "Yes"]}
+        ],
+        run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+    },
+    {
+        name: "K7 Code Encode",
+        group: SUBSTITUTION,
+        description: "K7 code: the K6 scale moved one step, anchored at K=7, with the same four published variants. The separator joins the numbers and Leading zeros pads one-digit positive values.",
+        args: [
+            {name: "Variant", type: "option", value: K_VARIANTS},
+            {name: "Separator", type: "string", value: " "},
+            {name: "Leading zeros", type: "option", value: ["No", "Yes"]}
+        ],
+        run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+    },
+    {
+        name: "K7 Code Decode",
+        group: SUBSTITUTION,
+        description: "Inverse K7 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
+        args: [
+            {name: "Variant", type: "option", value: K_VARIANTS},
+            {name: "Separator", type: "string", value: " "},
+            {name: "Leading zeros", type: "option", value: ["No", "Yes"]}
+        ],
+        run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+    },
+    {
+        name: "Trithemius Ave Maria Encode",
+        group: SUBSTITUTION,
+        description: "Trithemius Ave Maria: replaces each letter with one of two Latin words from the first page of the Polygraphia, alternating the two columns so the result reads as a litany. The page's Latin alphabet has no J, V or W; J folds to I and V/W to U. Non-letters are not encoded.",
+        args: [
+            {name: "Separator", type: "string", value: " "}
+        ],
+        run: (input, args) => aveMariaRun(input, args[0], false)
+    },
+    {
+        name: "Trithemius Ave Maria Decode",
+        group: SUBSTITUTION,
+        description: "Inverse Trithemius Ave Maria: matches each Latin word case-insensitively against both columns of the first Polygraphia page and writes its letter. Punctuation is passed through and unrecognised words are ignored, as the page's decoder does.",
+        args: [
+            {name: "Separator", type: "string", value: " "}
+        ],
+        run: (input, args) => aveMariaRun(input, args[0], true)
+    },
+    {
+        name: "Base100 Encode",
+        group: SUBSTITUTION,
+        description: "Base100 (Base💯): encodes the text as UTF-8 and represents every byte as one emoji, adding the byte value to U+1F3F7 (the range U+1F3F7..U+1F4F6). A Unicode character can therefore produce several emoji.",
+        args: [],
+        run: (input) => base100Run(input, false)
+    },
+    {
+        name: "Base100 Decode",
+        group: SUBSTITUTION,
+        description: "Inverse Base100: subtracts U+1F3F7 from each emoji in the range to recover the bytes, ignores other characters, and decodes the bytes as UTF-8. Invalid UTF-8 is reported rather than corrupted.",
+        args: [],
+        run: (input) => base100Run(input, true)
+    },
+    {
+        name: "Keyboard Change Encode",
+        group: SUBSTITUTION,
+        description: "Keyboard layout change: maps each letter to the same position in another printed layout, as if the same physical key were pressed under a different layout. QWERTY, QWERTZ and AZERTY are supported; case is preserved and non-letters pass through.",
+        args: [
+            {name: "From layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]},
+            {name: "To layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]}
+        ],
+        run: (input, args) => keyboardChangeRun(input, args[0], args[1], false)
+    },
+    {
+        name: "Keyboard Change Decode",
+        group: SUBSTITUTION,
+        description: "Inverse keyboard layout change: applies the same positional substitution with the source and target layouts reversed; case is preserved and non-letters pass through.",
+        args: [
+            {name: "From layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]},
+            {name: "To layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]}
+        ],
+        run: (input, args) => keyboardChangeRun(input, args[0], args[1], true)
+    },
+    {
+        name: "Keyboard Shift Encode",
+        group: SUBSTITUTION,
+        description: "Keyboard shift: replaces each key with its neighbour left, right, up or down on the chosen physical layout (QWERTY, QWERTZ, AZERTY). Left/right can wrap within a row; up/down keep the character's index and leave it unchanged if the row above or below is too short. Case is preserved.",
+        args: [
+            {name: "Layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]},
+            {name: "Direction", type: "option", value: ["Left", "Right", "Up", "Down"]},
+            {name: "Wrap at row ends", type: "option", value: ["Yes", "No"]}
+        ],
+        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], false)
+    },
+    {
+        name: "Keyboard Shift Decode",
+        group: SUBSTITUTION,
+        description: "Inverse keyboard shift: moves every key in the opposite direction (left for a right shift, up for a down shift) on the same layout, with the same wrap rule; case is preserved and non-letters pass through.",
+        args: [
+            {name: "Layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY"]},
+            {name: "Direction", type: "option", value: ["Left", "Right", "Up", "Down"]},
+            {name: "Wrap at row ends", type: "option", value: ["Yes", "No"]}
+        ],
+        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], true)
     }
 ];
 
@@ -338,7 +476,14 @@ export const pairs = [
     {id: "route", encode: "Route Cipher Encode", decode: "Route Cipher Decode", args: [4, 3, "."], sample: "DCODEROUTEAB"},
     {id: "threesquare", encode: "Three-Square Cipher Encode", decode: "Three-Square Cipher Decode", args: ["ONE", "TWO", "THREE", "Z omitted", "X"], sample: "MESSAGES"},
     {id: "trifid", encode: "Trifid Cipher Encode", decode: "Trifid Cipher Decode", args: TRIFID, sample: "SECRET"},
-    {id: "pollux", encode: "Pollux Cipher Encode", decode: "Pollux Cipher Decode", args: POLLUX_POOLS, sample: "CASTOR"}
+    {id: "pollux", encode: "Pollux Cipher Encode", decode: "Pollux Cipher Decode", args: POLLUX_POOLS, sample: "CASTOR"},
+    {id: "ascii-shift", encode: "ASCII Shift Encode", decode: "ASCII Shift Decode", args: [1], sample: "DCODE"},
+    {id: "k6", encode: "K6 Code Encode", decode: "K6 Code Decode", args: ["Increasing", "/", "No"], sample: "DCODE"},
+    {id: "k7", encode: "K7 Code Encode", decode: "K7 Code Decode", args: ["Increasing", ".", "No"], sample: "DCODE"},
+    {id: "ave-maria", encode: "Trithemius Ave Maria Encode", decode: "Trithemius Ave Maria Decode", args: [" "], sample: "DCODE"},
+    {id: "base100", encode: "Base100 Encode", decode: "Base100 Decode", args: []},
+    {id: "keyboard-change", encode: "Keyboard Change Encode", decode: "Keyboard Change Decode", args: ["QWERTY", "AZERTY"]},
+    {id: "keyboard-shift", encode: "Keyboard Shift Encode", decode: "Keyboard Shift Decode", args: ["QWERTY", "Right", "Yes"], sample: "DCODE"}
 ];
 
 export const checks = [
@@ -373,5 +518,38 @@ export const checks = [
     // dCode's three-square ciphertext (keys ONE / TWO / THREE) read back. The last
     // letter is the padding the encoder added, which decoding cannot tell apart from
     // a real letter; it is whatever letter of the second square the encoder chose.
-    {name: "Three-Square Cipher Decode", input: "TKDGNVSAFRAV", args: {"Keyword 1": "ONE", "Keyword 2": "TWO", "Keyword 3 (middle)": "THREE", "Merge letters": "Z omitted", Filler: "X"}, expected: "MESSAGEY"}
+    {name: "Three-Square Cipher Decode", input: "TKDGNVSAFRAV", args: {"Keyword 1": "ONE", "Keyword 2": "TWO", "Keyword 3 (middle)": "THREE", "Merge letters": "Z omitted", Filler: "X"}, expected: "MESSAGEY"},
+    // dCode's ASCII shift example: A (65) shifted by 40 becomes i (105).
+    {name: "ASCII Shift Encode", input: "A", args: {Shift: 40}, expected: "i"},
+    {name: "ASCII Shift Decode", input: "i", args: {Shift: 40}, expected: "A"},
+    // dCode's K6 example: DCODE is 25/24/10/25/26 on the increasing scale.
+    {name: "K6 Code Encode", input: "DCODE", args: {Variant: "Increasing", Separator: "/", "Leading zeros": "No"}, expected: "25/24/10/25/26"},
+    {name: "K6 Code Decode", input: "25/24/10/25/26", args: {Variant: "Increasing", Separator: "/", "Leading zeros": "No"}, expected: "DCODE"},
+    // The negative variant puts A at -4 and E at 0.
+    {name: "K6 Code Encode", input: "AE", args: {Variant: "Increasing (negative values)", Separator: "/", "Leading zeros": "No"}, expected: "-4/0"},
+    // dCode's K7 example: DCODE is 26.25.11.26.1 on the increasing scale.
+    {name: "K7 Code Encode", input: "DCODE", args: {Variant: "Increasing", Separator: ".", "Leading zeros": "No"}, expected: "26.25.11.26.1"},
+    {name: "K7 Code Decode", input: "26.25.11.26.1", args: {Variant: "Increasing", Separator: ".", "Leading zeros": "No"}, expected: "DCODE"},
+    // The decreasing negative variant puts A at 17 and E at 13.
+    {name: "K7 Code Encode", input: "AE", args: {Variant: "Decreasing (negative values)", Separator: ".", "Leading zeros": "No"}, expected: "17.13"},
+    // dCode's Ave Maria example for DCODE, with the two columns alternating.
+    {name: "Trithemius Ave Maria Encode", input: "DCODE", args: {Separator: " "}, expected: "opifex pius imperator piissimus dominus"},
+    {name: "Trithemius Ave Maria Decode", input: "Opifex pius Imperator piissimus Dominus", args: {Separator: " "}, expected: "DCODE"},
+    // dCode's Base100 example: Base100 encodes to these seven emoji; byte 65 is U+1F438.
+    {name: "Base100 Encode", input: "Base100", args: {}, expected: "🐹👘👪👜🐨🐧🐧"},
+    {name: "Base100 Encode", input: "A", args: {}, expected: "🐸"},
+    // The page's UTF-8 example: these four bytes are the emoji U+1F4AF (💯).
+    {name: "Base100 Decode", input: "📧💖💉💦", args: {}, expected: "💯"},
+    // dCode's keyboard-change example: AZERTY A is the key printed Q on QWERTY.
+    {name: "Keyboard Change Encode", input: "AZERTY", args: {"From layout": "AZERTY", "To layout": "QWERTY"}, expected: "QWERTY"},
+    {name: "Keyboard Change Decode", input: "QWERTY", args: {"From layout": "AZERTY", "To layout": "QWERTY"}, expected: "AZERTY"},
+    // dCode's keyboard-shift example: DCODE one key right on QWERTY is FVPFR.
+    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", Direction: "Right", "Wrap at row ends": "Yes"}, expected: "FVPFR"},
+    {name: "Keyboard Shift Decode", input: "FVPFR", args: {Layout: "QWERTY", Direction: "Right", "Wrap at row ends": "Yes"}, expected: "DCODE"},
+    // Up/down use the same character index in the adjacent row.
+    {name: "Keyboard Shift Encode", input: "ADG", args: {Layout: "QWERTY", Direction: "Down", "Wrap at row ends": "Yes"}, expected: "ZCB"},
+    {name: "Keyboard Shift Decode", input: "ZCB", args: {Layout: "QWERTY", Direction: "Down", "Wrap at row ends": "Yes"}, expected: "ADG"},
+    // Wrapping: M is the last bottom-row key, so right wraps to Z, or stays with wrap off.
+    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", Direction: "Right", "Wrap at row ends": "Yes"}, expected: "Z"},
+    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", Direction: "Right", "Wrap at row ends": "No"}, expected: "M"}
 ];

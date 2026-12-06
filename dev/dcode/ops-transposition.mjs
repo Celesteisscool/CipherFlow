@@ -1,9 +1,9 @@
 /* dCode transposition ciphers ----------------------------------------------------
  * Recreated from the published descriptions on dcode.fr: columnar transposition
- * (padded and irregular), AMSCO, Redefence, Skip, Scytale, Spiral and the turning
- * grille. Myszkowski, Cadenus and Route are deliberately absent: dCode has no page
- * for the first two, and the Route tool depends on an arbitrary write/read path
- * that cannot be reproduced without its path notation.
+ * (padded and irregular), Cadenus, Phillips, AMSCO, Redefence, Skip, Scytale,
+ * Spiral and the turning grille. Myszkowski and Route are deliberately absent:
+ * dCode has no page for Myszkowski, and the Route tool depends on an arbitrary
+ * write/read path that cannot be reproduced without its path notation.
  */
 
 const GROUP = "dCode · Transposition";
@@ -162,6 +162,52 @@ export const ops = [
             {name: "Filler", type: "string", value: "X"}
         ],
         run: (input, args) => grilleDecode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"))
+    },
+    {
+        name: "Cadenus Cipher Encode",
+        group: GROUP,
+        description: "dCode's Cadenus cipher: a columnar transposition over a grid whose rows are labelled by the chosen alphabet. The column keyword is deduplicated, each column is rotated so the row labelled by its own key letter comes first, the columns are then read in keyword order and every row is read across. Non-letters are dropped, text is upper-cased, and a short last block is padded with the filler.",
+        args: [
+            {name: "Column permutation key", type: "string", value: "KEY"},
+            {name: "Alphabet indexing the rows", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVXYZ"},
+            {name: "Filler", type: "string", value: "X"}
+        ],
+        run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), false)
+    },
+    {
+        name: "Cadenus Cipher Decode",
+        group: GROUP,
+        description: "Inverse Cadenus: the ciphertext is written into the keyword-ordered columns, returned to the original column order, rotated back down by the row index of each column's key letter, and read row-wise. Trailing filler is removed; use the same key, alphabet and filler as the encoder.",
+        args: [
+            {name: "Column permutation key", type: "string", value: "KEY"},
+            {name: "Alphabet indexing the rows", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVXYZ"},
+            {name: "Filler", type: "string", value: "X"}
+        ],
+        run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), true)
+    },
+    {
+        name: "Phillips Cipher Encode",
+        group: GROUP,
+        description: "Phillips cipher: eight 5x5 grids are made from one keyword by rotating the row order, blocks of the chosen size cycle through the grids, and every letter moves the chosen number of cells right and down with wraparound. The 5x5 alphabet omits Z, non-letters are dropped and text is upper-cased.",
+        args: [
+            {name: "Grid / keyword", type: "string", value: ""},
+            {name: "Characters per block", type: "number", value: 5},
+            {name: "Horizontal shift", type: "number", value: 1},
+            {name: "Vertical shift", type: "number", value: 1}
+        ],
+        run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), false)
+    },
+    {
+        name: "Phillips Cipher Decode",
+        group: GROUP,
+        description: "Inverse Phillips: the same eight grids and block cycle are used, but each letter shifts left and up by the chosen amounts. Use the same grid keyword, block size and shifts as the encoder; a letter the grid does not contain decodes to a question mark.",
+        args: [
+            {name: "Grid / keyword", type: "string", value: ""},
+            {name: "Characters per block", type: "number", value: 5},
+            {name: "Horizontal shift", type: "number", value: 1},
+            {name: "Vertical shift", type: "number", value: 1}
+        ],
+        run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), true)
     }
 ];
 
@@ -175,7 +221,9 @@ export const pairs = [
     {id: "skip", encode: "Skip Cipher Encode", decode: "Skip Cipher Decode", args: [3, 0]},
     {id: "scytale", encode: "Scytale Cipher Encode", decode: "Scytale Cipher Decode", args: [3, "_"]},
     {id: "spiral", encode: "Spiral Cipher Encode", decode: "Spiral Cipher Decode", args: ["Clockwise", "Top left", "Columns", "X"]},
-    {id: "grille", encode: "Turning Grille Encode", decode: "Turning Grille Decode", args: [MASK, "Clockwise", "X"], sample: "ATTACKATDAWN1234"}
+    {id: "grille", encode: "Turning Grille Encode", decode: "Turning Grille Decode", args: [MASK, "Clockwise", "X"], sample: "ATTACKATDAWN1234"},
+    {id: "cadenus", encode: "Cadenus Cipher Encode", decode: "Cadenus Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVXYZ", "X"], sample: "ATTACKATDAWNTIMESNODEEDITORCAFE"},
+    {id: "phillips", encode: "Phillips Cipher Encode", decode: "Phillips Cipher Decode", args: ["", 5, 1, 1], sample: "ATTACKATDAWNTIMESNODEEDITORCAFE"}
 ];
 
 export const checks = [
@@ -196,5 +244,11 @@ export const checks = [
     // Worked by hand from the mask: the four rotations expose cells
     // 0,1,2,5 / 3,6,7,11 / 10,13,14,15 / 4,8,9,12 in that fill order.
     {name: "Turning Grille Encode", input: "ATTACKATDAWN", args: {"Grille mask": MASK, Rotation: "Clockwise", Filler: "X"}, expected: "ATTCXAKAXXDTXAWN"},
-    {name: "Turning Grille Decode", input: "ATTCXAKAXXDTXAWN", args: {"Grille mask": MASK, Rotation: "Clockwise", Filler: "X"}, expected: "ATTACKATDAWN"}
+    {name: "Turning Grille Decode", input: "ATTCXAKAXXDTXAWN", args: {"Grille mask": MASK, Rotation: "Clockwise", Filler: "X"}, expected: "ATTACKATDAWN"},
+    // Both Cadenus vectors are dCode's own worked examples; the decrypt example uses
+    // the descending alphabet printed on the same page.
+    {name: "Cadenus Cipher Encode", input: "CADENUS REORDERS THE MESSAGE LETTERS BY ROTATING AND PERMUTING ITS COLUMNS BY USING A KEY", args: {"Column permutation key": "KEY", "Alphabet indexing the rows": "ABCDEFGHIJKLMNOPQRSTUVXYZ", Filler: "X"}, expected: "RRAHYYETDAIULAETPDSMSRIEAISNCGNUEESEUUBNNOTKTOCGMEDBSRSOTGEGETSAMLNSNREYRTI"},
+    {name: "Cadenus Cipher Decode", input: "FOEDMOPUNBNOTNHOYHRITTCFSEEFSCOEUVSDYFILEENLRRATGTNCCDPTUOLSAEANIUUSLSEAHRH", args: {"Column permutation key": "KEY", "Alphabet indexing the rows": "ALPHBETZYXVUSRQONMKJIGFDC", Filler: "X"}, expected: "CADENUSUSESASHUFFLEDALPHABETTOCONTROLTHESHIFTSOFEVERYCOLUMNDURINGENCRYPTION"},
+    {name: "Phillips Cipher Encode", input: "DCODEPHILLIPS", args: {"Grid / keyword": "", "Characters per block": 5, "Horizontal shift": 1, "Vertical shift": 1}, expected: "JIPJFVDERROVY"},
+    {name: "Phillips Cipher Decode", input: "JIPJFVDERROVY", args: {"Grid / keyword": "", "Characters per block": 5, "Horizontal shift": 1, "Vertical shift": 1}, expected: "DCODEPHILLIPS"}
 ];

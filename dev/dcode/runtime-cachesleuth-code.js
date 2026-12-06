@@ -10,38 +10,55 @@
  */
 
 /* ------------------------------------------------------------ Abaddon */
+var CS_ABADDON_SYMBOLS = ["¥", "µ", "þ"];
 var CS_CODE_ABADDON = [
     "¥¥µ", "¥þ¥", "þµµ", "µµþ", "µ¥µ", "µµ¥", "µþþ", "þµ¥", "¥¥¥",
     "µþµ", "¥þµ", "µ¥¥", "þ¥¥", "¥¥þ", "þþþ", "þþ¥", "¥þþ", "þþµ",
     "þµþ", "þ¥µ", "µµµ", "¥µ¥", "µþ¥", "µ¥þ", "¥µþ", "þ¥þ"
 ];
-function csAbaddonRun(text, decode) {
+function csCarrierSymbols(value) {
+    const symbols = Array.from(String(value == null ? "" : value));
+    if (symbols.length !== 3 || new Set(symbols).size !== 3 || symbols.some(symbol => /\s/u.test(symbol))) {
+        throw new Error("The carrier must be exactly three distinct non-whitespace symbols.");
+    }
+    return symbols;
+}
+function csCarrierTable(table, canonical, symbols) {
+    return table.map(code => Array.from(code, ch => symbols[canonical.indexOf(ch)]).join(""));
+}
+function csAbaddonRun(text, carrier, decode) {
+    const symbols = csCarrierSymbols(carrier);
+    const table = csCarrierTable(CS_CODE_ABADDON, CS_ABADDON_SYMBOLS, symbols);
+    const space = symbols[0] + symbols[1] + symbols[1];
     if (decode) {
-        const map = new Map(CS_CODE_ABADDON.map((code, i) => [code, CF_ALPHABET[i]]));
-        map.set("¥µµ", " ");
+        const map = new Map(table.map((code, i) => [code, CF_ALPHABET[i]]));
+        map.set(space, " ");
         return String(text).split(/\s+/).filter(Boolean).map(code => map.get(code) || "?").join("");
     }
     return String(text).toUpperCase().split("").map(ch => {
-        if (ch === " ") return "¥µµ";
+        if (ch === " ") return space;
         const i = CF_ALPHABET.indexOf(ch);
-        return i < 0 ? "?" : CS_CODE_ABADDON[i];
+        return i < 0 ? "?" : table[i];
     }).join(" ");
 }
 
 /* ------------------------------------------------------------ Backslash */
+var CS_BACKSLASH_SYMBOLS = ["|", "/", "\\"];
 var CS_CODE_BACKSLASH = String.raw`||| ||/ ||\ |/| |// |/\ |\| |\/ |\\ /|| /|/ /|\ //| /// //\ /\| /\/ /\\ \|| \|/ \|\ \/| \// \/\ \\| \\/`.split(" ");
-function csBackslashRun(text, decode) {
+function csBackslashRun(text, carrier, decode) {
+    const symbols = csCarrierSymbols(carrier);
+    const table = csCarrierTable(CS_CODE_BACKSLASH, CS_BACKSLASH_SYMBOLS, symbols);
     if (decode) {
-        const map = new Map(CS_CODE_BACKSLASH.map((code, i) => [code, CF_ALPHABET[i]]));
-        const clean = String(text).replace(/\s+/g, "");
+        const map = new Map(table.map((code, i) => [code, CF_ALPHABET[i]]));
+        const chars = Array.from(String(text).replace(/\s+/g, ""));
         let out = "";
-        for (let i = 0; i + 3 <= clean.length; i += 3) out += map.get(clean.slice(i, i + 3)) || "?";
+        for (let i = 0; i + 3 <= chars.length; i += 3) out += map.get(chars.slice(i, i + 3).join("")) || "?";
         return out;
     }
     let out = "";
     for (const ch of String(text).toUpperCase()) {
         const i = CF_ALPHABET.indexOf(ch);
-        if (i >= 0) out += CS_CODE_BACKSLASH[i];
+        if (i >= 0) out += table[i];
     }
     return out;
 }
@@ -166,16 +183,83 @@ var CS_CODE_SEG7 = [
     "ABCDEF", "BC", "ABDEG", "ABCDG", "BCFG", "ACDFG", "ACDEFG", "ABC",
     "ABCDEFG", "ABCDFG"
 ];
-function csSegmentRun(text, decode) {
+// 9-segment: G, I, K, M, S, V, W, X and Z have no agreed representation.
+var CS_CODE_SEG9 = [
+    "ABCEFG", "CDEFG", "ADEF", "BCDEG", "ADEFG", "AEFG", null, "BCEFG",
+    null, "BCD", null, "DEF", null, "ABCEF", "CDEG", "ABEFG", "ABCDF",
+    "EG", null, "DEFG", "BCDEF", null, null, null, "BCDFG", null,
+    "ABCDEF", "BCH", "ABDEG", "ACDGH", "BCFG", "ACDFG", "ACDEFG", "AHI",
+    "ABCDEFG", "ABCDFG"
+];
+var CS_CODE_SEG14 = [
+    "12ABCEFGG", "2ABCDGIL", "ADEF", "ABCDIL", "12ADEFGG", "12AEFGG", "2ACDEFG",
+    "12BCEFGG", "ADIL", "BCDE", "1EFGJK", "DEF", "BCEFHJ", "BCEFHK", "ABCDEF",
+    "12ABEFGG", "ABCDEFK", "12ABEFGGK", "2ACDGH", "AIL", "BCDEF", "EFJM",
+    "BCEFKM", "HJKM", "HJL", "ADJM", "ABCDEFJM", "BCJ", "12ABDEGG", "2ABCDG",
+    "12BCFGG", "12ACDFGG", "12ACDEFGG", "AJL", "12ABCDEFGG", "12ABCFGG"
+];
+var CS_CODE_SEG16 = [
+    "1122AABCEFGG", "11222AABCDDGIL", "1122AADDEF", "1122AABCDDIL", "111222AADDEFGG",
+    "1122AAEFGG", "11222AACDDEFG", "12BCEFGG", "1122AADDIL", "12BCDDE", "1EFGJK",
+    "12DDEF", "BCEFHJ", "BCEFHK", "1122AABCDDEF", "1122AABEFGG", "1122AABCDDEFK",
+    "1122AABEFGGK", "11222AACDDGH", "12AAIL", "12BCDDEF", "EFJM", "BCEFKM", "HJKM",
+    "HJL", "1122AADDJM", "1122AABCDDEFJM", "BC", "111222AABDDEGG", "111222AABCDDGG",
+    "12BCFGG", "11122AADDFGK", "111222AACDDEFGG", "12AABC", "111222AABCDDEFGG",
+    "111222AABCDDFGG"
+];
+var CS_CODE_SEG9_DECODE = [
+    ["ABCDEF", "0"], ["BCH", "1"], ["ABDEG", "2"], ["ACDGH", "3"], ["BCFG", "4"],
+    ["ACDFG", "5"], ["ACDEFG", "6"], ["AHI", "7"], ["ABCDEFG", "8"], ["ABCDFG", "9"],
+    ["ABCEFG", "A"], ["ABCDEG", "a"], ["CDEFG", "B"], ["ADEF", "C"], ["DEG", "c"],
+    ["BCDEG", "D"], ["ADEFG", "E"], ["AEFG", "F"], ["BCEFG", "H"], ["CEFG", "h"],
+    ["BCD", "J"], ["BCDE", "J"], ["DEF", "L"], ["ABCEF", "N"], ["ABF", "n"],
+    ["CEG", "n"], ["CDEG", "O"], ["ABFG", "O"], ["ABEFG", "P"], ["ABCDF", "Q"],
+    ["EG", "R"], ["DEFG", "T"], ["BCDEF", "U"], ["CDE", "u"], ["BFG", "u"],
+    ["BCDFG", "Y"]
+];
+var CS_CODE_SEG14_DECODE = [
+    ["ABCDEFJM", "0"], ["BCJ", "1"], ["12ABDEGG", "2"], ["2ABCDG", "3"],
+    ["1ABCDG", "3"], ["12ABCDGG", "3"], ["12BCFGG", "4"], ["12ACDFGG", "5"],
+    ["12ACDEFGG", "6"], ["AJL", "7"], ["12ABCDEFGG", "8"], ["12ABCFGG", "9"],
+    ["12ABCEFGG", "A"], ["12ABCDEGG", "a"], ["2ABCDGIL", "B"], ["1DEFGM", "b"],
+    ["ADEF", "C"], ["12DEGG", "c"], ["ABCDIL", "D"], ["2BCDGK", "d"],
+    ["12ADEFGG", "E"], ["1ADEFG", "e"], ["12AEFGG", "F"], ["1AEFG", "f"],
+    ["2ACDEFG", "G"], ["2ABCDGH", "g"], ["12BCEFGG", "H"], ["12CEFGG", "h"],
+    ["ADIL", "I"], ["L", "i"], ["BCDE", "J"], ["ABCDE", "J"], ["BCD", "j"],
+    ["1EFGJK", "K"], ["IJLM", "k"], ["DEF", "L"], ["IL", "l"], ["BCEFHJ", "M"],
+    ["12CEGGL", "m"], ["AFIB", "m"], ["BCEFHK", "N"], ["1EGL", "n"], ["2CGL", "n"],
+    ["ABCDEF", "O"], ["12CDEGG", "o"], ["12ABEFGG", "P"], ["1AEFGJ", "p"],
+    ["ABCDEFK", "Q"], ["12ABFGGM", "q"], ["12ABEFGGK", "R"], ["1EG", "r"],
+    ["2GL", "r"], ["2ACDGH", "S"], ["AIL", "T"], ["IA", "t"], ["1DEFG", "t"],
+    ["12GGL", "t"], ["BCDEF", "U"], ["CDE", "u"], ["12BFGG", "u"], ["EFJM", "V"],
+    ["HJ", "v"], ["BCEFKM", "W"], ["CEKM", "w"], ["HJKM", "X"], ["HJL", "Y"],
+    ["2BCDGI", "y"], ["ADJM", "Z"]
+];
+function csSegmentDecodeMap(pairs) {
+    const map = new Map();
+    for (const [labels, ch] of pairs) map.set([...labels].sort().join(""), ch);
+    return map;
+}
+var CS_CODE_SEG16_DECODE = CS_CODE_SEG16.map((code, i) => [code, i < 26 ? CF_ALPHABET[i] : String(i - 26)]);
+function csSegmentRun(text, kind, decode) {
+    const option = cfOption(kind, ["7 segments", "9 segments", "14 segments", "16 segments"], "7 segments");
     if (decode) {
-        const map = new Map(CS_CODE_SEG7.map((code, i) => [code, i < 26 ? CF_ALPHABET[i] : String(i - 26)]));
-        return String(text).split(/\s+/).filter(Boolean).map(code => map.get(code) || "?").join("");
+        let map;
+        if (option === "9 segments") map = csSegmentDecodeMap(CS_CODE_SEG9_DECODE);
+        else if (option === "14 segments") map = csSegmentDecodeMap(CS_CODE_SEG14_DECODE);
+        else if (option === "16 segments") map = csSegmentDecodeMap(CS_CODE_SEG16_DECODE);
+        else map = new Map(CS_CODE_SEG7.map((code, i) => [code, i < 26 ? CF_ALPHABET[i] : String(i - 26)]));
+        return String(text).split(/\s+/).filter(Boolean).map(group => {
+            const labels = group.toUpperCase().split("");
+            return map.get(labels.sort().join("")) || "?";
+        }).join("");
     }
+    const table = option === "9 segments" ? CS_CODE_SEG9 : option === "14 segments" ? CS_CODE_SEG14 : option === "16 segments" ? CS_CODE_SEG16 : CS_CODE_SEG7;
     const out = [];
     for (const ch of String(text).toUpperCase()) {
         const i = CF_ALPHABET.indexOf(ch);
         const n = i >= 0 ? i : (ch >= "0" && ch <= "9" ? 26 + Number(ch) : -1);
-        if (n >= 0) out.push(CS_CODE_SEG7[n]);
+        if (n >= 0 && table[n]) out.push(table[n]);
     }
     return out.join(" ");
 }
@@ -368,54 +452,95 @@ function csZalgoRun(text, intensity, decode) {
 }
 
 /* ------------------------------------------------------------ Spelling alphabet */
+var CS_SPELLING_US = "Able Baker Charlie Dog Easy Fox George How Item Jig King Love Mike Nan Oboe Peter Queen Roger Sugar Tare Uncle Victor William X-ray Yoke Zebra";
 var CS_SPELLING = {
     "NATO / ICAO": "Alfa Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima Mike November Oscar Papa Quebec Romeo Sierra Tango Uniform Victor Whiskey X-ray Yankee Zulu",
     "APCO / Police": "Adam Boy Charles David Edward Frank George Henry Ida John King Lincoln Mary Nora Ocean Paul Queen Robert Sam Tom Union Victor William X-ray Young Zebra",
-    "US Joint Army/Navy": "Able Baker Charlie Dog Easy Fox George How Item Jig King Love Mike Nan Oboe Peter Queen Roger Sugar Tare Uncle Victor William X-ray Yoke Zebra"
+    "US Joint Army/Navy": CS_SPELLING_US,
+    "Able Baker": CS_SPELLING_US,
+    "Western Union": ["Adams", "Boston", "Chicago", "Denver", "Easy", "Frank", "George", "Henry", "Ida", "John", "King", "Lincoln", "Mary", "New York", "Ocean", "Peter", "Queen", "Roger", "Sugar", "Thomas", "Union", "Victor", "William", "X-ray", "Young", "Zero"],
+    "RAF": "Ace Beer Charlie Don Edward Freddie George Harry Ink Johnnie King London Monkey Nuts Orange Pip Queen Robert Sugar Toc Uncle Vic William X-ray Yorker Zebra",
+    "Dutch": "Anton Bernhard Cornelis Dirk Eduard Ferdinand Gerard Hendrik Izaak Johan Karel Lodewijk Maria Nico Otto Pieter Quirinius Richard Simon Theodoor Utrecht Victor Willem Xantippe Ypsilon Zacharias",
+    "German": "Anton Berta Cäsar Dora Emil Friedrich Gustav Heinrich Ida Julius Kaufmann Ludwig Martha Nordpol Otto Paula Quelle Richard Samuel Theodor Ulrich Viktor Wilhelm Xanthippe Ypsilon Zacharias",
+    "Swedish": "Adam Bertil Caesar David Erik Filip Gustav Helge Ivar Johan Kalle Ludvig Martin Niklas Olof Petter Qvintus Rudolf Sigurd Tore Urban Viktor Wilhelm Xerxes Yngve Zäta",
+    "Russian": {
+        "а": "Анна", "б": "Борис", "в": "Василий", "г": "Григорий", "д": "Дмитрий",
+        "е": "Елена", "ж": "Женя", "з": "Зинаида", "и": "Иван", "й": "Иван краткий",
+        "к": "Константин", "л": "Леонид", "м": "Михаил", "н": "Николай", "о": "Ольга",
+        "п": "Павел", "р": "Роман", "с": "Семён", "т": "Татьяна", "у": "Ульяна",
+        "ф": "Фёдор", "х": "Харитон", "ц": "Цапля", "ч": "Человек", "ш": "Шура",
+        "щ": "Щука", "ъ": "Твёрдый знак", "ы": "Еры", "ь": "Мягкий знак", "э": "Эхо",
+        "ю": "Юрий", "я": "Яков"
+    }
 };
 // The spellings people actually type: Alpha for Alfa, Juliet for Juliett, Whisky for
 // Whiskey, and X-ray / Xray both strip to the same key. Only applied when the canonical
 // word belongs to the selected alphabet, so one alphabet's spelling never leaks into another.
 var CS_SPELLING_ALIASES = { "alpha": "alfa", "juliet": "juliett", "whisky": "whiskey" };
+function csSpellingKey(value) {
+    return String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+function csSpellingPairs(name) {
+    const table = CS_SPELLING[name];
+    if (typeof table === "string") return table.split(" ").map((word, i) => [word, CF_ALPHABET[i]]);
+    if (Array.isArray(table)) return table.map((word, i) => [word, CF_ALPHABET[i]]);
+    return Object.keys(table).filter(ch => /^[а-яё]$/i.test(ch)).map(ch => [table[ch], ch]);
+}
 function csSpellingRun(text, alphabet, decode) {
     const name = cfOption(alphabet, Object.keys(CS_SPELLING), "NATO / ICAO");
-    const words = CS_SPELLING[name].split(" ");
+    const table = CS_SPELLING[name];
+    const pairs = csSpellingPairs(name);
     if (decode) {
-        const map = new Map(words.map((word, i) => [word.toLowerCase().replace(/[^a-z]/g, ""), CF_ALPHABET[i]]));
+        const map = new Map(pairs.map(([word, letter]) => [csSpellingKey(word), letter]));
         const lookup = key => {
             if (map.has(key)) return map.get(key);
             const canonical = CS_SPELLING_ALIASES[key];
             return canonical && map.has(canonical) ? map.get(canonical) : null;
         };
+        const maxWords = Math.max(...pairs.map(([word]) => String(word).trim().split(/\s+/).length));
         // A single space separates spelling words; a run of two or more is where the
-        // original text had a space (CyberChef's Convert to NATO alphabet leaves the literal
-        // space while spelling the letters around it, which is exactly this shape).
+        // original text had a space. Names such as New York or Иван краткий span two
+        // words, so the longest matching sequence is taken at each position.
         const out = [];
         for (const part of String(text).trim().split(/(\s{2,})/)) {
             if (!part) continue;
             if (/^\s{2,}$/.test(part)) { out.push(" "); continue; }
-            for (const word of part.split(/\s+/)) {
-                if (!word) continue;
-                if (/^\(space\)$/i.test(word)) { out.push(" "); continue; }
-                const key = word.toLowerCase().replace(/[^a-z]/g, "");
-                const exact = lookup(key);
-                if (exact) { out.push(exact); continue; }
+            const words = part.split(/\s+/).filter(Boolean);
+            for (let i = 0; i < words.length;) {
+                if (/^\(space\)$/i.test(words[i])) { out.push(" "); i++; continue; }
+                let hit = null;
+                let used = 0;
+                for (let n = Math.min(maxWords, words.length - i); n >= 1; n--) {
+                    const letter = lookup(csSpellingKey(words.slice(i, i + n).join("")));
+                    if (letter != null) { hit = letter; used = n; break; }
+                }
+                if (hit != null) { out.push(hit); i += used; continue; }
+                const word = words[i];
                 // Hyphen-separated spellings (Hotel-Echo-Lima) are the same words with a
-                // different separator; split only when every part resolves, so a stray hyphen
-                // in prose cannot turn into a confident decode.
+                // different separator; split only when every part resolves.
                 const pieces = word.includes("-")
-                    ? word.split("-").filter(Boolean).map(piece => lookup(piece.toLowerCase().replace(/[^a-z]/g, "")))
+                    ? word.split("-").filter(Boolean).map(piece => lookup(csSpellingKey(piece)))
                     : [];
-                out.push(pieces.length > 1 && pieces.every(Boolean) ? pieces.join("") : "?");
+                out.push(pieces.length > 1 && pieces.every(piece => piece != null) ? pieces.join("") : "?");
+                i++;
             }
         }
         return out.join("");
     }
     const out = [];
-    for (const ch of String(text).toUpperCase()) {
-        if (ch === " ") { out.push("(space)"); continue; }
-        const i = CF_ALPHABET.indexOf(ch);
-        if (i >= 0) out.push(words[i]);
+    if (typeof table === "string" || Array.isArray(table)) {
+        const words = Array.isArray(table) ? table : table.split(" ");
+        for (const ch of String(text).toUpperCase()) {
+            if (ch === " ") { out.push("(space)"); continue; }
+            const i = CF_ALPHABET.indexOf(ch);
+            if (i >= 0) out.push(words[i]);
+        }
+    } else {
+        for (const ch of String(text)) {
+            if (ch === " ") { out.push("(space)"); continue; }
+            const word = table[ch.toLowerCase()];
+            if (word) out.push(word);
+        }
     }
     return out.join(" ");
 }
@@ -1327,4 +1452,127 @@ function csTomtomRun(text, decode) {
         if (at >= 0) out.push(CS_TOMTOM_CODES[at]);
     }
     return out.join(" ");
+}
+
+/* ------------------------------------------------------------ MIC Yellow Dots
+ * Xerox DocuColor 15x8 grid: row 0 and column 0 are odd-parity, the seven data
+ * rows are the bit weights 64..1 from top to bottom, and columns are read left to
+ * right. Layout from EFF's 2005 DocuColor decoding guide, as used by CacheSleuth.
+ */
+const MIC_WEIGHTS = [64, 32, 16, 8, 4, 2, 1];
+const MIC_DOT = /[oOxX1#*@●]/;
+const MIC_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MIC_MEANINGS = ["Row parity", "Minute", "Unused", "Unused", "Hour", "Day", "Month", "Year", "Unused", "Separator", "Serial digits 5 and 6", "Serial digits 3 and 4", "Serial digits 1 and 2", "Serial prefix", "Unknown"];
+function micParse(value) {
+    const lines = String(value == null ? "" : value).split(/\r?\n/).filter(line => line.trim() !== "");
+    if (lines.length < 8) throw new Error("The MIC grid needs eight rows of dots.");
+    const grid = Array.from({length: 8}, () => Array(15).fill(0));
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 15; c++) if (MIC_DOT.test(lines[r].charAt(c))) grid[r][c] = 1;
+    }
+    return grid;
+}
+function micOrient(grid, mirror, flip) {
+    let out = grid.map(row => row.slice());
+    if (mirror) out = out.map(row => row.reverse());
+    if (flip) out = out.slice().reverse();
+    return out;
+}
+function micParity(grid) {
+    const badRows = [];
+    const badCols = [];
+    for (let r = 1; r < 8; r++) {
+        let sum = 0;
+        for (let c = 0; c < 15; c++) sum += grid[r][c];
+        if (sum % 2 === 0) badRows.push(r);
+    }
+    for (let c = 0; c < 15; c++) {
+        let sum = 0;
+        for (let r = 0; r < 8; r++) sum += grid[r][c];
+        if (sum % 2 === 0) badCols.push(c);
+    }
+    return {badRows, badCols};
+}
+function micValue(grid, col) {
+    let value = 0;
+    for (let r = 0; r < 7; r++) if (grid[r + 1][col - 1]) value += MIC_WEIGHTS[r];
+    return value;
+}
+function micSet(grid, col, value) {
+    for (let r = 0; r < 7; r++) grid[r + 1][col - 1] = value & MIC_WEIGHTS[r] ? 1 : 0;
+}
+function micSetParity(grid) {
+    for (let r = 1; r < 8; r++) {
+        let sum = 0;
+        for (let c = 1; c < 15; c++) sum += grid[r][c];
+        grid[r][0] = sum % 2 === 0 ? 1 : 0;
+    }
+    for (let c = 0; c < 15; c++) {
+        let sum = 0;
+        for (let r = 1; r < 8; r++) sum += grid[r][c];
+        grid[0][c] = sum % 2 === 0 ? 1 : 0;
+    }
+}
+function micPair(value) {
+    return value < 10 ? "0" + value : String(value);
+}
+function micDecodeRun(value, mirror, flip) {
+    const grid = micOrient(micParse(value), mirror, flip);
+    const parity = micParity(grid);
+    const minute = micValue(grid, 2);
+    const hour = micValue(grid, 5);
+    const day = micValue(grid, 6);
+    const month = micValue(grid, 7);
+    const yearField = micValue(grid, 8);
+    const year = yearField > 99 ? null : yearField >= 70 ? 1900 + yearField : 2000 + yearField;
+    const monthText = month === 0 ? "(no month)" : month <= 12 ? MIC_MONTHS[month - 1] : `(invalid month ${month})`;
+    const dayText = day === 0 ? "(no day)" : day <= 31 ? String(day) : `(invalid day ${day})`;
+    const yearText = year === null ? `(invalid year ${yearField})` : String(year);
+    const serial6 = micPair(micValue(grid, 13)) + micPair(micValue(grid, 12)) + micPair(micValue(grid, 11));
+    const serial8 = micPair(micValue(grid, 14)) + serial6;
+    const lines = [
+        `Date: ${monthText} ${dayText}, ${yearText} [${micPair(month)}/${micPair(day)}/${micPair(yearField)}]`,
+        `Time: ${micPair(hour)}:${micPair(minute)}${hour > 23 || minute > 59 ? " (out of range)" : ""}`,
+        `Serial number (columns 13, 12, 11): ${serial6}`,
+        `Serial number with column 14: ${serial8}`,
+        parity.badRows.length || parity.badCols.length
+            ? `Parity: errors (rows: ${parity.badRows.join(", ") || "none"}; columns: ${parity.badCols.map(c => c + 1).join(", ") || "none"})`
+            : "Parity: OK",
+        "Column | Meaning | Bits (64 to 1) | Value | ASCII | A=1 | + top dot"
+    ];
+    for (let col = 1; col <= 15; col++) {
+        if (col === 1) { lines.push("1 | Row parity | - | - | - | - | -"); continue; }
+        const value = micValue(grid, col);
+        const bits = grid.slice(1).map(row => row[col - 1]).join("");
+        const ascii = value === 32 ? "space" : value >= 33 && value <= 126 ? String.fromCharCode(value) : "-";
+        const a1 = value >= 1 && value <= 26 ? String.fromCharCode(64 + value) : "-";
+        const plus = grid[0][col - 1] ? String(128 + value) : "-";
+        lines.push(`${col} | ${MIC_MEANINGS[col - 1]} | ${bits} | ${value} | ${ascii} | ${a1} | ${plus}`);
+    }
+    return lines.join("\n");
+}
+function micEncodeRun(year, month, day, hour, minute, serial, col15) {
+    const fields = {year, month, day, hour, minute, col15};
+    for (const name of Object.keys(fields)) {
+        const value = Number(fields[name]);
+        const max = name === "year" ? 2069 : 127;
+        if (!Number.isInteger(value) || value < 0 || value > max) throw new Error(`The ${name} field must be a whole number from 0 to ${max}.`);
+        fields[name] = value;
+    }
+    const serialText = String(serial == null ? "" : serial).trim();
+    if (!/^\d{0,8}$/.test(serialText)) throw new Error("The serial number can only contain up to 8 digits.");
+    const grid = Array.from({length: 8}, () => Array(15).fill(0));
+    micSet(grid, 2, fields.minute);
+    micSet(grid, 5, fields.hour);
+    micSet(grid, 6, fields.day);
+    micSet(grid, 7, fields.month);
+    micSet(grid, 8, fields.year % 100);
+    const padded = ("00000000" + serialText).slice(-8);
+    micSet(grid, 14, Number(padded.slice(0, 2)));
+    micSet(grid, 13, Number(padded.slice(2, 4)));
+    micSet(grid, 12, Number(padded.slice(4, 6)));
+    micSet(grid, 11, Number(padded.slice(6, 8)));
+    micSet(grid, 15, fields.col15);
+    micSetParity(grid);
+    return grid.map(row => row.map(dot => (dot ? "o" : ".")).join("")).join("\n");
 }

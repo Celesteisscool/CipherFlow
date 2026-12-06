@@ -1,0 +1,192 @@
+{
+  "slug": "enderwalk",
+  "name": "Enderwalk Language",
+  "artFrom": "dcode",
+  "dropped": [],
+  "source": {
+    "cachesleuth": null,
+    "dcode": {
+      "page": "https://www.dcode.fr/enderwalk-language"
+    }
+  },
+  "descriptor": {
+    "letters": "",
+    "numbers": "",
+    "otherchars": "",
+    "othernames": "",
+    "digraphs": [],
+    "lcdir": "",
+    "ucdir": "",
+    "font": ""
+  },
+  "counts": {
+    "declared": 26,
+    "uniqueFiles": 26,
+    "manifestFiles": 0,
+    "downloaded": 26,
+    "failed": 0,
+    "unmapped": 0
+  },
+  "glyphs": [
+    {
+      "index": 1,
+      "key": "⍀",
+      "label": "⍀",
+      "file": "art/enderwalk/_dcode/char(9024).png"
+    },
+    {
+      "index": 2,
+      "key": "⏃",
+      "label": "⏃",
+      "file": "art/enderwalk/_dcode/char(9155).png"
+    },
+    {
+      "index": 3,
+      "key": "⋏",
+      "label": "⋏",
+      "file": "art/enderwalk/_dcode/char(8911).png"
+    },
+    {
+      "index": 4,
+      "key": "⏚",
+      "label": "⏚",
+      "file": "art/enderwalk/_dcode/char(9178).png"
+    },
+    {
+      "index": 5,
+      "key": "⍜",
+      "label": "⍜",
+      "file": "art/enderwalk/_dcode/char(9052).png"
+    },
+    {
+      "index": 6,
+      "key": "⊑",
+      "label": "⊑",
+      "file": "art/enderwalk/_dcode/char(8849).png"
+    },
+    {
+      "index": 7,
+      "key": "⊬",
+      "label": "⊬",
+      "file": "art/enderwalk/_dcode/char(8876).png"
+    },
+    {
+      "index": 8,
+      "key": "⋉",
+      "label": "⋉",
+      "file": "art/enderwalk/_dcode/char(8905).png"
+    },
+    {
+      "index": 9,
+      "key": "⋔",
+      "label": "⋔",
+      "file": "art/enderwalk/_dcode/char(8916).png"
+    },
+    {
+      "index": 10,
+      "key": "⌇",
+      "label": "⌇",
+      "file": "art/enderwalk/_dcode/char(8967).png"
+    },
+    {
+      "index": 11,
+      "key": "⌖",
+      "label": "⌖",
+      "file": "art/enderwalk/_dcode/char(8982).png"
+    },
+    {
+      "index": 12,
+      "key": "⌰",
+      "label": "⌰",
+      "file": "art/enderwalk/_dcode/char(9008).png"
+    },
+    {
+      "index": 13,
+      "key": "⌿",
+      "label": "⌿",
+      "file": "art/enderwalk/_dcode/char(9023).png"
+    },
+    {
+      "index": 14,
+      "key": "⍙",
+      "label": "⍙",
+      "file": "art/enderwalk/_dcode/char(9049).png"
+    },
+    {
+      "index": 15,
+      "key": "⍾",
+      "label": "⍾",
+      "file": "art/enderwalk/_dcode/char(9086).png"
+    },
+    {
+      "index": 16,
+      "key": "⎅",
+      "label": "⎅",
+      "file": "art/enderwalk/_dcode/char(9093).png"
+    },
+    {
+      "index": 17,
+      "key": "⎍",
+      "label": "⎍",
+      "file": "art/enderwalk/_dcode/char(9101).png"
+    },
+    {
+      "index": 18,
+      "key": "⎎",
+      "label": "⎎",
+      "file": "art/enderwalk/_dcode/char(9102).png"
+    },
+    {
+      "index": 19,
+      "key": "⎐",
+      "label": "⎐",
+      "file": "art/enderwalk/_dcode/char(9104).png"
+    },
+    {
+      "index": 20,
+      "key": "⏁",
+      "label": "⏁",
+      "file": "art/enderwalk/_dcode/char(9153).png"
+    },
+    {
+      "index": 21,
+      "key": "☊",
+      "label": "☊",
+      "file": "art/enderwalk/_dcode/char(9738).png"
+    },
+    {
+      "index": 22,
+      "key": "☌",
+      "label": "☌",
+      "file": "art/enderwalk/_dcode/char(9740).png"
+    },
+    {
+      "index": 23,
+      "key": "☍",
+      "label": "☍",
+      "file": "art/enderwalk/_dcode/char(9741).png"
+    },
+    {
+      "index": 24,
+      "key": "⟊",
+      "label": "⟊",
+      "file": "art/enderwalk/_dcode/char(10186).png"
+    },
+    {
+      "index": 25,
+      "key": "⟒",
+      "label": "⟒",
+      "file": "art/enderwalk/_dcode/char(10194).png"
+    },
+    {
+      "index": 26,
+      "key": "⟟",
+      "label": "⟟",
+      "file": "art/enderwalk/_dcode/char(10207).png"
+    }
+  ],
+  "unmapped": [],
+  "failed": [],
+  "dcode": null,
+  "check": "PASS"
+}

@@ -677,10 +677,58 @@ function csVicAdd(digits, key, decode) {
     }
     return out;
 }
-function vicRun(text, key, spare1, spare2, numericKey, decode) {
+/* VIC's conventional columnar transposition. Keys may be letters (alphabetical
+ * order) or digits (0 ranks last, as in VIC sequencing); equal symbols keep
+ * their left-to-right order. The block width is the number of digits per row.
+ */
+function csVicKeyOrder(key) {
+    const chars = Array.from(String(key == null ? "" : key).toUpperCase());
+    if (!chars.length) return [];
+    const numeric = chars.every(ch => /[0-9]/.test(ch));
+    const letters = chars.every(ch => /[A-Z]/.test(ch));
+    if (!numeric && !letters) throw new Error("The VIC transposition key must use only letters or only digits.");
+    return chars
+        .map((ch, i) => ({rank: numeric && ch === "0" ? 58 : ch.charCodeAt(0), i}))
+        .sort((a, b) => (a.rank === b.rank ? a.i - b.i : a.rank - b.rank))
+        .map(entry => entry.i);
+}
+function csVicTranspose(digits, key, width, decode) {
+    const source = String(digits == null ? "" : digits);
+    const chars = Array.from(String(key == null ? "" : key).toUpperCase());
+    if (!chars.length) throw new Error("The VIC transposition key must have at least one character.");
+    let columns = Number(width);
+    if (!Number.isInteger(columns) || columns <= 0) columns = chars.length;
+    if (columns !== chars.length) throw new Error("The VIC block width must equal the transposition key length.");
+    const order = csVicKeyOrder(chars.join(""));
+    if (!decode) {
+        const rows = [];
+        for (let i = 0; i < source.length; i += columns) rows.push(source.slice(i, i + columns));
+        let out = "";
+        for (const col of order) for (const row of rows) if (col < row.length) out += row[col];
+        return out;
+    }
+    const rows = Math.ceil(source.length / columns);
+    if (!rows) return "";
+    const remainder = source.length % columns;
+    const sizes = [];
+    for (let c = 0; c < columns; c++) sizes.push(rows - (remainder && c >= remainder ? 1 : 0));
+    const read = new Array(columns).fill("");
+    let at = 0;
+    for (const col of order) {
+        read[col] = source.slice(at, at + sizes[col]);
+        at += sizes[col];
+    }
+    let out = "";
+    for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) if (r < read[c].length) out += read[c][r];
+    return out;
+}
+function vicRun(text, key, spare1, spare2, numericKey, transpositionKey, blockWidth, decode) {
     const table = csVicTable(key, spare1, spare2);
+    const transKey = String(transpositionKey == null ? "" : transpositionKey).trim();
     if (decode) {
-        const digits = csVicAdd(String(text).replace(/[^0-9]/g, ""), numericKey, true);
+        let digits = String(text).replace(/[^0-9]/g, "");
+        if (transKey) digits = csVicTranspose(digits, transKey, blockWidth, true);
+        digits = csVicAdd(digits, numericKey, true);
         let out = "";
         for (let i = 0; i < digits.length; i++) {
             const digit = digits[i];
@@ -700,7 +748,9 @@ function vicRun(text, key, spare1, spare2, numericKey, decode) {
     for (const ch of String(text).toUpperCase()) {
         if (table.encode.has(ch)) digits += table.encode.get(ch);
     }
-    return csVicAdd(digits, numericKey, false);
+    digits = csVicAdd(digits, numericKey, false);
+    if (transKey) digits = csVicTranspose(digits, transKey, blockWidth, false);
+    return digits;
 }
 
 /* ------------------------------------------------------------ Book cipher
@@ -742,4 +792,45 @@ function bookCipherRun(codes, source, format, numberingStart, ignoreSpaces, firs
         }
     }
     return out.trimEnd();
+}
+
+/* ------------------------------------------------------------ One Time Pad
+ * Vigenere over an optional keyed alphabet: each letter is shifted by the key
+ * letter at the same position. Non-letters are preserved and do not consume a key
+ * letter, so the pad must cover every letter of the message. Decoding subtracts.
+ */
+function oneTimePadRun(input, alphabetKey, key, decode) {
+    const alphabet = cfKeyedAlphabet(String(alphabetKey == null ? "" : alphabetKey).toUpperCase().replace(/[^A-Z]/g, ""), CF_ALPHABET, null);
+    const pad = String(key == null ? "" : key).toUpperCase().replace(/[^A-Z]/g, "");
+    let used = 0;
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        const at = alphabet.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; continue; }
+        if (used >= pad.length) throw new Error("The key must be at least as long as the message.");
+        const shift = alphabet.indexOf(pad[used]);
+        used++;
+        out += alphabet[cfMod(at + (decode ? -shift : shift), 26)];
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Rot Special
+ * The shift grows with every letter: the first by 1, the second by 2, and so on
+ * (AAAA becomes BCDE, ABCD becomes BDFH). Keep non-letters passes punctuation
+ * through without advancing the counter; otherwise non-letters are dropped.
+ */
+function rotSpecialRun(input, keepNonLetters, decode) {
+    let step = 0;
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        const at = CF_ALPHABET.indexOf(ch.toUpperCase());
+        if (at < 0) {
+            if (keepNonLetters) out += ch;
+            continue;
+        }
+        step++;
+        out += CF_ALPHABET[cfMod(at + (decode ? -step : step), 26)];
+    }
+    return out;
 }

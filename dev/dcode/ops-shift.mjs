@@ -203,6 +203,208 @@ export const ops = [
         description: "Solitaire decoder: the same deck keystream is subtracted instead of added.",
         args: [{name: "Deck", type: "string", value: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}],
         run: (input, args) => solitaireRun(input, args, true)
+    },
+    {
+        name: "Quagmire I Cipher Encode",
+        group: GROUP,
+        description: "dCode's Quagmire I (plan K1): the first keyword builds a mixed alphabet used to locate plaintext letters while the ciphertext alphabet stays standard. The indicator key repeats over the letters, each key letter is read in the standard alphabet, and the anchor letter fixes the reference column of the mixed alphabet (A by convention). Non-letters pass through and do not advance the key.",
+        args: [
+            {name: "Plaintext alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, false)
+    },
+    {
+        name: "Quagmire I Cipher Decode",
+        group: GROUP,
+        description: "Inverse Quagmire I: each ciphertext letter is read in the standard alphabet, the key shift and anchor are removed, and the result is looked up in the mixed plaintext alphabet. Use the same keys and anchor as the encoder; non-letters pass through unchanged.",
+        args: [
+            {name: "Plaintext alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, true)
+    },
+    {
+        name: "Quagmire II Cipher Encode",
+        group: GROUP,
+        description: "dCode's Quagmire II (plan K2): the plaintext alphabet stays standard while the first keyword builds the mixed ciphertext alphabet. The indicator key repeats over the letters, each key letter is located in the mixed alphabet, and the anchor letter fixes the reference column of the standard alphabet. Non-letters pass through and do not advance the key.",
+        args: [
+            {name: "Ciphertext alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, false)
+    },
+    {
+        name: "Quagmire II Cipher Decode",
+        group: GROUP,
+        description: "Inverse Quagmire II: each ciphertext letter is located in the mixed alphabet, the key shift and anchor are removed, and the result is read from the standard plaintext alphabet. Use the same alphabet key and indicator key as the encoder.",
+        args: [
+            {name: "Ciphertext alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, true)
+    },
+    {
+        name: "Quagmire III Cipher Encode",
+        group: GROUP,
+        description: "dCode's Quagmire III (plan K3): one mixed alphabet, built from the keyword, is used on both sides. Both the plaintext letter and the indicator key letter are located in that alphabet, and the anchor letter fixes the reference column. Non-letters pass through and do not advance the key.",
+        args: [
+            {name: "Alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, false)
+    },
+    {
+        name: "Quagmire III Cipher Decode",
+        group: GROUP,
+        description: "Inverse Quagmire III: the ciphertext letter, the key letter and the anchor are all located in the same mixed alphabet; the shift is removed and the plaintext is read from that alphabet. Use the same keyword, indicator key and anchor as the encoder.",
+        args: [
+            {name: "Alphabet key", type: "string", value: "SECRET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, true)
+    },
+    {
+        name: "Quagmire IV Cipher Encode",
+        group: GROUP,
+        description: "dCode's Quagmire IV (plan K4): two keyed alphabets, one for the plaintext and one for the ciphertext. The indicator key repeats; its letters are located in the ciphertext alphabet, the anchor letter is read in the plaintext alphabet, and each row is aligned on that anchor column. Non-letters pass through and do not advance the key.",
+        args: [
+            {name: "Plaintext alphabet key", type: "string", value: "SECRET"},
+            {name: "Ciphertext alphabet key", type: "string", value: "ALPHABET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, false)
+    },
+    {
+        name: "Quagmire IV Cipher Decode",
+        group: GROUP,
+        description: "Inverse Quagmire IV: the ciphertext letter, the indicator key letter and the anchor are resolved against the two keyed alphabets, and the plaintext letter is read from the plaintext alphabet. Use the same four parameters as the encoder.",
+        args: [
+            {name: "Plaintext alphabet key", type: "string", value: "SECRET"},
+            {name: "Ciphertext alphabet key", type: "string", value: "ALPHABET"},
+            {name: "Indicator key", type: "string", value: "CODE"},
+            {name: "Anchor letter", type: "string", value: "A"}
+        ],
+        run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, true)
+    },
+    {
+        name: "Gromark Cipher Encode",
+        group: GROUP,
+        description: "Gromark (GRONsfeld + Mixed Alphabet + Running Key): the keyword builds a K2M mixed alphabet by writing it with the rest of A-Z in rows and reading the columns by keyword rank, while the primer extends into a Fibonacci mod-10 running key. Each letter's position plus its key digit is read from the mixed alphabet; non-letters pass through and do not consume the key.",
+        args: [
+            {name: "Keyword", type: "string", value: "ALPHABET"},
+            {name: "Primer", type: "string", value: "54321"}
+        ],
+        run: (input, args) => gromarkRun(input, args[0], args[1], false)
+    },
+    {
+        name: "Gromark Cipher Decode",
+        group: GROUP,
+        description: "Gromark decoder: the ciphertext letter's position in the mixed alphabet is found, the Fibonacci key digit is subtracted, and the result is read from the standard alphabet. Use the same keyword and primer as the encoder; non-letters pass through unchanged.",
+        args: [
+            {name: "Keyword", type: "string", value: "ALPHABET"},
+            {name: "Primer", type: "string", value: "54321"}
+        ],
+        run: (input, args) => gromarkRun(input, args[0], args[1], true)
+    },
+    {
+        name: "Alberti Cipher Encode",
+        group: GROUP,
+        description: "dCode's Alberti disk: the plaintext is read on the outer (large) disk and the aligned inner (small) letter is written. The inner disk starts at the initial shift and advances by the periodic increment after every period's worth of letters. The two disk strings define the alphabets and their case; unsupported characters pass through.",
+        args: [
+            {name: "Disk 1 (large ring)", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Disk 2 (small ring)", type: "string", value: "abcdefghijklmnopqrstuvwxyz"},
+            {name: "Initial shift", type: "number", value: 0},
+            {name: "Periodic increment", type: "number", value: 1},
+            {name: "Period length", type: "number", value: 4}
+        ],
+        run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), false)
+    },
+    {
+        name: "Alberti Cipher Decode",
+        group: GROUP,
+        description: "Inverse Alberti: the ciphertext is read on the inner disk and the aligned outer letter is written, with the same shift schedule moving backwards through the periods. Use the same disks, initial shift, increment and period as the encoder.",
+        args: [
+            {name: "Disk 1 (large ring)", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Disk 2 (small ring)", type: "string", value: "abcdefghijklmnopqrstuvwxyz"},
+            {name: "Initial shift", type: "number", value: 0},
+            {name: "Periodic increment", type: "number", value: 1},
+            {name: "Period length", type: "number", value: 4}
+        ],
+        run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), true)
+    },
+    {
+        name: "Bellaso Cipher Encode",
+        group: GROUP,
+        description: "dCode's Bellaso cipher: the generation key is split in two, each half is completed with the remaining alphabet letters, and the N alphabets rotate the second half by the chosen step. Every base-alphabet letter is assigned to one alphabet, and the cipher key selects one alphabet per word; each alphabet swaps letters half a turn apart, so the same operation decodes. Non-letters and word breaks are preserved.",
+        args: [
+            {name: "Cipher key", type: "string", value: "GIOVAN"},
+            {name: "Alphabet used", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Number of alphabets", type: "number", value: 5},
+            {name: "Shift between alphabets", type: "number", value: 1},
+            {name: "Generation key", type: "string", value: "CHIAVEALFABETICA"}
+        ],
+        run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
+    },
+    {
+        name: "Bellaso Cipher Decode",
+        group: GROUP,
+        description: "Inverse Bellaso: the substitution is reciprocal, so the same alphabets and per-word key mapping are applied again. Use the same generation key, cipher key, alphabet, alphabet count and shift as the encoder.",
+        args: [
+            {name: "Cipher key", type: "string", value: "GIOVAN"},
+            {name: "Alphabet used", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Number of alphabets", type: "number", value: 5},
+            {name: "Shift between alphabets", type: "number", value: 1},
+            {name: "Generation key", type: "string", value: "CHIAVEALFABETICA"}
+        ],
+        run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
+    },
+    {
+        name: "Rozier Cipher Encode",
+        group: GROUP,
+        description: "Rozier cipher: the key is first converted to a Vigenere key by replacing each letter with its difference from the next key letter modulo the alphabet, wrapping from the last letter to the first. The message is then Vigenere-encoded with that derived key; non-letters pass through and do not advance it.",
+        args: [
+            {name: "Initial key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => rozierRun(input, args[0], args[1], false)
+    },
+    {
+        name: "Rozier Cipher Decode",
+        group: GROUP,
+        description: "Inverse Rozier: the same derived key is subtracted instead of added. Use the same initial key and alphabet as the encoder; non-letters pass through unchanged.",
+        args: [
+            {name: "Initial key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => rozierRun(input, args[0], args[1], true)
+    },
+    {
+        name: "Wolseley Cipher Encode",
+        group: GROUP,
+        description: "Wolseley cipher: a keyed alphabet is built from the keyword over a 25-letter alphabet that omits J (V-removal, W-removal and the unusual 26-letter variant are also offered), then each letter is replaced by the one the same distance from the end, so the substitution is reciprocal. Unsupported letters pass through.",
+        args: [
+            {name: "Key (word)", type: "string", value: "SECRET"},
+            {name: "Remove", type: "option", value: ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"]}
+        ],
+        run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
+    },
+    {
+        name: "Wolseley Cipher Decode",
+        group: GROUP,
+        description: "Inverse Wolseley: the substitution is its own inverse, so the same key and removal option are applied again. A letter removed by the option (J, V or W) cannot be restored; unsupported letters pass through.",
+        args: [
+            {name: "Key (word)", type: "string", value: "SECRET"},
+            {name: "Remove", type: "option", value: ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"]}
+        ],
+        run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
     }
 ];
 
@@ -218,7 +420,16 @@ export const pairs = [
     {id: "vigenere-multiplicative", encode: "Vigenere Multiplicative Cipher Encode", decode: "Vigenere Multiplicative Cipher Decode", args: ["11,5,25", ","], sample: "4,3,15,4,5", expected: "4,3,15,4,5"},
     {id: "vernam", encode: "Vernam Cipher Encode", decode: "Vernam Cipher Decode", args: ["KEYWO"], sample: "DCODE"},
     {id: "chaocipher", encode: "Chaocipher Encode", decode: "Chaocipher Decode", args: ["CHAOBDEFGIJKLMNPQRSTUVWXYZ", "CIPHERABDFGJKLMNOQSTUVWXYZ"]},
-    {id: "solitaire", encode: "Solitaire Cipher Encode", decode: "Solitaire Cipher Decode", args: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"]}
+    {id: "solitaire", encode: "Solitaire Cipher Encode", decode: "Solitaire Cipher Decode", args: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"]},
+    {id: "quagmire-1", encode: "Quagmire I Cipher Encode", decode: "Quagmire I Cipher Decode", args: ["SECRET", "CODE", "A"]},
+    {id: "quagmire-2", encode: "Quagmire II Cipher Encode", decode: "Quagmire II Cipher Decode", args: ["SECRET", "CODE", "A"]},
+    {id: "quagmire-3", encode: "Quagmire III Cipher Encode", decode: "Quagmire III Cipher Decode", args: ["SECRET", "CODE", "A"]},
+    {id: "quagmire-4", encode: "Quagmire IV Cipher Encode", decode: "Quagmire IV Cipher Decode", args: ["SECRET", "ALPHABET", "CODE", "A"]},
+    {id: "gromark", encode: "Gromark Cipher Encode", decode: "Gromark Cipher Decode", args: ["ALPHABET", "54321"]},
+    {id: "alberti", encode: "Alberti Cipher Encode", decode: "Alberti Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", 1, 2, 3], sample: "DCODE"},
+    {id: "bellaso", encode: "Bellaso Cipher Encode", decode: "Bellaso Cipher Decode", args: ["GIOVAN", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 5, 1, "CHIAVEALFABETICA"]},
+    {id: "rozier", encode: "Rozier Cipher Encode", decode: "Rozier Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]},
+    {id: "wolseley", encode: "Wolseley Cipher Encode", decode: "Wolseley Cipher Decode", args: ["SECRET", "J (replaced by I)"]}
 ];
 
 export const checks = [
@@ -249,5 +460,27 @@ export const checks = [
     {name: "Chaocipher Encode", input: "DCODE", args: {"Left alphabet (cipher)": "CHAOBDEFGIJKLMNPQRSTUVWXYZ", "Right alphabet (plain)": "CIPHERABDFGJKLMNOQSTUVWXYZ"}, expected: "GZNDZ"},
     {name: "Chaocipher Decode", input: "GZNDZ", args: {"Left alphabet (cipher)": "CHAOBDEFGIJKLMNPQRSTUVWXYZ", "Right alphabet (plain)": "CIPHERABDFGJKLMNOQSTUVWXYZ"}, expected: "DCODE"},
     {name: "Solitaire Cipher Encode", input: "CRYPTONOMICON", args: {Deck: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}, expected: "GOINBNFUQPWBG"},
-    {name: "Solitaire Cipher Decode", input: "GOINBNFUQPWBG", args: {Deck: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}, expected: "CRYPTONOMICON"}
+    {name: "Solitaire Cipher Decode", input: "GOINBNFUQPWBG", args: {Deck: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}, expected: "CRYPTONOMICON"},
+    // All eight Quagmire vectors are the worked examples printed on the four dCode
+    // pages; Gromark's pair is the page's GROMARK / ALPHABET / 54321 example.
+    {name: "Quagmire I Cipher Encode", input: "DCODE", args: {"Plaintext alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "ELPGY"},
+    {name: "Quagmire I Cipher Decode", input: "QDDIMUBA", args: {"Plaintext alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "QUAGMIRE"},
+    {name: "Quagmire II Cipher Encode", input: "DCODE", args: {"Ciphertext alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "AQVTB"},
+    {name: "Quagmire II Cipher Decode", input: "PIDDLZYA", args: {"Ciphertext alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "QUAGMIRE"},
+    {name: "Quagmire III Cipher Encode", input: "DCODE", args: {"Alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "TLQRY"},
+    {name: "Quagmire III Cipher Decode", input: "NBDAJXAX", args: {"Alphabet key": "SECRET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "QUAGMIRE"},
+    {name: "Quagmire IV Cipher Encode", input: "DCODE", args: {"Plaintext alphabet key": "SECRET", "Ciphertext alphabet key": "ALPHABET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "FKUCH"},
+    {name: "Quagmire IV Cipher Decode", input: "VEDFQWTL", args: {"Plaintext alphabet key": "SECRET", "Ciphertext alphabet key": "ALPHABET", "Indicator key": "CODE", "Anchor letter": "A"}, expected: "QUAGMIRE"},
+    {name: "Gromark Cipher Encode", input: "GROMARK", args: {Keyword: "ALPHABET", Primer: "54321"}, expected: "HONYCAN"},
+    {name: "Gromark Cipher Decode", input: "HONYCAN", args: {Keyword: "ALPHABET", Primer: "54321"}, expected: "GROMARK"},
+    // The four pairs below are the worked examples on the dCode pages; Bellaso uses
+    // the 20-letter Italian alphabet and its 5-alphabet generation key from the page.
+    {name: "Alberti Cipher Encode", input: "DCODE", args: {"Disk 1 (large ring)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Disk 2 (small ring)": "abcdefghijklmnopqrstuvwxyz", "Initial shift": 1, "Periodic increment": 2, "Period length": 3}, expected: "edpgh"},
+    {name: "Alberti Cipher Decode", input: "edpgh", args: {"Disk 1 (large ring)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Disk 2 (small ring)": "abcdefghijklmnopqrstuvwxyz", "Initial shift": 1, "Periodic increment": 2, "Period length": 3}, expected: "DCODE"},
+    {name: "Bellaso Cipher Encode", input: "DCODE BELLASO", args: {"Cipher key": "GIOVAN", "Alphabet used": "ABCDEFGHILMNOPQRSTVX", "Number of alphabets": 5, "Shift between alphabets": 1, "Generation key": "CHIAVEALFABETICA"}, expected: "QLEQO HNOOPGL"},
+    {name: "Bellaso Cipher Decode", input: "QLEQO HNOOPGL", args: {"Cipher key": "GIOVAN", "Alphabet used": "ABCDEFGHILMNOPQRSTVX", "Number of alphabets": 5, "Shift between alphabets": 1, "Generation key": "CHIAVEALFABETICA"}, expected: "DCODE BELLASO"},
+    {name: "Rozier Cipher Encode", input: "ROZIER", args: {"Initial key": "DCODE", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, expected: "QAOJDQ"},
+    {name: "Rozier Cipher Decode", input: "QAOJDQ", args: {"Initial key": "DCODE", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, expected: "ROZIER"},
+    {name: "Wolseley Cipher Encode", input: "WOLSELEY", args: {"Key (word)": "SECRET", Remove: "J (replaced by I)"}, expected: "RFIZYIYE"},
+    {name: "Wolseley Cipher Decode", input: "RFIZYIYE", args: {"Key (word)": "SECRET", Remove: "J (replaced by I)"}, expected: "WOLSELEY"}
 ];

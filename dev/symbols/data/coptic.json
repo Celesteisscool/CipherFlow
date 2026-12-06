@@ -1,0 +1,246 @@
+{
+  "slug": "coptic",
+  "name": "Coptic Alphabet",
+  "artFrom": "dcode",
+  "dropped": [],
+  "source": {
+    "cachesleuth": null,
+    "dcode": {
+      "page": "https://www.dcode.fr/coptic-alphabet"
+    }
+  },
+  "descriptor": {
+    "letters": "",
+    "numbers": "",
+    "otherchars": "",
+    "othernames": "",
+    "digraphs": [],
+    "lcdir": "",
+    "ucdir": "",
+    "font": ""
+  },
+  "counts": {
+    "declared": 35,
+    "uniqueFiles": 35,
+    "manifestFiles": 0,
+    "downloaded": 35,
+    "failed": 0,
+    "unmapped": 0
+  },
+  "glyphs": [
+    {
+      "index": 1,
+      "key": "Ϣ",
+      "label": "Ϣ",
+      "file": "art/coptic/_dcode/char(994).png"
+    },
+    {
+      "index": 2,
+      "key": "Ϥ",
+      "label": "Ϥ",
+      "file": "art/coptic/_dcode/char(996).png"
+    },
+    {
+      "index": 3,
+      "key": "Ϧ",
+      "label": "Ϧ",
+      "file": "art/coptic/_dcode/char(998).png"
+    },
+    {
+      "index": 4,
+      "key": "ϧ",
+      "label": "ϧ",
+      "file": "art/coptic/_dcode/char(999).png"
+    },
+    {
+      "index": 5,
+      "key": "Ϩ",
+      "label": "Ϩ",
+      "file": "art/coptic/_dcode/char(1000).png"
+    },
+    {
+      "index": 6,
+      "key": "Ϫ",
+      "label": "Ϫ",
+      "file": "art/coptic/_dcode/char(1002).png"
+    },
+    {
+      "index": 7,
+      "key": "Ϭ",
+      "label": "Ϭ",
+      "file": "art/coptic/_dcode/char(1004).png"
+    },
+    {
+      "index": 8,
+      "key": "Ϯ",
+      "label": "Ϯ",
+      "file": "art/coptic/_dcode/char(1006).png"
+    },
+    {
+      "index": 9,
+      "key": "Ⲁ",
+      "label": "Ⲁ",
+      "file": "art/coptic/_dcode/char(11392).png"
+    },
+    {
+      "index": 10,
+      "key": "Ⲃ",
+      "label": "Ⲃ",
+      "file": "art/coptic/_dcode/char(11394).png"
+    },
+    {
+      "index": 11,
+      "key": "Ⲅ",
+      "label": "Ⲅ",
+      "file": "art/coptic/_dcode/char(11396).png"
+    },
+    {
+      "index": 12,
+      "key": "Ⲇ",
+      "label": "Ⲇ",
+      "file": "art/coptic/_dcode/char(11398).png"
+    },
+    {
+      "index": 13,
+      "key": "Ⲉ",
+      "label": "Ⲉ",
+      "file": "art/coptic/_dcode/char(11400).png"
+    },
+    {
+      "index": 14,
+      "key": "Ⲋ",
+      "label": "Ⲋ",
+      "file": "art/coptic/_dcode/char(11402).png"
+    },
+    {
+      "index": 15,
+      "key": "Ⲍ",
+      "label": "Ⲍ",
+      "file": "art/coptic/_dcode/char(11404).png"
+    },
+    {
+      "index": 16,
+      "key": "Ⲏ",
+      "label": "Ⲏ",
+      "file": "art/coptic/_dcode/char(11406).png"
+    },
+    {
+      "index": 17,
+      "key": "Ⲑ",
+      "label": "Ⲑ",
+      "file": "art/coptic/_dcode/char(11408).png"
+    },
+    {
+      "index": 18,
+      "key": "Ⲓ",
+      "label": "Ⲓ",
+      "file": "art/coptic/_dcode/char(11410).png"
+    },
+    {
+      "index": 19,
+      "key": "Ⲕ",
+      "label": "Ⲕ",
+      "file": "art/coptic/_dcode/char(11412).png"
+    },
+    {
+      "index": 20,
+      "key": "Ⲗ",
+      "label": "Ⲗ",
+      "file": "art/coptic/_dcode/char(11414).png"
+    },
+    {
+      "index": 21,
+      "key": "Ⲙ",
+      "label": "Ⲙ",
+      "file": "art/coptic/_dcode/char(11416).png"
+    },
+    {
+      "index": 22,
+      "key": "Ⲛ",
+      "label": "Ⲛ",
+      "file": "art/coptic/_dcode/char(11418).png"
+    },
+    {
+      "index": 23,
+      "key": "Ⲝ",
+      "label": "Ⲝ",
+      "file": "art/coptic/_dcode/char(11420).png"
+    },
+    {
+      "index": 24,
+      "key": "Ⲟ",
+      "label": "Ⲟ",
+      "file": "art/coptic/_dcode/char(11422).png"
+    },
+    {
+      "index": 25,
+      "key": "Ⲡ",
+      "label": "Ⲡ",
+      "file": "art/coptic/_dcode/char(11424).png"
+    },
+    {
+      "index": 26,
+      "key": "Ⲣ",
+      "label": "Ⲣ",
+      "file": "art/coptic/_dcode/char(11426).png"
+    },
+    {
+      "index": 27,
+      "key": "Ⲥ",
+      "label": "Ⲥ",
+      "file": "art/coptic/_dcode/char(11428).png"
+    },
+    {
+      "index": 28,
+      "key": "Ⲧ",
+      "label": "Ⲧ",
+      "file": "art/coptic/_dcode/char(11430).png"
+    },
+    {
+      "index": 29,
+      "key": "Ⲩ",
+      "label": "Ⲩ",
+      "file": "art/coptic/_dcode/char(11432).png"
+    },
+    {
+      "index": 30,
+      "key": "Ⲫ",
+      "label": "Ⲫ",
+      "file": "art/coptic/_dcode/char(11434).png"
+    },
+    {
+      "index": 31,
+      "key": "Ⲭ",
+      "label": "Ⲭ",
+      "file": "art/coptic/_dcode/char(11436).png"
+    },
+    {
+      "index": 32,
+      "key": "Ⲯ",
+      "label": "Ⲯ",
+      "file": "art/coptic/_dcode/char(11438).png"
+    },
+    {
+      "index": 33,
+      "key": "Ⲱ",
+      "label": "Ⲱ",
+      "file": "art/coptic/_dcode/char(11440).png"
+    },
+    {
+      "index": 34,
+      "key": "Ⳁ",
+      "label": "Ⳁ",
+      "file": "art/coptic/_dcode/char(11456).png"
+    },
+    {
+      "index": 35,
+      "key": "Ⳉ",
+      "label": "Ⳉ",
+      "file": "art/coptic/_dcode/char(11464).png"
+    }
+  ],
+  "unmapped": [],
+  "failed": [],
+  "dcode": null,
+  "check": "PASS"
+}

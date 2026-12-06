@@ -566,3 +566,184 @@ function polluxRun(text, poolName, decode) {
     }
     return out;
 }
+
+/* ------------------------------------------------------------ ASCII shift
+ * Codes 0-127 are shifted circularly; anything above the ASCII range is passed
+ * through untouched so Unicode text survives an ASCII-only operation.
+ */
+function asciiShiftRun(input, shift, decode) {
+    const n = Math.floor(shift) || 0;
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        const code = ch.codePointAt(0);
+        out += code > 127 ? ch : String.fromCharCode(cfMod(code + (decode ? -n : n), 128));
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ K6 / K7 codes
+ * The page's four scissors: increasing or decreasing, wrapped to 1-26 or allowed
+ * to run through zero into negative numbers. `d` is the distance from K, so the
+ * scale always starts on the anchor whatever the alphabet position.
+ */
+function kCodeRun(input, anchor, variant, separator, leadingZeros, decode) {
+    const sep = String(separator == null ? "" : separator);
+    if (!sep) throw new Error("Choose a non-empty separator for the K6/K7 numbers.");
+    const values = CF_ALPHABET.split("").map((_, i) => {
+        const d = cfMod(i - 10, 26);
+        if (variant === 1) return cfMod(anchor - 1 + d, 26) + 1;
+        if (variant === 2) return d >= 16 ? anchor + d - 26 : anchor + d;
+        if (variant === 3) return cfMod(anchor - d - 1, 26) + 1;
+        return d >= 16 ? anchor - d + 26 : anchor - d;
+    });
+    if (decode) {
+        const byValue = new Map(values.map((value, i) => [value, CF_ALPHABET[i]]));
+        let out = "";
+        for (const token of String(input == null ? "" : input).split(sep)) {
+            const clean = token.trim();
+            if (!clean) continue;
+            const value = Number(clean);
+            out += byValue.has(value) ? byValue.get(value) : "?";
+        }
+        return out;
+    }
+    const parts = [];
+    for (const ch of String(input == null ? "" : input).toUpperCase()) {
+        const at = CF_ALPHABET.indexOf(ch);
+        if (at < 0) continue;
+        let text = String(values[at]);
+        if (leadingZeros && text.length === 1) text = "0" + text;
+        parts.push(text);
+    }
+    return parts.join(sep);
+}
+
+/* ------------------------------------------------------------ Trithemius Ave Maria
+ * The first page of the Polygraphia: 23 Latin letters, each with two words from
+ * the two columns of the table. The columns alternate with each encoded letter.
+ * Latin has no J, V or W here; they fold to I and U as the page states.
+ */
+const AVE_MARIA_WORDS = {
+    A: ["deus", "clemens"], B: ["creator", "clementissimus"], C: ["conditor", "pius"],
+    D: ["opifex", "piissimus"], E: ["dominus", "magnus"], F: ["dominator", "excelsus"],
+    G: ["consolator", "maximus"], H: ["arbiter", "optimus"], I: ["iudex", "sapientissimus"],
+    K: ["illuminator", "inuisibilis"], L: ["illustrator", "immortalis"], M: ["rector", "aeternus"],
+    N: ["rex", "sempiternus"], O: ["imperator", "gloriosus"], P: ["gubernator", "fortissimus"],
+    Q: ["factor", "sanctissimus"], R: ["fabricator", "incompraehensibilis"], S: ["conseruator", "omnipotens"],
+    T: ["redemptor", "pacificus"], U: ["auctor", "misericors"], X: ["princeps", "misericordissimus"],
+    Y: ["pastor", "conctipotens"], Z: ["moderator", "magnificus"]
+};
+const AVE_MARIA_REVERSE = new Map();
+for (const letter of Object.keys(AVE_MARIA_WORDS)) {
+    for (const word of AVE_MARIA_WORDS[letter]) AVE_MARIA_REVERSE.set(word, letter);
+}
+function aveMariaRun(input, separator, decode) {
+    const text = String(input == null ? "" : input);
+    if (!decode) {
+        const sep = String(separator == null ? " " : separator);
+        const words = [];
+        for (const raw of text.toUpperCase()) {
+            const letter = raw === "J" ? "I" : raw === "V" || raw === "W" ? "U" : raw;
+            if (!AVE_MARIA_WORDS[letter]) continue;
+            words.push(AVE_MARIA_WORDS[letter][words.length % 2]);
+        }
+        return words.join(sep);
+    }
+    let out = "";
+    for (const token of text.match(/[A-Za-z\u00C0-\u00FF]+|[^A-Za-z\u00C0-\u00FF\s]+/g) || []) {
+        const letter = /^[A-Za-z\u00C0-\u00FF]+$/.test(token) ? AVE_MARIA_REVERSE.get(token.toLowerCase()) : null;
+        out += letter || (/^[A-Za-z\u00C0-\u00FF]+$/.test(token) ? "" : token);
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Base100
+ * Each UTF-8 byte becomes one emoji in U+1F3F7..U+1F4F6 (byte value added to the
+ * base). Decoding keeps only code points in that range and reads the bytes back as
+ * UTF-8; other characters, such as spaces added between emoji, are ignored.
+ */
+const BASE100_BASE = 0x1F3F7;
+function base100Run(input, decode) {
+    const text = String(input == null ? "" : input);
+    if (!decode) {
+        return Array.from(new TextEncoder().encode(text), byte => String.fromCodePoint(BASE100_BASE + byte)).join("");
+    }
+    const bytes = [];
+    for (const ch of text) {
+        const code = ch.codePointAt(0);
+        if (code >= BASE100_BASE && code <= BASE100_BASE + 255) bytes.push(code - BASE100_BASE);
+    }
+    try {
+        return new TextDecoder("utf-8", {fatal: true}).decode(new Uint8Array(bytes));
+    } catch (error) {
+        throw new Error("The Base100 symbols do not form a valid UTF-8 byte sequence.");
+    }
+}
+
+/* ------------------------------------------------------------ Keyboard change
+ * The page compares the printed 26-letter layout strings, so index 0 of AZERTY (A)
+ * corresponds to index 0 of QWERTY (Q). The letter sequences match the CacheSleuth
+ * keyboard option, which keeps both operations consistent.
+ */
+const KEYBOARD_LAYOUTS = {
+    QWERTY: "qwertyuiopasdfghjklzxcvbnm",
+    QWERTZ: "qwertzuiopasdfghjklyxcvbnm",
+    AZERTY: "azertyuiopqsdfghjklmwxcvbn"
+};
+const KEYBOARD_ROWS = {
+    QWERTY: ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"],
+    QWERTZ: ["1234567890", "qwertzuiop", "asdfghjkl", "yxcvbnm"],
+    AZERTY: ["1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn"]
+};
+function keyboardChangeRun(input, fromValue, toValue, decode) {
+    const names = Object.keys(KEYBOARD_LAYOUTS);
+    const fromName = cfOption(fromValue, names, "QWERTY");
+    const toName = cfOption(toValue, names, "AZERTY");
+    const source = KEYBOARD_LAYOUTS[decode ? toName : fromName];
+    const target = KEYBOARD_LAYOUTS[decode ? fromName : toName];
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        const at = source.indexOf(ch.toLowerCase());
+        if (at < 0) { out += ch; continue; }
+        const mapped = target[at];
+        out += /[A-Z]/.test(ch) ? mapped.toUpperCase() : mapped;
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Keyboard shift
+ * Moves to the neighbouring key in the layout's physical rows. Left/right stay
+ * in the row (wrapping when asked); up/down keep the character index in the row
+ * above or below, and leave a character alone when that row is too short.
+ */
+function keyboardShiftRun(input, layoutValue, directionValue, wrapValue, decode) {
+    const names = Object.keys(KEYBOARD_ROWS);
+    const rows = KEYBOARD_ROWS[cfOption(layoutValue, names, "QWERTY")];
+    const direction = cfOption(directionValue, ["Left", "Right", "Up", "Down"], "Right");
+    const wrap = cfOption(wrapValue, ["Yes", "No"], "Yes") === "Yes";
+    const step = direction === "Left" ? -1 : direction === "Right" ? 1 : 0;
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        const lower = ch.toLowerCase();
+        let rowAt = -1;
+        let colAt = -1;
+        for (let r = 0; r < rows.length; r++) {
+            const col = rows[r].indexOf(lower);
+            if (col >= 0) { rowAt = r; colAt = col; break; }
+        }
+        if (rowAt < 0) { out += ch; continue; }
+        let mapped = null;
+        if (step !== 0) {
+            const col = colAt + (decode ? -step : step);
+            if (col >= 0 && col < rows[rowAt].length) mapped = rows[rowAt][col];
+            else if (wrap) mapped = rows[rowAt][cfMod(col, rows[rowAt].length)];
+        } else {
+            const delta = direction === "Up" ? -1 : 1;
+            const row = rowAt + (decode ? -delta : delta);
+            if (row >= 0 && row < rows.length && colAt < rows[row].length) mapped = rows[row][colAt];
+        }
+        if (mapped == null) { out += ch; continue; }
+        out += /[A-Z]/.test(ch) ? mapped.toUpperCase() : mapped;
+    }
+    return out;
+}

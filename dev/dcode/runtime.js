@@ -511,4 +511,226 @@ function solitaireRun(input, args, decode) {
     return cfMapLetters(input, (p, pos) => cfLetter(decode ? p - stream[pos] : p + stream[pos]));
 }
 
+/* ------------------------------------------------------------ Quagmire
+ * dCode's four Quagmire variants. The first keyword(s) build the mixed
+ * alphabet(s): I keyed plaintext + straight ciphertext, II straight plaintext +
+ * keyed ciphertext, III one keyed alphabet on both sides, IV two keyed alphabets.
+ * The indicator key repeats over the letters, and the anchor letter fixes the
+ * reference column of the relevant alphabet (A by convention).
+ */
+function quagmireRun(input, key1, key2, indicatorKey, anchor, variant, decode) {
+    const period = cfKeyLetters(indicatorKey);
+    if (!period.length) throw new Error("The indicator key must have at least one letter.");
+    const plain = variant === 2 ? CF_ALPHABET : cfKeyedAlphabet(key1, CF_ALPHABET);
+    const cipher = variant === 1 ? CF_ALPHABET : cfKeyedAlphabet(variant === 4 ? key2 : key1, CF_ALPHABET);
+    const anchorLetter = String(anchor == null ? "" : anchor).toUpperCase().replace(/[^A-Z]/g, "").slice(0, 1) || "A";
+    const anchorPlain = plain.indexOf(anchorLetter);
+    const anchorStandard = CF_ALPHABET.indexOf(anchorLetter);
+    if (anchorPlain < 0 || anchorStandard < 0) throw new Error(`The anchor letter ${anchorLetter} is not in the alphabet.`);
+    return cfWalk(input, (ch, p, pos) => {
+        const keyLetter = period[pos % period.length];
+        const keyIndex = CF_ALPHABET.indexOf(keyLetter);
+        let out;
+        if (variant === 1) {
+            out = decode
+                ? plain[cfMod(CF_ALPHABET.indexOf(ch.toUpperCase()) - keyIndex + anchorPlain, 26)]
+                : CF_ALPHABET[cfMod(plain.indexOf(ch.toUpperCase()) + keyIndex - anchorPlain, 26)];
+        } else if (variant === 2) {
+            const mixedKey = cipher.indexOf(keyLetter);
+            out = decode
+                ? CF_ALPHABET[cfMod(cipher.indexOf(ch.toUpperCase()) - mixedKey + anchorStandard, 26)]
+                : cipher[cfMod(p + mixedKey - anchorStandard, 26)];
+        } else if (variant === 3) {
+            const mixedKey = plain.indexOf(keyLetter);
+            out = decode
+                ? plain[cfMod(plain.indexOf(ch.toUpperCase()) - mixedKey + anchorPlain, 26)]
+                : plain[cfMod(plain.indexOf(ch.toUpperCase()) + mixedKey - anchorPlain, 26)];
+        } else {
+            const mixedKey = cipher.indexOf(keyLetter);
+            out = decode
+                ? plain[cfMod(cipher.indexOf(ch.toUpperCase()) - mixedKey + anchorPlain, 26)]
+                : cipher[cfMod(plain.indexOf(ch.toUpperCase()) + mixedKey - anchorPlain, 26)];
+        }
+        return cfApplyCase(ch, out);
+    });
+}
+
+/* ------------------------------------------------------------ Gromark
+ * The keyword builds a K2M alphabet by writing it with the rest of A-Z in rows
+ * and reading the columns by keyword rank; the primer extends by adding
+ * neighbouring digits modulo 10. The plaintext rank plus the key digit is read
+ * from the mixed alphabet.
+ */
+function gromarkAlphabet(keyword) {
+    const key = [...new Set(String(keyword == null ? "" : keyword).toUpperCase().replace(/[^A-Z]/g, ""))].join("");
+    if (!key) throw new Error("The keyword must have at least one letter.");
+    const sequence = key + CF_ALPHABET.split("").filter(ch => !key.includes(ch)).join("");
+    const rows = Math.ceil(sequence.length / key.length);
+    const groups = Array.from({length: key.length}, (_, c) => {
+        let group = "";
+        for (let r = 0; r < rows; r++) {
+            const at = r * key.length + c;
+            if (at < sequence.length) group += sequence[at];
+        }
+        return group;
+    });
+    return cfKeyOrder(key).map(c => groups[c]).join("");
+}
+function gromarkKey(primer, length) {
+    const digits = String(primer == null ? "" : primer).replace(/[^0-9]/g, "").split("").map(Number);
+    if (digits.length < 2) throw new Error("The primer needs at least two digits.");
+    let at = 0;
+    while (digits.length < length) {
+        digits.push((digits[at] + digits[at + 1]) % 10);
+        at++;
+    }
+    return digits.slice(0, length);
+}
+function gromarkRun(input, keyword, primer, decode) {
+    const mixed = gromarkAlphabet(keyword);
+    const stream = gromarkKey(primer, cfLetterCount(input));
+    return cfWalk(input, (ch, p, pos) => {
+        const shift = stream[pos];
+        const out = decode
+            ? CF_ALPHABET[cfMod(mixed.indexOf(ch.toUpperCase()) - shift, 26)]
+            : mixed[cfMod(p + shift, 26)];
+        return cfApplyCase(ch, out);
+    });
+}
+
+/* ------------------------------------------------------------ Alberti
+ * Two concentric disks; each plaintext letter is read on the outer disk and the
+ * aligned inner letter is written. The inner disk advances `increment` letters
+ * after every `period` characters, starting from `initialShift`.
+ */
+function albertiLookup(alphabet, ch) {
+    const at = alphabet.indexOf(ch);
+    if (at >= 0) return at;
+    const lower = alphabet.indexOf(ch.toLowerCase());
+    if (lower >= 0) return lower;
+    return alphabet.indexOf(ch.toUpperCase());
+}
+function albertiRun(input, disk1, disk2, initialShift, period, increment, decode) {
+    const outer = String(disk1 == null ? "" : disk1) || CF_ALPHABET;
+    const inner = String(disk2 == null ? "" : disk2) || CF_ALPHABET.toLowerCase();
+    if (outer.length !== inner.length) throw new Error("The two disks must have the same number of characters.");
+    if (outer.length < 2) throw new Error("The disks need at least two characters.");
+    const step = Math.max(1, Math.floor(period) || 4);
+    const inc = Math.floor(increment) || 0;
+    const start = Math.floor(initialShift) || 0;
+    let out = "";
+    let pos = 0;
+    for (const ch of String(input == null ? "" : input)) {
+        const from = decode ? inner : outer;
+        const to = decode ? outer : inner;
+        const at = albertiLookup(from, ch);
+        if (at < 0) { out += ch; continue; }
+        const shift = start + Math.floor(pos / step) * inc;
+        out += to[cfMod(at + (decode ? -shift : shift), outer.length)];
+        pos++;
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Bellaso
+ * The generation key is split in two and each half completed with the remaining
+ * alphabet letters; later alphabets rotate the second half by n*i. Every letter
+ * of the base alphabet is assigned to one of the N alphabets in order, and a
+ * cipher-key letter selects its alphabet per word. Each alphabet is reciprocal:
+ * a letter and the one half the alphabet away replace each other.
+ */
+function bellasoAlphabets(alphabet, generationKey, count, shift) {
+    const key = [...new Set(String(generationKey == null ? "" : generationKey).toUpperCase().replace(/[^A-Z]/g, ""))].join("");
+    if (!key) throw new Error("The generation key must have at least one letter.");
+    const alpha = String(alphabet == null ? "" : alphabet).toUpperCase().replace(/[^A-Z]/g, "");
+    if (alpha.length < 2 || alpha.length % 2) throw new Error("The alphabet needs an even number of letters.");
+    for (const ch of key) if (!alpha.includes(ch)) throw new Error(`The generation key letter ${ch} is not in the alphabet.`);
+    const half = Math.ceil(key.length / 2);
+    const left = key.slice(0, half);
+    const right = key.slice(half);
+    const rest = alpha.split("").filter(ch => !key.includes(ch)).join("");
+    const take = Math.ceil(rest.length / 2);
+    const first = left + rest.slice(0, take);
+    const second = right + rest.slice(take);
+    const rotate = (text, by) => text.slice(by) + text.slice(0, by);
+    const n = Math.max(1, Math.floor(count) || 5);
+    const step = Math.floor(shift) || 0;
+    return Array.from({length: n}, (_, i) => first + rotate(second, cfMod(i * step, second.length)));
+}
+function bellasoRun(input, cipherKey, alphabetValue, count, shift, generationKey) {
+    const alphabets = bellasoAlphabets(alphabetValue, generationKey, count, shift);
+    const base = alphabets[0];
+    const groups = new Map();
+    base.split("").forEach((ch, i) => groups.set(ch, i % alphabets.length));
+    const keys = cfKeyLetters(cipherKey);
+    if (!keys.length) throw new Error("The cipher key must have at least one letter.");
+    const half = base.length / 2;
+    let out = "";
+    let word = 0;
+    for (const part of String(input == null ? "" : input).split(/([^A-Za-z]+)/)) {
+        if (!/[A-Za-z]/.test(part)) { out += part; continue; }
+        const keyLetter = keys[word % keys.length];
+        const group = groups.get(keyLetter);
+        if (group == null) throw new Error(`The cipher key letter ${keyLetter} is not in the alphabet.`);
+        const table = alphabets[group];
+        let encoded = "";
+        for (const ch of part) {
+            const at = table.indexOf(ch.toUpperCase());
+            if (at < 0) { encoded += ch; continue; }
+            encoded += cfApplyCase(ch, table[cfMod(at + half, table.length)]);
+        }
+        out += encoded;
+        word++;
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Rozier
+ * The key becomes a Vigenere key by replacing each letter with the difference to
+ * the next key letter, modulo the alphabet, then the message is Vigenere-encoded.
+ */
+function rozierRun(input, key, alphabetValue, decode) {
+    const alpha = String(alphabetValue == null ? "" : alphabetValue).toUpperCase() || CF_ALPHABET;
+    if (alpha.length < 2) throw new Error("The alphabet needs at least two letters.");
+    const letters = cfKeyLetters(key);
+    if (!letters.length) throw new Error("The key must have at least one letter.");
+    const shifts = letters.map((ch, i) => {
+        const from = alpha.indexOf(ch);
+        const to = alpha.indexOf(letters[(i + 1) % letters.length]);
+        if (from < 0 || to < 0) throw new Error(`The key letter ${ch} is not in the alphabet.`);
+        return cfMod(to - from, alpha.length);
+    });
+    let out = "";
+    let pos = 0;
+    for (const ch of String(input == null ? "" : input)) {
+        const at = alpha.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; continue; }
+        const shift = shifts[pos % shifts.length];
+        out += cfApplyCase(ch, alpha[cfMod(at + (decode ? -shift : shift), alpha.length)]);
+        pos++;
+    }
+    return out;
+}
+
+/* ------------------------------------------------------------ Wolseley
+ * Atbash inside a keyed alphabet: the letter at position n is replaced by the one
+ * at position length-1-n, so the substitution is its own inverse. By default the
+ * 25-letter alphabet omits J; dCode also offers V and W removal variants.
+ */
+function wolseleyRun(input, keyword, removal) {
+    const option = String(removal == null ? "" : removal);
+    const merge = option.startsWith("J") ? ["J", "I"] : option.startsWith("V") ? ["V", "U"] : option.startsWith("W") ? ["W", "V"] : null;
+    const base = merge ? CF_ALPHABET.replace(merge[0], "") : CF_ALPHABET;
+    const alphabet = cfKeyedAlphabet(keyword, base);
+    let out = "";
+    for (const ch of String(input == null ? "" : input)) {
+        let letter = ch.toUpperCase();
+        if (merge && letter === merge[0]) letter = merge[1];
+        const at = alphabet.indexOf(letter);
+        if (at < 0) { out += ch; continue; }
+        out += cfApplyCase(ch, alphabet[alphabet.length - 1 - at]);
+    }
+    return out;
+}
+
 

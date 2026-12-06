@@ -8,38 +8,48 @@
 const GROUP = "CacheSleuth · Code tools";
 const BASE_OPTIONS = ["Start at letters", "Start at numbers", "Start at functions"];
 const VANITY_MODES = ["Repeated key presses", "Key + position", "T9 keys only"];
-const SPELLING_ALPHABETS = ["NATO / ICAO", "APCO / Police", "US Joint Army/Navy"];
+const SPELLING_ALPHABETS = ["NATO / ICAO", "APCO / Police", "US Joint Army/Navy", "Able Baker", "Western Union", "RAF", "Dutch", "German", "Swedish", "Russian"];
 const FOUR_OPTIONS = ["Closed 4 = 1", "Open 4 = 0"];
+const MIC_EXAMPLE_GRID = "oooo.oooooo.o.o\no..............\n..........o....\n.o...o....oo.o.\no...o.o...oo...\noo..o..o...ooo.\n.o..o.o........\noo...o.o..o.oo.";
+const MIC_EXAMPLE_REPORT = "Date: October 17, 2005 [10/17/05]\nTime: 14:23\nSerial number (columns 13, 12, 11): 052857\nSerial number with column 14: 21052857\nParity: OK\nColumn | Meaning | Bits (64 to 1) | Value | ASCII | A=1 | + top dot\n1 | Row parity | - | - | - | - | -\n2 | Minute | 0010111 | 23 | - | W | 151\n3 | Unused | 0000000 | 0 | - | - | 128\n4 | Unused | 0000000 | 0 | - | - | 128\n5 | Hour | 0001110 | 14 | - | N | -\n6 | Day | 0010001 | 17 | - | Q | 145\n7 | Month | 0001010 | 10 | - | J | 138\n8 | Year | 0000101 | 5 | - | E | 133\n9 | Unused | 0000000 | 0 | - | - | 128\n10 | Separator | 0000000 | 0 | - | - | 128\n11 | Serial digits 5 and 6 | 0111001 | 57 | 9 | - | 185\n12 | Serial digits 3 and 4 | 0011100 | 28 | - | - | -\n13 | Serial digits 1 and 2 | 0000101 | 5 | - | E | 133\n14 | Serial prefix | 0010101 | 21 | - | U | -\n15 | Unknown | 0000000 | 0 | - | - | 128";
 
 export const ops = [
     /* ---------------------------------------------------------------- symbol alphabets */
     {
         name: "Abaddon Code Encode",
         group: GROUP,
-        description: "Abaddon code: A-Z and space each become a three-character group drawn from ¥, µ and þ. The table is the canonical alphabet from the CacheSleuth tool; unknown characters become question marks.",
-        args: [],
-        run: (input) => csAbaddonRun(input, false)
+        description: "Abaddon code: A-Z and space each become a three-character group drawn from the carrier symbols (¥, µ and þ by default). The carrier must be three distinct non-whitespace symbols; unknown characters become question marks.",
+        args: [
+            {name: "Carrier", type: "string", value: "¥µþ"}
+        ],
+        run: (input, args) => csAbaddonRun(input, args[0], false)
     },
     {
         name: "Abaddon Code Decode",
         group: GROUP,
-        description: "Abaddon decoder: reads whitespace-separated three-character groups back to A-Z, with ¥µµ as the space character. An unrecognised group becomes a question mark.",
-        args: [],
-        run: (input) => csAbaddonRun(input, true)
+        description: "Abaddon decoder: reads whitespace-separated three-symbol groups back to A-Z, with the carrier's first-second-second group as space. An unrecognised group becomes a question mark.",
+        args: [
+            {name: "Carrier", type: "string", value: "¥µþ"}
+        ],
+        run: (input, args) => csAbaddonRun(input, args[0], true)
     },
     {
         name: "Backslash Code Encode",
         group: GROUP,
-        description: "Backslash code: every letter becomes three symbols from |, / and \\, written as one continuous stream. Spaces and unsupported characters are dropped.",
-        args: [],
-        run: (input) => csBackslashRun(input, false)
+        description: "Backslash code: every letter becomes three symbols from its carrier (|, / and \\ by default), written as one continuous stream. The carrier must be three distinct non-whitespace symbols; spaces and unsupported characters are dropped.",
+        args: [
+            {name: "Carrier", type: "string", value: "|/\\"}
+        ],
+        run: (input, args) => csBackslashRun(input, args[0], false)
     },
     {
         name: "Backslash Code Decode",
         group: GROUP,
-        description: "Backslash decoder: reads the continuous stream three symbols at a time. Whitespace is ignored; an unknown triple becomes a question mark.",
-        args: [],
-        run: (input) => csBackslashRun(input, true)
+        description: "Backslash decoder: reads the continuous stream three carrier symbols at a time. Whitespace is ignored; an unknown triple becomes a question mark.",
+        args: [
+            {name: "Carrier", type: "string", value: "|/\\"}
+        ],
+        run: (input, args) => csBackslashRun(input, args[0], true)
     },
     {
         name: "Chinese Code Encode",
@@ -130,16 +140,20 @@ export const ops = [
     {
         name: "Seven-Segment Display Encode",
         group: GROUP,
-        description: "Seven-segment display: each letter or digit becomes the spaced set of lit segments, where A is ABCEFG and 8 is ABCDEFG. Spaces are ignored.",
-        args: [],
-        run: (input) => csSegmentRun(input, false)
+        description: "Segment display encoder: each supported letter or digit becomes the spaced set of lit segments for the chosen 7-, 9-, 14- or 16-segment display. The 9-segment display has no representation for some letters, which are dropped; spaces are ignored.",
+        args: [
+            {name: "Segments", type: "option", value: ["7 segments", "9 segments", "14 segments", "16 segments"]}
+        ],
+        run: (input, args) => csSegmentRun(input, args[0], false)
     },
     {
         name: "Seven-Segment Display Decode",
         group: GROUP,
-        description: "Seven-segment decoder: reads space-separated segment sets back to the matching letter or digit. Unknown sets become question marks.",
-        args: [],
-        run: (input) => csSegmentRun(input, true)
+        description: "Segment display decoder: reads space-separated segment sets back to characters for the chosen 7-, 9-, 14- or 16-segment display. Labels may be in any order; unknown sets become question marks.",
+        args: [
+            {name: "Segments", type: "option", value: ["7 segments", "9 segments", "14 segments", "16 segments"]}
+        ],
+        run: (input, args) => csSegmentRun(input, args[0], true)
     },
     {
         name: "Letters to Numbers",
@@ -289,7 +303,7 @@ export const ops = [
     {
         name: "Spelling Alphabet Encode",
         group: GROUP,
-        description: "Replaces each letter with its spelling-alphabet word. NATO/ICAO is the default; APCO/Police and US Joint Army/Navy are also included. A space becomes (space).",
+        description: "Replaces each letter with its spelling-alphabet word. NATO/ICAO is the default, with APCO/Police, US Joint Army/Navy, Able Baker, Western Union, RAF, Dutch, German, Swedish and the official Cyrillic Russian alphabet also included. A space becomes (space).",
         args: [
             {name: "Alphabet", type: "option", value: SPELLING_ALPHABETS}
         ],
@@ -298,7 +312,7 @@ export const ops = [
     {
         name: "Spelling Alphabet Decode",
         group: GROUP,
-        description: "Reads spelling-alphabet words back to letters. Case and hyphens are ignored, the common spellings Alpha/Juliett/Juliet/Whisky/X-ray/Xray are accepted, hyphen-separated words decode, and (space) becomes a space.",
+        description: "Reads spelling-alphabet words back to letters, including Cyrillic Russian and multi-word names such as New York or Иван краткий. Case and hyphens are ignored, the common spellings Alpha/Juliett/Juliet/Whisky/X-ray/Xray are accepted, hyphen-separated words decode, and (space) becomes a space.",
         args: [
             {name: "Alphabet", type: "option", value: SPELLING_ALPHABETS}
         ],
@@ -604,19 +618,48 @@ export const ops = [
         description: "Tomtom decoder: reads space-separated slash and backslash groups, matching the longest known pattern first. Unrecognised characters are passed through.",
         args: [],
         run: (input) => csTomtomRun(input, true)
+    },
+    {
+        name: "MIC Yellow Dots Encode",
+        group: GROUP,
+        description: "Draws the Xerox DocuColor Machine Identification Code grid from the print fields: date and time plus the up-to-8-digit serial number, with odd row and column parity filled in. The output is eight lines of 15 characters, `o` for a dot and `.` for a blank.",
+        args: [
+            {name: "Year", type: "number", value: 2005},
+            {name: "Month", type: "number", value: 10},
+            {name: "Day", type: "number", value: 17},
+            {name: "Hour", type: "number", value: 14},
+            {name: "Minute", type: "number", value: 23},
+            {name: "Serial number", type: "string", value: "21052857"},
+            {name: "Column 15", type: "number", value: 0}
+        ],
+        run: (input, args) => micEncodeRun(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+    },
+    {
+        name: "MIC Yellow Dots Decode",
+        group: GROUP,
+        description: "Decodes a 15x8 Xerox DocuColor tracking grid (`o`, `x`, `1`, `#`, `*`, `@` or `●` is a dot; anything else is empty). Checks odd row and column parity, then reads the date, time, serial number and the EFF column table. Mirror and Flip orient a reflected or upside-down grid.",
+        args: [
+            {name: "Grid", type: "text", value: ""},
+            {name: "Mirror", type: "boolean", value: false},
+            {name: "Flip", type: "boolean", value: false}
+        ],
+        run: (input, args) => micDecodeRun(args[0] || input, args[1], args[2])
     }
 ];
 
 export const pairs = [
-    {id: "abaddon", encode: "Abaddon Code Encode", decode: "Abaddon Code Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ "},
-    {id: "backslash", encode: "Backslash Code Encode", decode: "Backslash Code Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+    {id: "abaddon", encode: "Abaddon Code Encode", decode: "Abaddon Code Decode", args: ["¥µþ"], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ "},
+    {id: "abaddon-carrier", encode: "Abaddon Code Encode", decode: "Abaddon Code Decode", args: ["123"], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ "},
+    {id: "backslash", encode: "Backslash Code Encode", decode: "Backslash Code Decode", args: ["|/\\"], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+    {id: "backslash-carrier", encode: "Backslash Code Encode", decode: "Backslash Code Decode", args: ["123"], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
     {id: "chinese-code", encode: "Chinese Code Encode", decode: "Chinese Code Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
     {id: "slash-pipe", encode: "Slash and Pipe Encode", decode: "Slash and Pipe Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
     {id: "spirit-dvd", encode: "Spirit DVD Encode", decode: "Spirit DVD Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
     {id: "decabit", encode: "Decabit Encode", decode: "Decabit Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
     {id: "dtmf", encode: "DTMF Encode", decode: "DTMF Decode", args: [], sample: "0123456789ABCD*#"},
     {id: "quadoo", encode: "Quadoo Encode", decode: "Quadoo Decode", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
-    {id: "seven-segment", encode: "Seven-Segment Display Encode", decode: "Seven-Segment Display Decode", args: [], sample: "ABC019"},
+    {id: "seven-segment", encode: "Seven-Segment Display Encode", decode: "Seven-Segment Display Decode", args: ["7 segments"], sample: "ABC019"},
+    {id: "seven-segment-14", encode: "Seven-Segment Display Encode", decode: "Seven-Segment Display Decode", args: ["14 segments"], sample: "ABC019"},
     {id: "letters-numbers", encode: "Letters to Numbers", decode: "Numbers to Letters", args: [], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
     {id: "dvorak", encode: "To Dvorak", decode: "To Qwerty", args: [], sample: "hello world"},
     {id: "qwerty-coordinates", encode: "Qwerty Coordinates Encode", decode: "Qwerty Coordinates Decode", args: [BASE_OPTIONS[0]], sample: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
@@ -626,6 +669,7 @@ export const pairs = [
     {id: "upside-down", encode: "Upside-Down Text Flip", decode: "Upside-Down Text Unflip", args: [], sample: "Hello"},
     {id: "zalgo", encode: "Zalgo Text Encode", decode: "Zalgo Text Decode", args: ["mild"], sample: "Zalgo"},
     {id: "spelling", encode: "Spelling Alphabet Encode", decode: "Spelling Alphabet Decode", args: [SPELLING_ALPHABETS[0]], sample: "ABC XYZ"},
+    {id: "spelling-russian", encode: "Spelling Alphabet Encode", decode: "Spelling Alphabet Decode", args: ["Russian"], sample: "абв"},
     {id: "baudot", encode: "Baudot Encode", decode: "Baudot Decode", args: ["Baudot-Murray (ITA2)"], sample: "ABC 123"},
     {id: "goldbug", encode: "GoldBug Encode", decode: "GoldBug Decode", args: [], sample: "abc xyz"},
     {id: "hodor", encode: "Hodor Encode", decode: "Hodor Decode", args: [], sample: "abc"},
@@ -648,7 +692,8 @@ export const pairs = [
     {id: "postnet", encode: "POSTNET Barcode Encode", decode: "POSTNET Barcode Decode", args: [], sample: "12345"},
     {id: "punycode", encode: "Punycode Encode", decode: "Punycode Decode", args: [], sample: "café.example"},
     {id: "tapir", encode: "TAPIR Substitution Encode", decode: "TAPIR Substitution Decode", args: [], sample: "ABC 123"},
-    {id: "tomtom", encode: "Tomtom Encode", decode: "Tomtom Decode", args: [], sample: "TOMTOM"}
+    {id: "tomtom", encode: "Tomtom Encode", decode: "Tomtom Decode", args: [], sample: "TOMTOM"},
+    {id: "micdots", encode: "MIC Yellow Dots Encode", decode: "MIC Yellow Dots Decode", args: [2005, 10, 17, 14, 23, "21052857", 0], sample: "MIC", expected: MIC_EXAMPLE_REPORT}
 ];
 
 export const checks = [
@@ -656,6 +701,11 @@ export const checks = [
     {name: "Abaddon Code Decode", input: "¥¥µ ¥þ¥ þµµ", args: {}, expected: "ABC"},
     {name: "Backslash Code Encode", input: "ABC", args: {}, expected: "|||||/||\\"},
     {name: "Backslash Code Decode", input: "|||||/||\\", args: {}, expected: "ABC"},
+    // A non-default carrier swaps the three table symbols without changing the code.
+    {name: "Abaddon Code Encode", input: "A", args: {Carrier: "123"}, expected: "112"},
+    {name: "Abaddon Code Decode", input: "112", args: {Carrier: "123"}, expected: "A"},
+    {name: "Backslash Code Encode", input: "AB", args: {Carrier: "123"}, expected: "111112"},
+    {name: "Backslash Code Decode", input: "111112", args: {Carrier: "123"}, expected: "AB"},
     {name: "Chinese Code Encode", input: "ABC", args: {}, expected: "- | |-"},
     {name: "Chinese Code Decode", input: "- | |-", args: {}, expected: "ABC"},
     {name: "Slash and Pipe Encode", input: "ABC", args: {}, expected: "| |\\ ||"},
@@ -668,8 +718,20 @@ export const checks = [
     {name: "DTMF Decode", input: "697 1209 697 1336", args: {}, expected: "12"},
     {name: "Quadoo Encode", input: "ABC", args: {}, expected: "25 1235 35"},
     {name: "Quadoo Decode", input: "25 1235 35", args: {}, expected: "ABC"},
-    {name: "Seven-Segment Display Encode", input: "ABC", args: {}, expected: "ABCEFG CDEFG ADEF"},
-    {name: "Seven-Segment Display Decode", input: "ABCEFG CDEFG ADEF", args: {}, expected: "ABC"},
+    {name: "Seven-Segment Display Encode", input: "ABC", args: {Segments: "7 segments"}, expected: "ABCEFG CDEFG ADEF"},
+    {name: "Seven-Segment Display Decode", input: "ABCEFG CDEFG ADEF", args: {Segments: "7 segments"}, expected: "ABC"},
+    // Unknown label sets are rejected, while a valid set in any order decodes.
+    {name: "Seven-Segment Display Decode", input: "ABCEFG AAB ZZZ GFECBA", args: {Segments: "7 segments"}, expected: "A??A"},
+    // 9-segment answers for ABC19.
+    {name: "Seven-Segment Display Encode", input: "ABC19", args: {Segments: "9 segments"}, expected: "ABCEFG CDEFG ADEF BCH ABCDFG"},
+    {name: "Seven-Segment Display Decode", input: "ABCEFG CDEFG ADEF BCH ABCDFG", args: {Segments: "9 segments"}, expected: "ABC19"},
+    // 14-segment answers for ABC019, plus the alternate set for 3.
+    {name: "Seven-Segment Display Encode", input: "ABC019", args: {Segments: "14 segments"}, expected: "12ABCEFGG 2ABCDGIL ADEF ABCDEFJM BCJ 12ABCFGG"},
+    {name: "Seven-Segment Display Decode", input: "12ABCEFGG 2ABCDGIL ADEF ABCDEFJM BCJ 12ABCFGG", args: {Segments: "14 segments"}, expected: "ABC019"},
+    {name: "Seven-Segment Display Decode", input: "1ABCDG", args: {Segments: "14 segments"}, expected: "3"},
+    // 16-segment answers for ABC019.
+    {name: "Seven-Segment Display Encode", input: "ABC019", args: {Segments: "16 segments"}, expected: "1122AABCEFGG 11222AABCDDGIL 1122AADDEF 1122AABCDDEFJM BC 111222AABCDDFGG"},
+    {name: "Seven-Segment Display Decode", input: "1122AABCEFGG 11222AABCDDGIL 1122AADDEF 1122AABCDDEFJM BC 111222AABCDDFGG", args: {Segments: "16 segments"}, expected: "ABC019"},
     {name: "Letters to Numbers", input: "ABC", args: {}, expected: "1 2 3"},
     {name: "Numbers to Letters", input: "1 2 3", args: {}, expected: "ABC"},
     {name: "To Dvorak", input: "hello", args: {}, expected: "d.nnr"},
@@ -692,6 +754,25 @@ export const checks = [
     {name: "Spelling Alphabet Decode", input: "Hotel-Echo-Lima-Lima-Oscar", args: {Alphabet: SPELLING_ALPHABETS[0]}, expected: "HELLO"},
     {name: "Spelling Alphabet Decode", input: "Whisky Alfa Xray", args: {Alphabet: SPELLING_ALPHABETS[0]}, expected: "WAX"},
     {name: "Spelling Alphabet Decode", input: "Hotel Echo Lima Lima Oscar  Whiskey Oscar Romeo Lima Delta", args: {Alphabet: SPELLING_ALPHABETS[0]}, expected: "HELLO WORLD"},
+    // Western Union includes the two-word name New York.
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "Western Union"}, expected: "Adams Boston Chicago"},
+    {name: "Spelling Alphabet Decode", input: "Adams Boston Chicago", args: {Alphabet: "Western Union"}, expected: "ABC"},
+    {name: "Spelling Alphabet Decode", input: "New York Ocean", args: {Alphabet: "Western Union"}, expected: "NO"},
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "RAF"}, expected: "Ace Beer Charlie"},
+    {name: "Spelling Alphabet Decode", input: "Ace Beer Charlie", args: {Alphabet: "RAF"}, expected: "ABC"},
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "Able Baker"}, expected: "Able Baker Charlie"},
+    {name: "Spelling Alphabet Decode", input: "Able Baker Charlie", args: {Alphabet: "Able Baker"}, expected: "ABC"},
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "Dutch"}, expected: "Anton Bernhard Cornelis"},
+    {name: "Spelling Alphabet Decode", input: "Anton Bernhard Cornelis", args: {Alphabet: "Dutch"}, expected: "ABC"},
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "German"}, expected: "Anton Berta Cäsar"},
+    {name: "Spelling Alphabet Decode", input: "Anton Berta Cäsar", args: {Alphabet: "German"}, expected: "ABC"},
+    {name: "Spelling Alphabet Encode", input: "ABC", args: {Alphabet: "Swedish"}, expected: "Adam Bertil Caesar"},
+    {name: "Spelling Alphabet Decode", input: "Adam Bertil Caesar", args: {Alphabet: "Swedish"}, expected: "ABC"},
+    // The official Russian alphabet has 33 Cyrillic letters, including two-word names.
+    {name: "Spelling Alphabet Encode", input: "АБВ", args: {Alphabet: "Russian"}, expected: "Анна Борис Василий"},
+    {name: "Spelling Alphabet Decode", input: "Анна Борис Василий", args: {Alphabet: "Russian"}, expected: "абв"},
+    {name: "Spelling Alphabet Decode", input: "Иван краткий Мягкий знак", args: {Alphabet: "Russian"}, expected: "йь"},
+    {name: "Spelling Alphabet Encode", input: "Й", args: {Alphabet: "Russian"}, expected: "Иван краткий"},
     {name: "Baudot Encode", input: "ABC", args: {Variant: "Baudot-Murray (ITA2)"}, expected: "00011 11001 01110"},
     {name: "Baudot Decode", input: "00011 11001 01110", args: {Variant: "Baudot-Murray (ITA2)"}, expected: "ABC"},
     {name: "Baudot Encode", input: "AB", args: {Variant: "Baudot (ITA1)"}, expected: "00001 01100"},
@@ -733,5 +814,8 @@ export const checks = [
     {name: "TAPIR Substitution Decode", input: "0", args: {}, expected: "A"},
     {name: "Tomtom Encode", input: "AB", args: {}, expected: "/ //"},
     {name: "Tomtom Decode", input: "/ //", args: {}, expected: "AB"},
-    {name: "UnMorse Decode", input: ".", args: {"Max results": 10, Output: "Best only"}, expected: "e"}
+    {name: "UnMorse Decode", input: ".", args: {"Max results": 10, Output: "Best only"}, expected: "e"},
+    // CacheSleuth's MIC example: 17 October 2005 14:23, serial 21052857, column 15 = 0.
+    {name: "MIC Yellow Dots Encode", input: "", args: {Year: 2005, Month: 10, Day: 17, Hour: 14, Minute: 23, "Serial number": "21052857", "Column 15": 0}, expected: MIC_EXAMPLE_GRID},
+    {name: "MIC Yellow Dots Decode", input: MIC_EXAMPLE_GRID, args: {Grid: "", Mirror: false, Flip: false}, expected: MIC_EXAMPLE_REPORT}
 ];

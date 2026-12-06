@@ -360,3 +360,118 @@ function grilleDecode(cipher, mask, rotation, filler) {
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
     return out;
 }
+
+/* ------------------------------------------------------------ Cadenus
+ * dCode's Cadenus: the row alphabet labels the grid rows, the column key sets
+ * the column order, and every column is rotated so the row labelled by its own
+ * key letter comes first. Text is letters only (dCode's worked example drops
+ * the spaces), and long messages are processed in blocks of alphabet length x
+ * columns.
+ */
+const CADENUS_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVXYZ";
+
+function cadenusAlphabet(value) {
+    const alpha = [...new Set(String(value == null ? "" : value).toUpperCase().replace(/[^A-Z]/g, ""))].join("");
+    if (!alpha) return CADENUS_ALPHABET;
+    if (alpha.length < 2) throw new Error("The row alphabet needs at least two letters.");
+    return alpha;
+}
+function cadenusColumns(value) {
+    const columns = [];
+    for (const ch of cfKeyLetters(value)) if (!columns.includes(ch)) columns.push(ch);
+    return columns;
+}
+function cadenusShifts(columns, alphabet) {
+    return columns.map(ch => {
+        const at = alphabet.indexOf(ch);
+        if (at < 0) throw new Error(`The key letter ${ch} is not in the row alphabet.`);
+        return at;
+    });
+}
+function cadenusEncodeBlock(block, columns, alphabet, filler, shifts) {
+    const rows = alphabet.length;
+    const width = columns.length;
+    const source = String(block).padEnd(rows * width, filler);
+    const grid = Array.from({length: rows}, (_, r) => source.slice(r * width, r * width + width).split(""));
+    const rotated = columns.map((ch, c) => Array.from({length: rows}, (_, r) => grid[(r + shifts[c]) % rows][c]));
+    let out = "";
+    for (let r = 0; r < rows; r++) for (const c of cfKeyOrder(columns.join(""))) out += rotated[c][r];
+    return out;
+}
+function cadenusDecodeBlock(block, columns, alphabet, filler, shifts) {
+    const rows = alphabet.length;
+    const width = columns.length;
+    const source = String(block);
+    // The ciphertext rows are the keyword-ordered columns; map them back before
+    // undoing the per-column rotations.
+    const sorted = Array.from({length: width}, (_, c) => {
+        let column = "";
+        for (let r = 0; r < rows; r++) column += source[r * width + c] == null ? filler : source[r * width + c];
+        return column;
+    });
+    const grid = Array.from({length: rows}, () => new Array(width).fill(filler));
+    cfKeyOrder(columns.join("")).forEach((original, sortedIndex) => {
+        for (let r = 0; r < rows; r++) {
+            grid[r][original] = sorted[sortedIndex][(r - shifts[original] + rows) % rows];
+        }
+    });
+    let out = "";
+    for (let r = 0; r < rows; r++) for (let c = 0; c < width; c++) out += grid[r][c];
+    return out;
+}
+function cadenusRun(text, columnKey, alphabetValue, filler, decode) {
+    const alphabet = cadenusAlphabet(alphabetValue);
+    const columns = cadenusColumns(columnKey);
+    if (!columns.length) throw new Error("The column permutation key must have at least one letter.");
+    const shifts = cadenusShifts(columns, alphabet);
+    const size = alphabet.length * columns.length;
+    const source = String(text == null ? "" : text).toUpperCase().replace(/[^A-Z]/g, "");
+    let out = "";
+    for (let at = 0; at < source.length; at += size) {
+        const block = source.slice(at, at + size);
+        out += decode
+            ? cadenusDecodeBlock(block, columns, alphabet, filler, shifts)
+            : cadenusEncodeBlock(block, columns, alphabet, filler, shifts);
+    }
+    if (decode && filler) while (out.endsWith(filler)) out = out.slice(0, -1);
+    return out;
+}
+
+/* ------------------------------------------------------------ Phillips
+ * dCode's Phillips: eight 5x5 grids from one keyword, built by rotating the row
+ * order (1-2-3-4-5 through 3-4-5-2-1). Blocks of `block` letters cycle through
+ * the grids, and every letter moves (dRow, dCol) cells with wraparound. The 5x5
+ * alphabet omits Z.
+ */
+const PHILLIPS_ROW_ORDERS = [
+    [0, 1, 2, 3, 4],
+    [1, 0, 2, 3, 4],
+    [1, 2, 0, 3, 4],
+    [1, 2, 3, 0, 4],
+    [1, 2, 3, 4, 0],
+    [2, 1, 3, 4, 0],
+    [2, 3, 1, 4, 0],
+    [2, 3, 4, 1, 0]
+];
+function phillipsGrids(keyword) {
+    const alphabet = cfKeyedAlphabet(keyword, "ABCDEFGHIJKLMNOPQRSTUVWXY");
+    return PHILLIPS_ROW_ORDERS.map(order => order.map(r => alphabet.slice(r * 5, r * 5 + 5)).join(""));
+}
+function phillipsRun(text, keyword, blockSize, dRow, dCol, decode) {
+    const grids = phillipsGrids(keyword);
+    const block = Math.max(1, Math.floor(blockSize) || 5);
+    const letters = String(text == null ? "" : text).toUpperCase().replace(/[^A-Z]/g, "");
+    let out = "";
+    for (let i = 0; i < letters.length; i++) {
+        const grid = grids[Math.floor(i / block) % grids.length];
+        const at = grid.indexOf(letters[i]);
+        if (at < 0) {
+            out += "?";   // the 5x5 alphabet has no Z
+            continue;
+        }
+        const row = cfMod(Math.floor(at / 5) + (decode ? -dRow : dRow), 5);
+        const col = cfMod(at % 5 + (decode ? -dCol : dCol), 5);
+        out += grid[row * 5 + col];
+    }
+    return out;
+}

@@ -1,0 +1,252 @@
+{
+  "slug": "barbier",
+  "name": "Night Writing (Barbier)",
+  "artFrom": "dcode",
+  "dropped": [],
+  "source": {
+    "cachesleuth": null,
+    "dcode": {
+      "page": "https://www.dcode.fr/barbier-night-writing"
+    }
+  },
+  "descriptor": {
+    "letters": "",
+    "numbers": "",
+    "otherchars": "",
+    "othernames": "",
+    "digraphs": [],
+    "lcdir": "",
+    "ucdir": "",
+    "font": ""
+  },
+  "counts": {
+    "declared": 36,
+    "uniqueFiles": 36,
+    "manifestFiles": 0,
+    "downloaded": 36,
+    "failed": 0,
+    "unmapped": 0
+  },
+  "glyphs": [
+    {
+      "index": 1,
+      "key": "a",
+      "label": "a",
+      "file": "art/barbier/_dcode/char(57355).png"
+    },
+    {
+      "index": 2,
+      "key": "i",
+      "label": "i",
+      "file": "art/barbier/_dcode/char(57356).png"
+    },
+    {
+      "index": 3,
+      "key": "o",
+      "label": "o",
+      "file": "art/barbier/_dcode/char(57357).png"
+    },
+    {
+      "index": 4,
+      "key": "u",
+      "label": "u",
+      "file": "art/barbier/_dcode/char(57358).png"
+    },
+    {
+      "index": 5,
+      "key": "é",
+      "label": "é",
+      "file": "art/barbier/_dcode/char(57359).png"
+    },
+    {
+      "index": 6,
+      "key": "è",
+      "label": "è",
+      "file": "art/barbier/_dcode/char(57360).png"
+    },
+    {
+      "index": 7,
+      "key": "an",
+      "label": "an",
+      "file": "art/barbier/_dcode/char(57365).png"
+    },
+    {
+      "index": 8,
+      "key": "in",
+      "label": "in",
+      "file": "art/barbier/_dcode/char(57366).png"
+    },
+    {
+      "index": 9,
+      "key": "on",
+      "label": "on",
+      "file": "art/barbier/_dcode/char(57367).png"
+    },
+    {
+      "index": 10,
+      "key": "un",
+      "label": "un",
+      "file": "art/barbier/_dcode/char(57368).png"
+    },
+    {
+      "index": 11,
+      "key": "eu",
+      "label": "eu",
+      "file": "art/barbier/_dcode/char(57369).png"
+    },
+    {
+      "index": 12,
+      "key": "ou",
+      "label": "ou",
+      "file": "art/barbier/_dcode/char(57370).png"
+    },
+    {
+      "index": 13,
+      "key": "b",
+      "label": "b",
+      "file": "art/barbier/_dcode/char(57375).png"
+    },
+    {
+      "index": 14,
+      "key": "d",
+      "label": "d",
+      "file": "art/barbier/_dcode/char(57376).png"
+    },
+    {
+      "index": 15,
+      "key": "g",
+      "label": "g",
+      "file": "art/barbier/_dcode/char(57377).png"
+    },
+    {
+      "index": 16,
+      "key": "j",
+      "label": "j",
+      "file": "art/barbier/_dcode/char(57378).png"
+    },
+    {
+      "index": 17,
+      "key": "v",
+      "label": "v",
+      "file": "art/barbier/_dcode/char(57379).png"
+    },
+    {
+      "index": 18,
+      "key": "z",
+      "label": "z",
+      "file": "art/barbier/_dcode/char(57380).png"
+    },
+    {
+      "index": 19,
+      "key": "p",
+      "label": "p",
+      "file": "art/barbier/_dcode/char(57385).png"
+    },
+    {
+      "index": 20,
+      "key": "t",
+      "label": "t",
+      "file": "art/barbier/_dcode/char(57386).png"
+    },
+    {
+      "index": 21,
+      "key": "q",
+      "label": "q",
+      "file": "art/barbier/_dcode/char(57387).png"
+    },
+    {
+      "index": 22,
+      "key": "ch",
+      "label": "ch",
+      "file": "art/barbier/_dcode/char(57388).png"
+    },
+    {
+      "index": 23,
+      "key": "f",
+      "label": "f",
+      "file": "art/barbier/_dcode/char(57389).png"
+    },
+    {
+      "index": 24,
+      "key": "s",
+      "label": "s",
+      "file": "art/barbier/_dcode/char(57390).png"
+    },
+    {
+      "index": 25,
+      "key": "l",
+      "label": "l",
+      "file": "art/barbier/_dcode/char(57395).png"
+    },
+    {
+      "index": 26,
+      "key": "m",
+      "label": "m",
+      "file": "art/barbier/_dcode/char(57396).png"
+    },
+    {
+      "index": 27,
+      "key": "n",
+      "label": "n",
+      "file": "art/barbier/_dcode/char(57397).png"
+    },
+    {
+      "index": 28,
+      "key": "r",
+      "label": "r",
+      "file": "art/barbier/_dcode/char(57398).png"
+    },
+    {
+      "index": 29,
+      "key": "gn",
+      "label": "gn",
+      "file": "art/barbier/_dcode/char(57399).png"
+    },
+    {
+      "index": 30,
+      "key": "ll",
+      "label": "ll",
+      "file": "art/barbier/_dcode/char(57400).png"
+    },
+    {
+      "index": 31,
+      "key": "oi",
+      "label": "oi",
+      "file": "art/barbier/_dcode/char(57405).png"
+    },
+    {
+      "index": 32,
+      "key": "oin",
+      "label": "oin",
+      "file": "art/barbier/_dcode/char(57406).png"
+    },
+    {
+      "index": 33,
+      "key": "ian",
+      "label": "ian",
+      "file": "art/barbier/_dcode/char(57407).png"
+    },
+    {
+      "index": 34,
+      "key": "ien",
+      "label": "ien",
+      "file": "art/barbier/_dcode/char(57408).png"
+    },
+    {
+      "index": 35,
+      "key": "ion",
+      "label": "ion",
+      "file": "art/barbier/_dcode/char(57409).png"
+    },
+    {
+      "index": 36,
+      "key": "ieu",
+      "label": "ieu",
+      "file": "art/barbier/_dcode/char(57410).png"
+    }
+  ],
+  "unmapped": [],
+  "failed": [],
+  "dcode": null,
+  "check": "PASS"
+}

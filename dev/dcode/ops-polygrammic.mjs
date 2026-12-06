@@ -4,6 +4,37 @@
  */
 
 const GROUP = "dCode · Polygrammic";
+const SUBSTITUTION = "dCode · Substitution";
+const POLYALPHABETIC = "dCode · Poly-alphabetic";
+
+// The 25 wheel alphabets printed on dCode's Jefferson page (original configuration).
+const JEFFERSON_WHEELS = [
+    "ABCEIGDJFVUYMHTQKZOLRXSPWN",
+    "ACDEHFIJKTLMOUVYGZNPQXRWSB",
+    "ADKOMJUBGEPHSCZINXFYQRTVWL",
+    "AEDCBIFGJHLKMRUOQVPTNWYXZS",
+    "AFNQUKDOPITJBRHCYSLWEMZVXG",
+    "AGPOCIXLURNDYZHWBJSQFKVMET",
+    "AHXJEZBNIKPVROGSYDULCFMQTW",
+    "AIHPJOBWKCVFZLQERYNSUMGTDX",
+    "AJDSKQOIVTZEFHGYUNLPMBXWCR",
+    "AKELBDFJGHONMTPRQSVZUXYWIC",
+    "ALTMSXVQPNOHUWDIZYCGKRFBEJ",
+    "AMNFLHQGCUJTBYPZKXISRDVEWO",
+    "ANCJILDHBMKGXUZTSWQYVORPFE",
+    "AODWPKJVIUQHZCTXBLEGNYRSMF",
+    "APBVHIYKSGUENTCXOWFQDRLJZM",
+    "AQJNUBTGIMWZRVLXCSHDEOKFPY",
+    "ARMYOFTHEUSZJXDPCWGQIBKLNV",
+    "ASDMCNEQBOZPLGVJRKYTFUIWXH",
+    "ATOJYLFXNGWHVCMIRBSEKUPDZQ",
+    "AUTRZXQLYIOVBPESNHJWMDGFCK",
+    "AVNKHRGOXEYBFSJMUDQCLZWTIP",
+    "AWVSFDLIEBHKNRJQZGMXPUCOTY",
+    "AXKWREVDTUFOYHMLSIQNJCPGBZ",
+    "AYJPXMVKBQWUGLOSTECHNZFRID",
+    "AZDNBUHYFWJLVGRCQMPSOEXTKI"
+].join("\n");
 
 const MERGE = {name: "Merge letters", type: "option", value: ["J>I", "I>J", "V>W", "W>V", "Z omitted"]};
 const mergeArg = value => cfOption(value, ["J>I", "I>J", "V>W", "W>V", "Z omitted"], "J>I");
@@ -222,6 +253,90 @@ export const ops = [
             {name: "Coordinate base", type: "option", value: ["1", "0"]}
         ],
         run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, true)
+    },
+    {
+        name: "Digrafid Cipher Encode",
+        group: GROUP,
+        description: "Digrafid cipher: two 27-character grids (3x9 and 9x3) over A-Z plus #, bridged by the 3x3 numeric grid. A six-letter block is cut into three bigrams; each gives a triplet (column of the first letter, bridge number, row of the second), the triplets are read by columns, and each new triplet is turned back into two letters. The transform is its own inverse; padding is stripped on decode.",
+        args: [
+            {name: "Grid 1", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},
+            {name: "Grid 2", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},
+            {name: "Filler", type: "string", value: "#"}
+        ],
+        run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), false)
+    },
+    {
+        name: "Digrafid Cipher Decode",
+        group: GROUP,
+        description: "Inverse Digrafid: the same self-inverse block transform is applied to the ciphertext, then the trailing padding is removed. Use the same two grids and filler as the encoder; unsupported characters become question marks.",
+        args: [
+            {name: "Grid 1", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},
+            {name: "Grid 2", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},
+            {name: "Filler", type: "string", value: "#"}
+        ],
+        run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), true)
+    },
+    {
+        name: "Monome-Dinome Cipher Encode",
+        group: SUBSTITUTION,
+        description: "Monome-Dinome cipher: an incomplete three-row Polybius-style grid. Top-row letters are monomes (their single column digit); the two lower rows are dinomes (row-label digit followed by the column digit). The row labels come from the top row's two blanks, or from the column digits missing from Columns. `_` in a grid line stands for a space.",
+        args: [
+            {name: "Grid", type: "string", value: "ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*"},
+            {name: "Columns", type: "string", value: "0123456789"}
+        ],
+        run: (input, args) => monomeDinomeRun(input, args[0], args[1], false)
+    },
+    {
+        name: "Monome-Dinome Cipher Decode",
+        group: SUBSTITUTION,
+        description: "Inverse Monome-Dinome: the digits are read in order; a digit that is not a row label is a top-row monome, while a row label consumes the next digit as its column. `_` in the grid decodes to a space and unknown coordinates become question marks.",
+        args: [
+            {name: "Grid", type: "string", value: "ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*"},
+            {name: "Columns", type: "string", value: "0123456789"}
+        ],
+        run: (input, args) => monomeDinomeRun(input, args[0], args[1], true)
+    },
+    {
+        name: "Jefferson Wheel Cipher Encode",
+        group: POLYALPHABETIC,
+        description: "Jefferson wheel cipher: each wheel is a 26-letter permutation, the message is aligned on the wheels and the letter on another line is read. Read line 1 means the line directly below, -1 the line above. The optional wheel order is either a comma-separated permutation of 1-based wheel numbers or a keyword with one letter per wheel. Non-letters pass through and do not advance the wheels.",
+        args: [
+            {name: "Wheels", type: "string", value: JEFFERSON_WHEELS},
+            {name: "Wheel order", type: "string", value: ""},
+            {name: "Read line", type: "number", value: 1}
+        ],
+        run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), false)
+    },
+    {
+        name: "Jefferson Wheel Cipher Decode",
+        group: POLYALPHABETIC,
+        description: "Inverse Jefferson wheel: the ciphertext letter is located on each wheel and the letter on the opposite line is read. Use the same wheels, wheel order and read line as the encoder; non-letters pass through unchanged.",
+        args: [
+            {name: "Wheels", type: "string", value: JEFFERSON_WHEELS},
+            {name: "Wheel order", type: "string", value: ""},
+            {name: "Read line", type: "number", value: 1}
+        ],
+        run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), true)
+    },
+    {
+        name: "Mexican Army Wheel Encode",
+        group: SUBSTITUTION,
+        description: "Mexican Army cipher wheel: four numeric disks of 26 slots (the fourth holds 79-99, 00 and four blanks). Positions are the four numbers under A, or letters over each disk's base number; the chosen disk gives one two-digit code per letter. Non-letters are dropped.",
+        args: [
+            {name: "Disk positions", type: "string", value: "01,27,53,79"},
+            {name: "Encoding disk", type: "option", value: ["1", "2", "3", "4"]}
+        ],
+        run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, false)
+    },
+    {
+        name: "Mexican Army Wheel Decode",
+        group: SUBSTITUTION,
+        description: "Inverse Mexican Army wheel: the digits are split into pairs, each pair is matched to the disk that owns it, and the letter is read back from the disk position. Unknown pairs become question marks; use the same four disk positions as the encoder.",
+        args: [
+            {name: "Disk positions", type: "string", value: "01,27,53,79"},
+            {name: "Encoding disk", type: "option", value: ["1", "2", "3", "4"]}
+        ],
+        run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, true)
     }
 ];
 
@@ -235,7 +350,11 @@ export const pairs = [
     {id: "adfgx", encode: "ADFGX Cipher Encode", decode: "ADFGX Cipher Decode", args: ["CODE", "", MERGE_OPTS], sample: "ATTACKATDAWN"},
     {id: "adfgvx", encode: "ADFGVX Cipher Encode", decode: "ADFGVX Cipher Decode", args: ["CODE", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"], sample: "ATTACKATDAWN"},
     {id: "fractionated-morse", encode: "Fractionated Morse Encode", decode: "Fractionated Morse Decode", args: ["|", "||", "."], sample: "DCODE"},
-    {id: "polybius", encode: "Polybius Square Encode", decode: "Polybius Square Decode", args: ["", MERGE_OPTS, ",", "1"], sample: "DCODE"}
+    {id: "polybius", encode: "Polybius Square Encode", decode: "Polybius Square Decode", args: ["", MERGE_OPTS, ",", "1"], sample: "DCODE"},
+    {id: "digrafid", encode: "Digrafid Cipher Encode", decode: "Digrafid Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "#"], sample: "DCODE"},
+    {id: "monome-dinome", encode: "Monome-Dinome Cipher Encode", decode: "Monome-Dinome Cipher Decode", args: ["ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*", "0123456789"], sample: "DINOME"},
+    {id: "jefferson", encode: "Jefferson Wheel Cipher Encode", decode: "Jefferson Wheel Cipher Decode", args: [JEFFERSON_WHEELS, "", 1]},
+    {id: "mexican-wheel", encode: "Mexican Army Wheel Encode", decode: "Mexican Army Wheel Decode", args: ["01,27,53,79", "1"], sample: "DCODE"}
 ];
 
 export const checks = [
@@ -272,5 +391,17 @@ export const checks = [
     // dCode's tap code example, written as runs of dots.
     {name: "Tap Code Encode", input: "DCODE", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Dots", Separator: " "}, expected: ". .... . ... ... .... . .... . ....."},
     {name: "Tap Code Decode", input: ". .... . ... ... .... . .... . .....", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Dots", Separator: " "}, expected: "DCODE"},
-    {name: "Tap Code Encode", input: "DCODE", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Digits", Separator: " "}, expected: "14 13 34 14 15"}
+    {name: "Tap Code Encode", input: "DCODE", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Digits", Separator: " "}, expected: "14 13 34 14 15"},
+    // dCode's worked Digrafid example pads DCODE with # and returns MOLGAZ.
+    {name: "Digrafid Cipher Encode", input: "DCODE", args: {"Grid 1": "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "Grid 2": "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", Filler: "#"}, expected: "MOLGAZ"},
+    {name: "Digrafid Cipher Decode", input: "MOLGAZ", args: {"Grid 1": "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "Grid 2": "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", Filler: "#"}, expected: "DCODE"},
+    // dCode's Monome-Dinome example: MONOME / DINOME on the 3x10 grid with row keys 3 and 7.
+    {name: "Monome-Dinome Cipher Encode", input: "MONOME", args: {Grid: "ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*", Columns: "0123456789"}, expected: "34363536345"},
+    {name: "Monome-Dinome Cipher Decode", input: "4303536345", args: {Grid: "ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*", Columns: "0123456789"}, expected: "DINOME"},
+    // dCode's Jefferson examples use the 25 original wheels with the line below.
+    {name: "Jefferson Wheel Cipher Encode", input: "JEFFERSON", args: {Wheels: JEFFERSON_WHEELS, "Wheel order": "", "Read line": 1}, expected: "FHYGMNYBL"},
+    {name: "Jefferson Wheel Cipher Decode", input: "WWPATYZSZ", args: {Wheels: JEFFERSON_WHEELS, "Wheel order": "", "Read line": 1}, expected: "PRESIDENT"},
+    // dCode's Mexican wheel examples: 5681158231 decodes to DCODE; disk 1 encodes it back.
+    {name: "Mexican Army Wheel Decode", input: "5681158231", args: {"Disk positions": "01,27,53,79", "Encoding disk": "1"}, expected: "DCODE"},
+    {name: "Mexican Army Wheel Encode", input: "DCODE", args: {"Disk positions": "01,27,53,79", "Encoding disk": "1"}, expected: "0403150405"}
 ];

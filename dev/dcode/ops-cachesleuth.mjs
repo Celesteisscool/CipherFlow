@@ -333,26 +333,30 @@ export const ops = [
     {
         name: "VIC Cipher Encode",
         group: FRACTIONATION,
-        description: "VIC checkerboard: the A-Z plus / and . alphabet is written into a straddling checkerboard, and an optional numeric key is added digit by digit modulo ten. This recreates CacheSleuth's checkerboard and over-encryption stage, not the full transposition cipher.",
+        description: "VIC cipher: the A-Z plus / and . alphabet is written into a straddling checkerboard, an optional numeric key is added digit by digit modulo ten, and an optional conventional columnar transposition reads the digits by rows at the block width and out by columns in key order. Digit keys rank 0 last; letters rank alphabetically. Leave the transposition key empty for CacheSleuth's checkerboard-only stage.",
         args: [
             {name: "Alphabet key", type: "string", value: "GEOCACHING/."},
             {name: "Spare digit 1", type: "number", value: 2},
             {name: "Spare digit 2", type: "number", value: 6},
-            {name: "Numeric key", type: "string", value: "314159"}
+            {name: "Numeric key", type: "string", value: "314159"},
+            {name: "Transposition key", type: "string", value: ""},
+            {name: "Block width", type: "number", value: 0}
         ],
-        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], false)
+        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], false)
     },
     {
         name: "VIC Cipher Decode",
         group: FRACTIONATION,
-        description: "VIC checkerboard decoder: subtracts the numeric key digit by digit, then reads the straddling checkerboard. Use the same alphabet, spare positions and numeric key as the encoder.",
+        description: "VIC decoder: undoes the columnar transposition by reading the columns back in key order, subtracts the numeric key digit by digit, then reads the straddling checkerboard. Use the same alphabet, spare positions, numeric key, transposition key and block width as the encoder.",
         args: [
             {name: "Alphabet key", type: "string", value: "GEOCACHING/."},
             {name: "Spare digit 1", type: "number", value: 2},
             {name: "Spare digit 2", type: "number", value: 6},
-            {name: "Numeric key", type: "string", value: "314159"}
+            {name: "Numeric key", type: "string", value: "314159"},
+            {name: "Transposition key", type: "string", value: ""},
+            {name: "Block width", type: "number", value: 0}
         ],
-        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], true)
+        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], true)
     },
 
     /* ---------------------------------------------------------------- reference tool */
@@ -368,6 +372,46 @@ export const ops = [
             {name: "First letter only", type: "boolean", value: false}
         ],
         run: (input, args) => bookCipherRun(input, args[0], args[1], args[2], args[3], args[4])
+    },
+    /* ---------------------------------------------------------------- one time pad */
+    {
+        name: "One Time Pad Encode",
+        group: POLYALPHABETIC,
+        description: "One-time pad in Vigenère style: each letter is shifted by the key letter at the same position, over an optional keyed alphabet. The key must be at least as long as the number of letters in the message; non-letters are preserved and do not consume the key.",
+        args: [
+            {name: "Alphabet key", type: "string", value: ""},
+            {name: "Encryption key", type: "string", value: ""}
+        ],
+        run: (input, args) => oneTimePadRun(input, args[0], args[1], false)
+    },
+    {
+        name: "One Time Pad Decode",
+        group: POLYALPHABETIC,
+        description: "Inverse one-time pad: subtracts each key letter's shift from the ciphertext letter over the same keyed alphabet. Use the full pad that produced the ciphertext; a pad shorter than the message is reported.",
+        args: [
+            {name: "Alphabet key", type: "string", value: ""},
+            {name: "Encryption key", type: "string", value: ""}
+        ],
+        run: (input, args) => oneTimePadRun(input, args[0], args[1], true)
+    },
+    /* ---------------------------------------------------------------- rot special */
+    {
+        name: "Rot Special Encode",
+        group: SUBSTITUTION,
+        description: "Rot Special: shifts each letter by an increasing amount, the first by 1, the second by 2, and so on, so AAAA becomes BCDE and ABCD becomes BDFH. Keep non-letters passes spaces and punctuation through without advancing the counter; otherwise they are dropped.",
+        args: [
+            {name: "Keep non-letters", type: "boolean", value: true}
+        ],
+        run: (input, args) => rotSpecialRun(input, args[0], false)
+    },
+    {
+        name: "Rot Special Decode",
+        group: SUBSTITUTION,
+        description: "Inverse Rot Special: subtracts the same increasing shifts (1, 2, 3, ...) from each letter to recover the plaintext, with the same non-letter handling as the encoder.",
+        args: [
+            {name: "Keep non-letters", type: "boolean", value: true}
+        ],
+        run: (input, args) => rotSpecialRun(input, args[0], true)
     }
 ];
 
@@ -386,8 +430,18 @@ export const pairs = [
     {id: "nihilist", encode: "Nihilist Cipher Encode", decode: "Nihilist Cipher Decode", args: ["RUSSIAN", "KEYWORD", "5x5"], sample: "ATTACKATDAWN"},
     {id: "numeric-homophonic", encode: "Numeric Homophonic Encode", decode: "Numeric Homophonic Decode", args: [HOMO_KEY, "Space", false], sample: "ABC"},
     {id: "straddle", encode: "Straddle Checkerboard Encode", decode: "Straddle Checkerboard Decode", args: ["GEOCACHING", 2, 6], sample: "ABC"},
-    {id: "vic", encode: "VIC Cipher Encode", decode: "VIC Cipher Decode", args: ["GEOCACHING/.", 2, 6, "314159"], sample: "ABC"}
+    {id: "vic", encode: "VIC Cipher Encode", decode: "VIC Cipher Decode", args: ["GEOCACHING/.", 2, 6, "314159"], sample: "ABC"},
+    {id: "vic-transposition", encode: "VIC Cipher Encode", decode: "VIC Cipher Decode", args: ["GEOCACHING/.", 2, 6, "", "36534693233928", 14], sample: "ABC"},
+    {id: "one-time-pad", encode: "One Time Pad Encode", decode: "One Time Pad Decode", args: ["", "ABCDE"], sample: "DCODE"},
+    {id: "rot-special", encode: "Rot Special Encode", decode: "Rot Special Decode", args: [true], sample: "ABCD"}
 ];
+
+// Quadibloc's VIC worked example publishes this 150-digit checkerboard block
+// (149 digits plus its null) and the 150 digits produced by a width-14 columnar
+// transposition with key 36534693233928. Decoding the block through the table
+// gives the plaintext carrier below, so the check exercises the full operation.
+const VIC_VECTOR_PLAIN = "IOCENCIEGHCEUGGJGCCENAGAIIAIGNYGG/FWHOCSEGEGHHQCHOGOIIAIGNGAEGHUHGGCOLMIIIAIGIOHGHGHGECUOKAGNCGNAOCIIJGJIACNCICIECOUYOH/CHOEGNAO/CN";
+const VIC_VECTOR_DIGITS = "092002745346860181384805777868831596370253911018309880750797004794027027992906280860654204048324030833654811448180352434864084447840054705621546580540";
 
 export const checks = [
     {name: "Albam Cipher", input: "ABC XYZ", args: {}, expected: "LMN IJK"},
@@ -423,5 +477,17 @@ export const checks = [
     {name: "Straddle Checkerboard Decode", input: "5204", args: {"Alphabet key": "GEOCACHING", "Spare digit 1": 2, "Spare digit 2": 6}, expected: "ABC"},
     {name: "VIC Cipher Encode", input: "ABC", args: {"Alphabet key": "GEOCACHING/.", "Spare digit 1": 2, "Spare digit 2": 6, "Numeric key": "314159"}, expected: "8365"},
     {name: "VIC Cipher Decode", input: "8365", args: {"Alphabet key": "GEOCACHING/.", "Spare digit 1": 2, "Spare digit 2": 6, "Numeric key": "314159"}, expected: "ABC"},
-    {name: "Book Cipher Decode", input: "1:2 2:3", args: {"Book text": "alpha beta gamma\ndelta epsilon zeta", Format: "line:word", "Numbering starts at": 1, "Ignore spaces": false, "First letter only": false}, expected: "beta zeta"}
+    {name: "VIC Cipher Encode", input: VIC_VECTOR_PLAIN, args: {"Alphabet key": "GEOCACHING/.", "Spare digit 1": 2, "Spare digit 2": 6, "Numeric key": "", "Transposition key": "36534693233928", "Block width": 14}, expected: VIC_VECTOR_DIGITS},
+    {name: "VIC Cipher Decode", input: VIC_VECTOR_DIGITS, args: {"Alphabet key": "GEOCACHING/.", "Spare digit 1": 2, "Spare digit 2": 6, "Numeric key": "", "Transposition key": "36534693233928", "Block width": 14}, expected: VIC_VECTOR_PLAIN},
+    {name: "Book Cipher Decode", input: "1:2 2:3", args: {"Book text": "alpha beta gamma\ndelta epsilon zeta", Format: "line:word", "Numbering starts at": 1, "Ignore spaces": false, "First letter only": false}, expected: "beta zeta"},
+    // A fixed pad: DCODE plus the shifts A=0, B=1, C=2, D=3, E=4.
+    {name: "One Time Pad Encode", input: "DCODE", args: {"Alphabet key": "", "Encryption key": "ABCDE"}, expected: "DDQGI"},
+    {name: "One Time Pad Decode", input: "DDQGI", args: {"Alphabet key": "", "Encryption key": "ABCDE"}, expected: "DCODE"},
+    // The same pad over the keyed alphabet KEYABCDFGHIJLMNOPQRSTUVWXZ.
+    {name: "One Time Pad Encode", input: "DCODE", args: {"Alphabet key": "KEY", "Encryption key": "ABCDE"}, expected: "HHTLY"},
+    {name: "One Time Pad Decode", input: "HHTLY", args: {"Alphabet key": "KEY", "Encryption key": "ABCDE"}, expected: "DCODE"},
+    // CacheSleuth's Rot Special examples.
+    {name: "Rot Special Encode", input: "AAAA", args: {"Keep non-letters": true}, expected: "BCDE"},
+    {name: "Rot Special Encode", input: "ABCD", args: {"Keep non-letters": true}, expected: "BDFH"},
+    {name: "Rot Special Decode", input: "BCDE", args: {"Keep non-letters": true}, expected: "AAAA"}
 ];

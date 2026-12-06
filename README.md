@@ -29,7 +29,8 @@ those files are cached the app works offline.
   and filterable by tag. A symbol node is a transcription surface: click tiles to spell a reading,
   or type it in.
 - **Steganalysis and steganography.** PNG Chunks, PDF Scan, Image Info, Spectrogram and Audio
-  Levels inspect containers and media. The Steganography category reads carriers written by
+  Levels inspect containers and media; the Spectrogram card also takes its own audio file when
+  nothing is wired in. The Steganography category reads carriers written by
   OpenStego, JPHide / JPSeek, JSteg, JSteg-Shell, F5, SilentEye, stegpy (including its MP4 video mode), SNOW, zwsp-steg, Steg, PDFStego, pdf_hide, StegFS,
   OutGuess, StegoShare, WavSteg, HiddenWave, Stegano, wbStego4open, StegCloak, DeepSound,
   steghide, StegoSuite, HStego, MP3Stego, StegX and Stegify / Cloacked Pixel / LSBSteg,
@@ -39,8 +40,8 @@ those files are cached the app works offline.
   the flask button.
 - **Examples.** Ready-made graphs for Base64, Morse, JWTs, AES, symbol alphabets and a
   steganography gallery with carriers from the tools above.
-- **DOOM in Silly Stuff.** The shareware DOOM (Episode 1) runs in a card of its own: click the screen
-  and play. Nothing is wired in or out — it is there for the fun of it.
+- **DOOM in Silly Stuff.** The shareware DOOM (Episode 1) runs in a card of its own: press
+  Start, then click the screen and play. Nothing is wired in or out — it is there for the fun of it.
 
 The **?** in the node list opens the full reference, and a seven-step tour walks through the
 canvas the first time the page is opened.
@@ -70,8 +71,8 @@ one download: the worker is 6.0 MB, the 25 operation modules are about 30.8 MB c
 the modules a recipe names are fetched), the symbol art is 25.8 MB (only when a symbol alphabet
 is opened), the test plan is 2.5 MB (only when the lab is opened), the Bad Apple video is
 4.7 MB (only when that node is placed) and the DOOM engine is 5.4 MB (only when that node is
-started). GitHub Pages serves all of it compressed, so the first
-use of each feature pays for its file once; after that it is cached and runs offline.
+started). GitHub Pages serves all of it compressed, so the first use of each feature pays for
+its file once; after that it is cached and runs offline.
 
 ## Repository layout
 

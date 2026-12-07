@@ -150,19 +150,28 @@ const HOOK = `
             const started = Date.now();
             try {
                 const res = await self.chef.bake(source.slice(0), [{op: candidate.op, args: candidate.args || []}], {returnType: "string"});
-                // Score the raw value, not the presentation: image, archive and chart
-                // operations present themselves as markup, which would otherwise look
-                // like very promising text.
-                let text = "";
-                const raw = res && res.dish ? res.dish.value : null;
-                if (typeof raw === "string") text = raw;
-                else if (raw != null) {
-                    try { text = String(await res.dish.get("string")); } catch (err) { text = ""; }
+                // A failed operation leaves the dish as the untouched input and sets
+                // res.error; reading that dish as output would invent a result. This is
+                // why every image extractor that refused a file used to appear as a
+                // Magic row: the probe scored the input image as if it were text.
+                const failure = res && res.error;
+                if (failure) {
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String(failure.displayStr || failure).slice(0, 200), ms: Date.now() - started});
+                } else {
+                    // Score the raw value, not the presentation: image, archive and chart
+                    // operations present themselves as markup, which would otherwise look
+                    // like very promising text.
+                    let text = "";
+                    const raw = res && res.dish ? res.dish.value : null;
+                    if (typeof raw === "string") text = raw;
+                    else if (raw != null) {
+                        try { text = String(await res.dish.get("string")); } catch (err) { text = ""; }
+                    }
+                    if (!text && res && typeof res.result === "string") text = res.result;
+                    // The arguments come back with the result: a swept candidate is not always the
+                    // operation's default, and the host needs the exact ones to bake the pick.
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
                 }
-                if (!text && res && typeof res.result === "string") text = res.result;
-                // The arguments come back with the result: a swept candidate is not always the
-                // operation's default, and the host needs the exact ones to bake the pick.
-                results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});
             }
@@ -504,7 +513,8 @@ ${css}
             </details>
             <details class="help-section">
                 <summary><h3>Magic</h3></summary>
-                <p><b>Magic</b> lives in the <b>Graph</b> section of the node list (the wand icon). It is not one step in a chain: wire data into it and it tries the operations that can read that input — the whole library, including every Caesar shift from 1 to 25, for typed or computed text, and only the matching steganography decoders for a file — scores each result for how much it reads like real output, and ranks them. A file input is a File node wired into the node or a file attached to it; the two sweeps never mix, so a ciphertext is not handed to a carrier decoder and a carrier is not buried under cipher guesses. Set <b>Show top</b> to choose how many rows the node lists: it returns exactly that many, with findings first and less likely results filling the tail. Operations that land on the same text share one row, and decoders outrank encoders. Click a row to make that result the node's output and send it downstream.</p>
+                <p><b>Magic</b> lives in the <b>Graph</b> section of the node list (the wand icon). It is not one step in a chain: wire data into it and it tries the operations that can read that input. Typed or computed text is swept by the cipher library — every Caesar shift from 1 to 25, the Affine and Rail Fence key spaces, and the rest — plus keyed ciphers when a Key is set. A text file adds the text steganography decoders; a binary file is swept only by the extractors that read its carrier, so the two kinds never mix. Click a row to make that result the node's output and send it downstream.</p>
+                <p><b>How it decides.</b> A failed operation is never a result: its error is recorded and its untouched input is not scored. Each success is scored on legibility, English letter frequencies, common letter pairs, dictionary words, word shape and structure, with JSON, documents, PEM envelopes, file signatures, URLs, addresses and timestamps counting as structure. Encoders, results with no real words and very short results are capped. Findings come first, then only the plausible runners-up; <b>Show top</b> is an upper bound, not a quota. Encoders are off by default because they only restate the input; <b>Include encoders</b> adds them below the decodes, still capped at 30. The five options are <b>Show top</b>, <b>Scope</b> (all modules, only loaded modules or only the core set), <b>Include slow operations</b>, <b>Key</b> and <b>Include encoders</b>. Analysis and chart operations are never probed, brute-force tables are never offered, and slow, random or network operations run only when <b>Include slow operations</b> is on. Two operations that land on the same text share one row.</p>
             </details>
             <details class="help-section">
                 <summary><h3>Steganalysis, all local</h3></summary>

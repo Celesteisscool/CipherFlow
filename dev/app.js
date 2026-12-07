@@ -6690,9 +6690,13 @@ function magicOpClass(name) {
     return "other";
 }
 
-// Does a JSON document carry prose, or only the numbers and hex a parser reports back?
-// `{ "marker": 85 }` is a parser talking about its input, not a message behind it.
-function jsonCarriesProse(text) {
+// Does a JSON document carry data, or only the numbers and hex a parser reports back?
+// `{ "marker": 85 }` is a parser talking about its input, not a message behind it. A
+// config with one real string (a hostname, a name, a path) is data; a document made only
+// of numbers, flags and long hex identifiers is a report. JWT Decode prints its header and
+// payload as two objects, so it is accepted by shape rather than by a single JSON.parse.
+function jsonCarriesData(text, opName = "") {
+    if (opName === "JWT Decode") return /\{[\s\S]*\}/.test(text) && /[A-Za-z]/.test(text);
     let parsed;
     try {
         parsed = JSON.parse(text);
@@ -6707,8 +6711,9 @@ function jsonCarriesProse(text) {
     };
     walk(parsed);
     return strings.some(str => {
-        const words = (str.match(MAGIC_WORD) || []).filter(w => w.length >= 3 && MAGIC_COMMON_WORDS.has(w.toLowerCase()));
-        return words.length >= 2;
+        if ((str.match(/[A-Za-z]/g) || []).length < 3) return false;
+        // A long run of hex digits is an identifier or a hash, not prose.
+        return !/^[0-9a-f]{8,}$/i.test(str.trim());
     });
 }
 
@@ -6769,6 +6774,7 @@ const MAGIC_OP_PRIOR = new Map([
     ["Baudot Decode", 2],               // deterministic five-bit table decode
     ["Atbash Cipher", 1],               // always yields letters; only text should survive
     ["ROT13", 1],                       // the shift sweep is the point; ties go to the decode
+    ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
     ["Parse UNIX file permissions", MAGIC_REPORT_PRIOR], // a permissions table, not a message
     ["Extract URLs", MAGIC_REPORT_PRIOR],               // a list of what the input already contains
     ["Extract domains", MAGIC_REPORT_PRIOR],            // same, one field out of the input
@@ -6788,7 +6794,8 @@ const MAGIC_OP_PRIOR = new Map([
     ["Parse User Agent", MAGIC_REPORT_PRIOR],           // a breakdown of the input
     ["Show on map", MAGIC_REPORT_PRIOR],                // draws the input
     ["Generate all checksums", MAGIC_REPORT_PRIOR],     // a listing of derived values
-    ["Generate all hashes", MAGIC_REPORT_PRIOR]         // a listing of derived values
+    ["Generate all hashes", MAGIC_REPORT_PRIOR],        // a listing of derived values
+    ["Hex to PEM", MAGIC_REPORT_PRIOR]                  // wraps bytes in a PEM header, not a decode
 ]);
 
 // One definition of each cap. scoreMagicResult applies them at the points where a bonus
@@ -6811,8 +6818,12 @@ function magicCap(score, rule, {opName, text, knownWords, knownRatio, tokens}) {
 // The caps a prior is not allowed to lift, re-applied after the nudge.
 function magicApplyCaps(score, evidence) {
     score = magicCap(score, "encoder", evidence);
-    score = magicCap(score, "noWords", evidence);
-    score = magicCap(score, "ratio", evidence);
+    // A document's shape is evidence even when its words are keys rather than prose: the
+    // word caps exist to catch scrambles, not a JSON config or a PEM key.
+    if (!evidence.structural) {
+        score = magicCap(score, "noWords", evidence);
+        score = magicCap(score, "ratio", evidence);
+    }
     return magicCap(score, "short", evidence);
 }
 
@@ -6862,12 +6873,11 @@ function scoreMagicResult(text, inputText, opName = "") {
     // Markup, envelopes, warnings and parameter lists are what an operation says about
     // its input, never the plaintext behind it.
     const trimmed = text.trim();
-    if (/<\/?[a-z][a-z0-9]*[\s/>]/i.test(trimmed) || /<svg|<!doctype|<span|<canvas/i.test(trimmed)) {
-        return {score: -999, notes: ["markup, not data"]};
-    }
-    if (/-----BEGIN [A-Z ]+-----/.test(trimmed)) {
-        return {score: -999, notes: ["envelope, not data"]};
-    }
+    // A decoded page, XML document, SVG or PEM envelope is data, not presentation: it is
+    // what the hidden bytes actually are. Presentation markup is already never probed, and
+    // the structural bonus is only for a document that starts with its own declaration.
+    const documentMarkup = /^(?:<!doctype\b|<html\b|<\?xml\b|<svg\b)/i.test(trimmed);
+    const pemEnvelope = /^-----BEGIN [A-Z ]+-----/.test(trimmed);
     // An operation's complaint ("Invalid key length: 0 bytes. AES uses a key of …") is a
     // full English sentence, so the statistics alone would rank it highly. The tell is how it
     // opens — an error names the thing it is objecting to — plus the stock phrasing of a
@@ -6946,16 +6956,33 @@ function scoreMagicResult(text, inputText, opName = "") {
     const entropy = shannonEntropy(text.slice(0, 400));
     if (entropy > 4.5) score -= (entropy - 4.5) * 12;
 
-    // A JSON document is worth suggesting when it carries prose. One built only from
+    // A JSON document is worth suggesting when it carries data. One built only from
     // numbers, flags and hex is a parser reporting on its input, which is noise here.
     // A recognisable structure counts as evidence in its own right: a URL or a timestamp is
     // often the answer even when it holds no English word.
     let structural = false;
     if (trimmed.length >= 8 && /^[[{]/.test(trimmed)) {
-        if (!jsonCarriesProse(text)) return {score: -999, notes: ["parsed record, not data"]};
+        if (!jsonCarriesData(text, opName)) return {score: -999, notes: ["parsed record, not data"]};
         score += 8;
         structural = true;
         notes.push("JSON");
+    }
+    if (documentMarkup) { score += 8; structural = true; notes.push("document"); }
+    if (pemEnvelope) { score += 10; structural = true; notes.push("PEM envelope"); }
+    // A decoded file header is evidence in its own right: the bytes are a document, an
+    // archive, an image or a key, not a guess that happened to be legible.
+    const startsWith = bytes => {
+        for (let i = 0; i < bytes.length; i++) if (text.charCodeAt(i) !== bytes[i]) return false;
+        return true;
+    };
+    if (startsWith([0x25, 0x50, 0x44, 0x46, 0x2d])   // %PDF-
+        || startsWith([0x50, 0x4b, 0x03, 0x04])      // PK\x03\x04
+        || startsWith([0x89, 0x50, 0x4e, 0x47])      // \x89PNG
+        || startsWith([0x47, 0x49, 0x46, 0x38])      // GIF8
+        || startsWith([0xff, 0xd8, 0xff])) {         // \xFF\xD8\xFF
+        score += 10;
+        structural = true;
+        notes.push("file signature");
     }
     if (/^https?:\/\/[^\s]+$/i.test(trimmed)) { score += 10; structural = true; notes.push("URL"); }
     if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(trimmed)) { score += 10; structural = true; notes.push("email"); }
@@ -6981,7 +7008,7 @@ function scoreMagicResult(text, inputText, opName = "") {
     // word of three letters or more are a shape, not a message: "Rntsu, Bsune!" has perfect
     // word structure and letter frequencies and says nothing. Such a result cannot outrank
     // text that actually reads.
-    if (!knownWords) {
+    if (!knownWords && !structural) {
         score = magicCap(score, "noWords", magicEvidence);
         notes.push("no real words");
     } else if (knownWords >= 2) {
@@ -6990,10 +7017,10 @@ function scoreMagicResult(text, inputText, opName = "") {
     // Words are what separates a decode from a scrambler's near-miss: "Her Wlldolo!" has the
     // letter statistics of English but half its words are not words at all, so it cannot
     // outrank text that reads. One proper noun in a sentence is fine; a majority is not.
-    if (tokens.length >= 3 && knownRatio < 0.55) {
+    if (!structural && tokens.length >= 3 && knownRatio < 0.55) {
         score = magicCap(score, "ratio", magicEvidence);
         notes.push("words do not read");
-    } else if (tokens.length === 2 && knownRatio < 0.6) {
+    } else if (!structural && tokens.length === 2 && knownRatio < 0.6) {
         score = magicCap(score, "ratio", magicEvidence);
         notes.push("words do not read");
     } else if (tokens.length >= 2 && knownRatio >= 0.85) {
@@ -7022,6 +7049,32 @@ function magicShiftVariants(name, meta) {
     for (let amount = 1; amount <= 25; amount++) {
         if (amount === Number(defaults[3])) continue;
         out.push({op: name, args: [defaults[0], defaults[1], defaults[2], amount], label: `${name} (shift ${amount})`});
+    }
+    return out;
+}
+
+// The Affine decode's key is a pair: `a` must be coprime with 26, and `b` is any shift.
+// The default a=1 is an ordinary Caesar shift, already covered by ROT13; sweep the 11
+// invertible multipliers and all 26 shifts so a real ciphertext can find its pair.
+function magicAffineVariants(name) {
+    if (name !== "Affine Cipher Decode") return [];
+    const out = [];
+    for (const a of [3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25]) {
+        for (let b = 0; b <= 25; b++) {
+            out.push({op: name, args: [a, b], label: `${name} (a ${a}, b ${b})`});
+        }
+    }
+    return out;
+}
+
+// Rail Fence has no key crib, but its rail count is a small number: 2 is the default and
+// the Caesar sweep's territory; try 3..12 at offset 0. A key longer than the input is an
+// ordinary failed bake and is dropped by the probe's error check.
+function magicRailFenceVariants(name) {
+    if (name !== "Rail Fence Cipher Decode") return [];
+    const out = [];
+    for (let key = 3; key <= 12; key++) {
+        out.push({op: name, args: [key, 0], label: `${name} (key ${key})`});
     }
     return out;
 }
@@ -7209,7 +7262,8 @@ function magicStegoCandidates(name, meta, key, carrier) {
     return out;
 }
 
-function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, fileInput = false) {
+function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = false) {
+    const textFile = fileInput && carrier === "text";
     const loaded = engine.loadedModules();
     const out = [];
     for (const [name, meta] of Object.entries(OPS)) {
@@ -7225,16 +7279,21 @@ function magicCandidates(scope, includeSlow, key = "", carrier = "other", inputS
         const stego = magicStegoCandidates(name, meta, key, carrier);
         if (stego) {
             // A file is the carrier a stego extractor was built for, and a typed or computed
-            // value is not one. The sweeps stay apart: a file is only asked about
-            // steganography, and everything else is only asked about ciphers.
+            // value is not one. A text file is still text, so it also goes on to the cipher
+            // sweep below; a binary file is only asked about steganography.
             if (fileInput) out.push(...stego);
             continue;
         }
-        if (fileInput) continue;
+        if (fileInput && !textFile) continue;
+        // Encoders are off by default: they only restate the input. Skipping them here also
+        // saves the sweep from running them at all; when asked for, they keep the 30 cap.
+        if (!includeEncoders && magicOpClass(name) === "encode") continue;
         // Keyed first, so a keyed decode and its unkeyed twin landing on the same text keep
         // the keyed row, which is the one that says what was done to get there.
         out.push(...magicKeyedVariants(name, meta, key));
         out.push({op: name, args: meta.defaults || []});
+        out.push(...magicAffineVariants(name));
+        out.push(...magicRailFenceVariants(name));
         out.push(...magicShiftVariants(name, meta));
     }
     return out;
@@ -7304,11 +7363,15 @@ function magicStegoFinding(row) {
     return Boolean(row && row.stego && row.solid);
 }
 
-function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
+
+function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = false) {
     const baseline = magicInputQuality(inputText);
     const best = new Map();
     for (const result of results) {
         if (!result.ok || !result.text) continue;
+        // Encoders are off by default, and a stale encoder row cannot slip past the
+        // candidate filter if one is echoed back anyway.
+        if (!includeEncoders && magicOpClass(result.op) === "encode") continue;
         const text = String(result.text);
         // The operation refused the input; whatever it said about that is not a decode.
         if (magicIsRefusal(text)) continue;
@@ -7353,7 +7416,8 @@ function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
                 text,
                 knownWords,
                 knownRatio: scored.knownRatio || 0,
-                tokens: (text.match(MAGIC_WORD) || []).length
+                tokens: (text.match(MAGIC_WORD) || []).length,
+                structural
             });
             if (score !== scored.score) {
                 if (opPrior) notes.push(`prior ${opPrior > 0 ? "+" : ""}${opPrior}`);
@@ -7378,6 +7442,7 @@ function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
             // never a finding: it describes the input rather than revealing anything.
             solid: !reportOnly && (knownWords > 0 || structural) && magicOpClass(result.op) !== "encode",
             reportOnly,
+            structural,
             reads,
             knownWords,
             ms: result.ms,
@@ -7417,22 +7482,27 @@ function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
     // second-best decode reads and is kept, so this is not a blanket score threshold.
     const confident = findings.length > 0
         && findings[0].reads
-        && findings[0].score >= MAGIC_CONFIDENT_SCORE;
+        && (findings[0].score >= MAGIC_CONFIDENT_SCORE || findings[0].structural);
+    // Findings and runners-up are each sorted, but concatenating them is not: a high-scoring
+    // near-miss could follow a lower finding. The table is read by score, so merge and sort.
     const list = confident
         ? findings.filter(row => row.reads)
-        : findings.concat(nearMisses);
-    // The list is a quality order first, not a quality filter. A node asked for N rows
-    // fills the rest from the remaining ranked results, so it always shows the requested
-    // count even when nothing else looks convincing; real findings still sit above them.
-    // The benchmark's ranking contract calls this without a limit and keeps the old
-    // findings/near-miss list, where dropping a no-word scramble is the point.
+        : findings.concat(nearMisses).sort((a, b) => b.score - a.score || a.ms - b.ms);
+    // The list is findings followed by genuinely plausible runners-up, and then it stops.
+    // A node asked for N rows gets at most N: when only three results are worth showing it
+    // shows three, instead of padding the tail with whatever happened to score next.
+    // (The benchmark's ranking contract calls this without a limit and keeps the
+    // findings/near-miss list, where dropping a no-word scramble is the point.)
     if (!Number.isFinite(limit)) return list.length ? list : ranked.slice(0, 6);
     const out = list.slice(0, limit);
-    if (out.length < limit) {
+    // Encoders are an explicit opt-in, so they may fill the remaining rows after the
+    // findings and runners-up. They still carry their 30 cap.
+    if (includeEncoders) {
         const chosen = new Set(out);
         for (const row of ranked) {
             if (out.length >= limit) break;
-            if (!chosen.has(row)) out.push(row);
+            if (chosen.has(row) || magicOpClass(row.op) !== "encode") continue;
+            out.push(row);
         }
     }
     return out;
@@ -7441,8 +7511,8 @@ function rankMagicResults(results, inputText, limit = Infinity, memo = null) {
 /* A fixed set of inputs Magic must get right, kept beside the scorer so it is obvious what
  * "better" means when the weights change. The lab runs this as one check; every case is a
  * single decoding step, because that is what Magic offers. Every case runs through the
- * node's default Show top (10), which must return exactly ten rows whether or not the tail
- * is convincing; the first row is still the answer, and the two last entries have no answer
+ * node's default Show top (10), which returns at most ten rows; the first row is still the
+ * answer, and the two last entries have no answer
  * on purpose: they must produce the low-confidence warning rather than a confident wrong
  * one. */
 const MAGIC_BENCHMARK = [
@@ -7472,9 +7542,11 @@ const MAGIC_BENCHMARK = [
 ];
 
 async function runMagicNode(node, inputBytes, argValues, opts = {}) {
+    // Show top is an upper bound: the list stops when there are no more useful rows.
     const topN = clamp(Math.round(Number(argValues[0]) || 10), 1, 40);
     const scope = String(argValues[1] || "Everything (loads every module)");
     const includeSlow = Boolean(argValues[2]);
+    const includeEncoders = Boolean(argValues[4]);
     // The node's second input: typed into its Key box or wired into the Key port. Empty means
     // the sweep is exactly the one it always was. Only text is a key — a bundle arriving on
     // the port must not turn into "[object Object]" and fill every keyed cipher with it.
@@ -7486,11 +7558,12 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
 
     const carrier = magicCarrierKind(inputBytes);
     // A wired File node, or a file attached to the Magic node, is a file input even when the
-    // file is text. Magic runs exactly one kind of sweep over it: the stego extractors that
-    // can read this carrier. Typed or computed text gets the rest of the library and no
-    // extractors, so neither sweep spends its budget on operations that can only refuse it.
+    // file is text. A text file is swept by both the text stego decoders and the cipher
+    // library, exactly as the same text typed into the node would be; a binary file is swept
+    // only by the extractors that can read its carrier, so neither sweep spends its budget
+    // on operations that can only refuse it.
     const fileInput = Boolean(opts.fileInput);
-    const candidates = magicCandidates(scope, includeSlow, key, carrier, inputBytes.length, fileInput);
+    const candidates = magicCandidates(scope, includeSlow, key, carrier, inputBytes.length, fileInput, includeEncoders);
     if (!candidates.length) return {error: "No operations matched that scope", rows: []};
     node._magicKey = key;
     // Clear the last sweep before this one starts: a timeout must not leave the previous
@@ -7544,7 +7617,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
             // answer, not the answer: the final ranking replaces the list below.
             if (progress.rows && progress.rows.length && (finished || now - lastLivePaint > 400)) {
                 lastLivePaint = now;
-                node._magic = rankMagicResults(progress.rows, inputText, topN, liveMemo);
+                node._magic = rankMagicResults(progress.rows, inputText, topN, liveMemo, includeEncoders);
                 refreshNodePreview(node);
             }
         });
@@ -7556,12 +7629,14 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
         // sweep repaints with the real ranking once the chosen result has been baked.
         if (!settled) refreshNodePreview(node);
     }
-    const ranked = rankMagicResults(probe.results || [], inputText, topN);
+    const ranked = rankMagicResults(probe.results || [], inputText, topN, null, includeEncoders);
     node._magicProbed = candidates.length;
     node._magicRan = (probe.results || []).length;
     if (!ranked.length) {
+        // No findings and no plausible runners-up: say so without inventing a row. The
+        // warning is what the lab checks for the two undecodable benchmark cases.
         node._magic = [];
-        return {error: "Magic found nothing that produced usable output", rows: []};
+        return {error: "", warning: "Nothing looks convincing: no result was worth listing", rows: []};
     }
     if (node.magicChoice == null) node.magicChoice = 0;
     const choice = clamp(Number(node.magicChoice) || 0, 0, ranked.length - 1);
@@ -7575,7 +7650,8 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const convincing = Boolean(bestRow) && (
         (bestRow.score >= MAGIC_CONFIDENT_SCORE && bestRow.reads && bestRow.solid
             && bestRow.gain >= MAGIC_MIN_GAIN)
-        || (magicStegoFinding(bestRow) && bestRow.score >= 30));
+        || (magicStegoFinding(bestRow) && bestRow.score >= 30)
+        || (bestRow.structural && bestRow.solid && bestRow.gain >= MAGIC_MIN_GAIN));
     const warning = convincing ? "" : "Nothing looks convincing: these are the closest matches";
     const response = await engine.bakeOp(best.op, best.args, buffer, {returnType: "ArrayBuffer", timeout: 30000});
     if (response?.error) return {error: response.error.displayStr || String(response.error), rows: ranked, warning};
@@ -13120,7 +13196,7 @@ function graphTestNodes() {
 const INTEGRATION_CHECK_IDS = [
     "base64", "aes", "join", "cycle", "selection", "clipboard", "wirehint",
     "function-run", "function-outputs", "function-recursion", "argwire", "undoredo",
-    "fnsample", "fntyped", "fnsamplepipe", "magic", "magic-benchmark",
+    "fnsample", "fntyped", "fnsamplepipe", "magic", "magic-encoders", "magic-file-sweep", "magic-real-world", "magic-benchmark",
     "bundles", "fstring", "switch", "collapse", "previewstate", "resize", "bypass", "freeze", "diff", "replace", "inverse", "splice", "recipe", "note", "sticky", "snap",
     "save-reload", "export-import", "suite-coverage"
 ];
@@ -13557,8 +13633,8 @@ function integrationDefinitions() {
                     const label = rows[0] ? (rows[0].label || rows[0].op) : "none";
                     const out = nodes[1]._output ? utf8(nodes[1]._output) : "";
                     const table = rows.some(row => /brute.?force/i.test(row.op));
-                    // Show top is a row count, not a best-effort maximum: four must mean four.
-                    const countOk = rows.length === 4;
+                    // Show top is an upper bound now: four is the most this case may return.
+                    const countOk = rows.length >= 1 && rows.length <= 4;
                     const ok = item.top.test(label) && out === item.expect && !table && countOk;
                     // The ranking itself is the diagnosis when this fails, so always report it,
                     // along with how much of the sweep actually ran and any error it hit.
@@ -13566,8 +13642,138 @@ function integrationDefinitions() {
                     const trail = `${nodes[1]._magicRan ?? "?"}/${nodes[1]._magicProbed ?? "?"} probed` +
                         (nodes[1]._error ? ` · ${nodes[1]._error}` : "") +
                         (nodes[1]._magicWarning ? ` · ${nodes[1]._magicWarning}` : "");
-                    report.push(`${ok ? "ok" : "no"} ${JSON.stringify(label)} → ${JSON.stringify(out.slice(0, 40))} [${listed}]${countOk ? "" : ` · ${rows.length} rows, expected 4`} (${trail})`);
+                    report.push(`${ok ? "ok" : "no"} ${JSON.stringify(label)} → ${JSON.stringify(out.slice(0, 40))} [${listed}]${countOk ? "" : ` · ${rows.length} rows, expected at most 4`} (${trail})`);
                     if (!ok) failed.push(item.input);
+                }
+                return {ok: failed.length === 0, detail: report.join(" · ")};
+            }
+        },
+        {
+            id: "magic-encoders",
+            title: "Magic hides encoders until asked",
+            timeoutMs: 200000,
+            description: "The same base64 sentence is swept twice: by default no encoder is listed and From Base64 leads; with Include encoders on, an encoder appears in the tail, still capped below the decode.",
+            run: async () => {
+                const input = "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=";
+                const sweep = async includeEncoders => {
+                    const nodes = [B.input(1, input, 0), B.op(2, "Magic", 500)];
+                    nodes[1].values[0] = 10;
+                    nodes[1].values[4] = includeEncoders;
+                    await executeGraph(nodes, [B.edge(1, 1, 2, "main")], {force: true, timeout: 120000});
+                    return nodes[1];
+                };
+                const hiddenNode = await sweep(false);
+                const hidden = hiddenNode._magic || [];
+                const hiddenTop = hidden[0] ? (hidden[0].label || hidden[0].op) : "none";
+                const hiddenOk = hidden[0]?.op === "From Base64" && !hidden.some(row => magicOpClass(row.op) === "encode");
+                const shownNode = await sweep(true);
+                const shown = shownNode._magic || [];
+                const encoder = shown.find(row => magicOpClass(row.op) === "encode");
+                const shownTop = shown[0] ? (shown[0].label || shown[0].op) : "none";
+                const shownOk = Boolean(encoder) && encoder.score <= 30;
+                return {
+                    ok: hiddenOk && shownOk,
+                    detail: `off: ${JSON.stringify(hiddenTop)}, ${hidden.length} rows${hiddenOk ? "" : " (encoder present or wrong top)"} · on: ${JSON.stringify(shownTop)}, ${shown.length} rows, ${encoder ? `${encoder.label || encoder.op} ${Math.round(encoder.score)}` : "no encoder"}${shownOk ? "" : " (expected an encoder at score ≤ 30)"}`
+                };
+            }
+        },
+        {
+            id: "magic-file-sweep",
+            title: "Magic sweeps a file by its carrier",
+            // Four real carriers, each with its own sweep and its own 120 s probe budget.
+            timeoutMs: 600000,
+            description: "Text files reach both sweeps: a base64 .txt must decode through From Base64, and a zwsp-steg text carrier must still list its extractor. Binary files stay on their extractors: a keyed OpenStego PNG must rank OpenStego Extract first with its payload, and a JSteg JPEG must list JSteg Extract without listing OpenStego — an extractor that refused the file must not appear.",
+            run: async () => {
+                const report = [];
+                const failed = [];
+                const attach = (node, carrier, name, key = "") => {
+                    node.inputFileAttached = true;
+                    node.inputFileData = bytesToB64(new Uint8Array(carrier));
+                    node.inputFileName = name;
+                    node.inputFileSize = carrier.byteLength;
+                    node.values[3] = key;
+                };
+                const trail = node => `${node._magicRan ?? "?"}/${node._magicProbed ?? "?"} probed` +
+                    (node._error ? ` · ${node._error}` : "") +
+                    (node._magicWarning ? ` · ${node._magicWarning}` : "");
+
+                const openstego = await fetchTestFixture("openstego-randomlsb.carrier");
+                const openNode = B.op(2, "Magic", 500);
+                attach(openNode, openstego, "openstego-randomlsb.png", "browser-random-pass");
+                await executeGraph([openNode], [], {force: true, timeout: 120000});
+                const openRows = openNode._magic || [];
+                const openTop = openRows[0] ? (openRows[0].label || openRows[0].op) : "none";
+                const openOut = openNode._output ? utf8(openNode._output) : "";
+                const openOk = openRows[0]?.op === "OpenStego Extract" &&
+                    openOut.startsWith("OpenStego 0.8.6 RandomLSB fixture");
+                report.push(`${openOk ? "ok" : "no"} ${JSON.stringify(openTop)} → ${JSON.stringify(openOut.slice(0, 40))} (${trail(openNode)})`);
+                if (!openOk) failed.push("OpenStego carrier");
+
+                const jsteg = await fetchTestFixture("jsteg.carrier");
+                const jstegNode = B.op(3, "Magic", 500);
+                attach(jstegNode, jsteg, "jsteg.jpg");
+                await executeGraph([jstegNode], [], {force: true, timeout: 120000});
+                const jstegRows = jstegNode._magic || [];
+                const jstegRow = jstegRows.find(row => row.op === "JSteg Extract");
+                const leaked = jstegRows.some(row => row.op === "OpenStego Extract");
+                const jstegPreview = jstegRow ? String(jstegRow.preview || "") : "";
+                const jstegOk = Boolean(jstegRow) && jstegPreview.startsWith("JSteg fixture payload") && !leaked;
+                const listed = jstegRows.slice(0, 4).map(row => row.label || row.op).join(", ") || "none";
+                report.push(`${jstegOk ? "ok" : "no"} JSteg row ${jstegRow ? JSON.stringify(jstegPreview.slice(0, 40)) : "missing"}${leaked ? ", OpenStego leaked" : ""} [${listed}] (${trail(jstegNode)})`);
+                if (!jstegOk) failed.push("JSteg carrier");
+
+                const textFile = new TextEncoder().encode("VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=").buffer;
+                const textNode = B.op(4, "Magic", 500);
+                attach(textNode, textFile, "note.txt");
+                await executeGraph([textNode], [], {force: true, timeout: 120000});
+                const textRows = textNode._magic || [];
+                const textTop = textRows[0] ? (textRows[0].label || textRows[0].op) : "none";
+                const textOut = textNode._output ? utf8(textNode._output) : "";
+                const textOk = textRows[0]?.op === "From Base64" && textOut.startsWith("The quick brown fox");
+                report.push(`${textOk ? "ok" : "no"} text file ${JSON.stringify(textTop)} → ${JSON.stringify(textOut.slice(0, 40))} (${trail(textNode)})`);
+                if (!textOk) failed.push("text file");
+
+                const zwsp = await fetchTestFixture("zwsp-steg-3.carrier");
+                const zwspNode = B.op(5, "Magic", 500);
+                attach(zwspNode, zwsp, "zwsp-steg-3.txt");
+                await executeGraph([zwspNode], [], {force: true, timeout: 120000});
+                const zwspRows = zwspNode._magic || [];
+                const zwspRow = zwspRows.find(row => row.op === "zwsp-steg Extract");
+                const zwspOk = Boolean(zwspRow);
+                const zwspListed = zwspRows.slice(0, 4).map(row => row.label || row.op).join(", ") || "none";
+                report.push(`${zwspOk ? "ok" : "no"} zwsp-steg carrier ${zwspRow ? JSON.stringify(String(zwspRow.preview || "").slice(0, 40)) : "missing"} [${zwspListed}] (${trail(zwspNode)})`);
+                if (!zwspOk) failed.push("zwsp-steg carrier");
+
+                return {ok: failed.length === 0, detail: report.join(" · ")};
+            }
+        },
+        {
+            id: "magic-real-world",
+            title: "Magic finds real-world documents and ciphers",
+            timeoutMs: 200000,
+            description: "Six inputs each put their decoder first and are confident enough not to warn: a JWT, a base64 JSON config, a base64 HTML page, a base64 PEM key, an Affine ciphertext and a Rail Fence ciphertext.",
+            run: async () => {
+                const cases = [
+                    {name: "JWT", input: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", top: /^JWT Decode$/, expect: "{"},
+                    {name: "JSON", input: "ewogICJzZXJ2ZXIiOiAiZXhhbXBsZS5vcmciLAogICJwb3J0IjogODQ0MywKICAidGxzIjogdHJ1ZQp9", top: /^From Base64$/, expect: "{"},
+                    {name: "HTML", input: "PCFkb2N0eXBlIGh0bWw+CjxodG1sPjxib2R5PjxoMT5RdWFydGVybHkgcmVwb3J0PC9oMT48cD5UaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgdGhlIGxhenkgZG9nLjwvcD48L2JvZHk+PC9odG1sPg==", top: /^From Base64$/, expect: "<!doctype html>"},
+                    {name: "PEM", input: "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZ3d0RRWUpLb1pJaHZjTkFRRUJCUUFEU3dBd1NBSkJBSzA9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=", top: /^From Base64$/, expect: "-----BEGIN PUBLIC KEY-----"},
+                    {name: "Affine", input: "Izzisg iz xiov. Qccz qc ny zrc alx npwxmc.", top: /^Affine Cipher Decode \(a 5, b 8\)$/, expect: "Attack at dawn. Meet me by the old bridge."},
+                    {name: "Rail Fence", input: "A web rtkaanet yeobi.tctd.M e hl dea  mtdg", top: /^Rail Fence Cipher Decode \(key 4\)$/, expect: "Attack at dawn. Meet me by the old bridge."}
+                ];
+                const report = [];
+                const failed = [];
+                for (const item of cases) {
+                    const nodes = [B.input(1, item.input, 0), B.op(2, "Magic", 500)];
+                    nodes[1].values[0] = 4;
+                    await executeGraph(nodes, [B.edge(1, 1, 2, "main")], {force: true, timeout: 120000});
+                    const rows = nodes[1]._magic || [];
+                    const label = rows[0] ? (rows[0].label || rows[0].op) : "none";
+                    const out = nodes[1]._output ? utf8(nodes[1]._output) : "";
+                    const ok = item.top.test(label) && out.startsWith(item.expect) && !nodes[1]._magicWarning;
+                    const listed = rows.slice(0, 4).map(row => `${row.label || row.op} ${Math.round(row.score)}`).join(", ");
+                    report.push(`${ok ? "ok" : "no"} ${item.name} ${JSON.stringify(label)} → ${JSON.stringify(out.slice(0, 40))} [${listed}]${nodes[1]._magicWarning ? ` · warned: ${nodes[1]._magicWarning}` : ""}`);
+                    if (!ok) failed.push(item.name);
                 }
                 return {ok: failed.length === 0, detail: report.join(" · ")};
             }
@@ -13577,7 +13783,7 @@ function integrationDefinitions() {
             title: "Magic benchmark across encodings",
             // Nineteen sweeps, so the batch's ordinary per-check cap is too short.
             timeoutMs: 900000,
-            description: "Nineteen inputs: base64, base64url, hex, decimal bytes, binary, octal, URL encoding, two Caesar shifts, Atbash, base32, Morse, a NATO sentence, ICAO spellings, alias spellings, NATO and Morse encoder output fed back in, and two inputs with no answer. Every case must put the right plaintext first and show exactly the ten rows the node asks for; a reading second-best must survive. The two undecodable inputs must warn instead of confidently answering.",
+            description: "Nineteen inputs: base64, base64url, hex, decimal bytes, binary, octal, URL encoding, two Caesar shifts, Atbash, base32, Morse, a NATO sentence, ICAO spellings, alias spellings, NATO and Morse encoder output fed back in, and two inputs with no answer. Every case must put the right plaintext first; a reading second-best must survive, and the list must never exceed the ten rows the node asks for. The two undecodable inputs must warn instead of confidently answering.",
             run: async () => {
                 // Ranking contract first, without the engine: a confident decode plus another
                 // decode that reads plus a no-word scramble. Both reads belong in the list;
@@ -13606,15 +13812,15 @@ function integrationDefinitions() {
                     const warning = nodes[1]._magicWarning || "";
                     // A decode passes when its own output is the expected plaintext; a case with
                     // no answer passes when Magic admits it is not convinced. A confident top
-                    // must leave exactly the fixed number of rows this case declares — a count
-                    // independent of the ranker's own `reads` judgement, so a junk row labelled
-                    // as reading cannot slip through and a real second-best cannot vanish.
+                    // may show fewer than ten rows now: the list stops when no further result
+                    // is worth showing. A no-answer case may show none at all.
                     const top = rows[0];
-                    // Show top is a row count, not a best-effort maximum. Every case must
-                    // return the requested ten rows; low-likelihood results fill the tail.
-                    // Scores must still descend, so padding cannot scramble the ranking.
+                    // Show top is an upper bound. A decode must have a row; a no-answer case
+                    // is allowed to have none. Scores must still descend.
                     const wanted = 10;
-                    const countOk = rows.length === wanted;
+                    const countOk = item.expect
+                        ? (rows.length > 0 && rows.length <= wanted)
+                        : rows.length <= wanted;
                     const ordered = rows.every((row, i) => i === 0 || rows[i - 1].score >= row.score);
                     const clean = countOk && ordered;
                     const right = item.expect
@@ -13627,7 +13833,7 @@ function integrationDefinitions() {
                     // and compared with an earlier build without guessing at the scores.
                     rowsOut.push(`${ok ? "ok" : "no"} ${item.name} → ${label} ${Math.round(top?.score ?? -999)} ${JSON.stringify(out.slice(0, 60))}`
                         + `${item.expect ? "" : warning ? " (warned)" : " (no warning)"}`
-                        + `${via ? "" : " · wrong operation"}${clean ? "" : ` · ${rows.length} rows, expected ${wanted}${ordered ? "" : ", out of score order"}`}`);
+                        + `${via ? "" : " · wrong operation"}${clean ? "" : ` · ${rows.length} rows, expected at most ${wanted}${ordered ? "" : ", out of score order"}`}`);
                 }
                 report.push(`top-1 ${hits}/${MAGIC_BENCHMARK.length}`);
                 const failed = rowsOut.filter(line => line.startsWith("no "));

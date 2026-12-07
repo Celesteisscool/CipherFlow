@@ -683,7 +683,9 @@ for (const name of opNames) {
         // Where a recreated operation comes from. Empty for the built-in ones, whose category
         // is already the whole story.
         source: meta.source || "",
-        description: stripHtml(meta.description).slice(0, 420),
+        // Magic is the one host operation with a long, user-facing explanation; the
+        // ordinary 420-character cap cuts off the scoring and option details.
+        description: stripHtml(meta.description).slice(0, name === "Magic" ? 2400 : 420),
         inputType: meta.inputType,
         outputType: meta.outputType,
         flowControl: Boolean(meta.flowControl),

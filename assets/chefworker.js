@@ -57,19 +57,28 @@
             const started = Date.now();
             try {
                 const res = await self.chef.bake(source.slice(0), [{op: candidate.op, args: candidate.args || []}], {returnType: "string"});
-                // Score the raw value, not the presentation: image, archive and chart
-                // operations present themselves as markup, which would otherwise look
-                // like very promising text.
-                let text = "";
-                const raw = res && res.dish ? res.dish.value : null;
-                if (typeof raw === "string") text = raw;
-                else if (raw != null) {
-                    try { text = String(await res.dish.get("string")); } catch (err) { text = ""; }
+                // A failed operation leaves the dish as the untouched input and sets
+                // res.error; reading that dish as output would invent a result. This is
+                // why every image extractor that refused a file used to appear as a
+                // Magic row: the probe scored the input image as if it were text.
+                const failure = res && res.error;
+                if (failure) {
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String(failure.displayStr || failure).slice(0, 200), ms: Date.now() - started});
+                } else {
+                    // Score the raw value, not the presentation: image, archive and chart
+                    // operations present themselves as markup, which would otherwise look
+                    // like very promising text.
+                    let text = "";
+                    const raw = res && res.dish ? res.dish.value : null;
+                    if (typeof raw === "string") text = raw;
+                    else if (raw != null) {
+                        try { text = String(await res.dish.get("string")); } catch (err) { text = ""; }
+                    }
+                    if (!text && res && typeof res.result === "string") text = res.result;
+                    // The arguments come back with the result: a swept candidate is not always the
+                    // operation's default, and the host needs the exact ones to bake the pick.
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
                 }
-                if (!text && res && typeof res.result === "string") text = res.result;
-                // The arguments come back with the result: a swept candidate is not always the
-                // operation's default, and the host needs the exact ones to bake the pick.
-                results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});
             }

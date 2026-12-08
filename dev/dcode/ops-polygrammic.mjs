@@ -390,9 +390,9 @@ export const checks = [
     {name: "Two-Square Cipher Decode", input: "CDLBAV", args: {"Keyword 1": "KEY", "Keyword 2": "WORD", Orientation: "Horizontal", "Merge letters": "J>I", Filler: "X"}, expected: "DCODEZ"},
     {name: "Two-Square Cipher Encode", input: "DCODEZ", args: {"Keyword 1": "KEY", "Keyword 2": "WORD", Orientation: "Horizontal", "Merge letters": "J>I", Filler: "X"}, expected: "CDLBAV"},
     // dCode's Hill example: DCODE with the matrix [[2,3],[5,7]], padded with Z.
-    {name: "Hill Cipher Encode", input: "DCODE", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "Z"}, expected: "MDLNFN"},
+    {name: "Hill Cipher Encode", input: "DCODE", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "Z"}, expected: "MDLNFN"},
     // The trailing Z is the block padding the encoder added (5 letters, 2x2 key).
-    {name: "Hill Cipher Decode", input: "MDLNFN", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "Z"}, expected: "DCODEZ"},
+    {name: "Hill Cipher Decode", input: "MDLNFN", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "Z"}, expected: "DCODEZ"},
     // dCode's ADFGVX example with the default alphabet square, read back.
     {name: "ADFGVX Cipher Encode", input: "BERLIN", args: {"Transposition keyword": "CODE", "Square alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}, expected: "AFDADFVXDDXF"},
     {name: "ADFGVX Cipher Decode", input: "AFDADFVXDDXF", args: {"Transposition keyword": "CODE", "Square alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}, expected: "BERLIN"},

@@ -21,7 +21,7 @@ import * as magic from "./ops-magic.mjs";
 export const MODULE_NAME = "CipherFlowDcode";
 export const BATCHES = [shift, transposition, polygrammic, text, cachesleuth, cachesleuthCode, magic];
 // Helper files are concatenated in order; every `run` may use all of them.
-export const RUNTIME_FILES = ["runtime.js", "runtime-transposition.js", "runtime-polygrammic.js", "runtime-text.js", "runtime-cachesleuth.js", "runtime-cachesleuth-code.js"];
+export const RUNTIME_FILES = ["runtime.js", "runtime-transposition.js", "runtime-polygrammic.js", "runtime-english.js", "runtime-text.js", "runtime-cachesleuth.js", "runtime-cachesleuth-code.js"];
 
 export function allOps() {
     return BATCHES.flatMap(batch => batch.ops || []);

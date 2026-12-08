@@ -1,0 +1,1853 @@
+{
+  "version": 1,
+  "generated": "2026-12-08T20:57:31.390Z",
+  "sample": "Attack at dawn. Meet me by the old bridge.",
+  "cases": [
+    {
+      "id": "keyspace-bacon-a-b",
+      "name": "Bacon A/B",
+      "family": "bacon",
+      "source": "keyspace",
+      "input": "AAAAA BAABA BAABA AAAAA AAABA ABAAB AAAAA BAABA AAABB AAAAA BABAA ABBAA ABABB AABAA AABAA BAABA ABABB AABAA AAAAB BABBA BAABA AABBB AABAA ABBAB ABABA AAABB AAAAB BAAAA ABAAA AAABB AABBA AABAA",
+      "expect": "ATTACKATDAWNMEETMEBYTHEOLDBRIDGE",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        false
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-bacon-case",
+      "name": "Bacon Case",
+      "family": "bacon",
+      "source": "keyspace",
+      "input": "the olD brIdGe iS quiet toniGht And The watEr mOves sLOwly unDeR the LAnteRn LIghT. the vIllAge SleEpS WhiLe the riVEr CArRieS the LASt oF the AUtUmN lEaves PAst thE Mill anD into thE DarK. A sinGle boat waits by the near bank, its rope loose and its sail folded, and nobody comes down the road before morning.",
+      "expect": "ATTACKATDAWNMEETMEBYTHEOLDBRIDGE",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "Case",
+        false
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-bacon-invert",
+      "name": "Bacon invert",
+      "family": "bacon",
+      "source": "keyspace",
+      "input": "BBBBB ABBAB ABBAB BBBBB BBBAB BABBA BBBBB ABBAB BBBAA BBBBB ABABB BAABB BABAA BBABB BBABB ABBAB BABAA BBABB BBBBA ABAAB ABBAB BBAAA BBABB BAABA BABAB BBBAA BBBBA ABBBB BABBB BBBAA BBAAB BBABB",
+      "expect": "ATTACKATDAWNMEETMEBYTHEOLDBRIDGE",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-affine-a-11-b-6",
+      "name": "Affine a 11 b 6",
+      "family": "classical",
+      "source": "keyspace",
+      "input": "Ghhgcm gh ngot. Iyyh iy rk hfy exn rlqnuy.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Affine Cipher Decode",
+      "args": [
+        11,
+        6
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-affine-a-17-b-20",
+      "name": "Affine a 17 b 20",
+      "family": "classical",
+      "source": "keyspace",
+      "input": "Uffuci uf tueh. Qkkf qk lm fjk yzt lxatsk.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Affine Cipher Decode",
+      "args": [
+        17,
+        20
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-affine-a-5-b-8",
+      "name": "Affine a 5 b 8",
+      "family": "classical",
+      "source": "keyspace",
+      "input": "Izzisg iz xiov. Qccz qc ny zrc alx npwxmc.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Affine Cipher Decode",
+      "args": [
+        5,
+        8
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-affine-a-7-b-3",
+      "name": "Affine a 7 b 3",
+      "family": "classical",
+      "source": "keyspace",
+      "input": "Dggdrv dg ydbq. Jffg jf kp gaf xcy kshytf.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Affine Cipher Decode",
+      "args": [
+        7,
+        3
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base32-hex",
+      "name": "Base32 hex",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "85Q78OB3DCG62T10CHGNERHE416MAPBK41MMA832F4G78Q3541NMOP10C9P6IP37CKN0====",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base32",
+      "args": [
+        "0-9A-V=",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base32-standard",
+      "name": "Base32 standard",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "IF2HIYLDNMQGC5BAMRQXO3ROEBGWKZLUEBWWKIDCPEQHI2DFEBXWYZBAMJZGSZDHMUXA====",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base32",
+      "args": [
+        "A-Z2-7=",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base58-bitcoin",
+      "name": "Base58 Bitcoin",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "26Ms2edkAnCEtheG2unqu5bZwFiJctBiD4LuGVAcd4RDy8UX4oXU4ogSYD",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base58",
+      "args": [
+        "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base58-ripple",
+      "name": "Base58 Ripple",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "paM1pedkw8UNt6eGpu8qunbZAE5JctB5DhLuGVwcdhRDy37XhoX7hogSYD",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base58",
+      "args": [
+        "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base64-standard",
+      "name": "Base64 standard",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "QXR0YWNrIGF0IGRhd24uIE1lZXQgbWUgYnkgdGhlIG9sZCBicmlkZ2Uu",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base64",
+      "args": [
+        "A-Za-z0-9+/=",
+        true,
+        false
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base64-url-safe",
+      "name": "Base64 URL safe",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "QXR0YWNrIGF0IGRhd24_Pz8gTWVldCBtZSBieSB0aGUgb2xkIGJyaWRnZS4",
+      "expect": "Attack at dawn??? Meet me by the old bridge.",
+      "op": "From Base64",
+      "args": [
+        "A-Za-z0-9-_",
+        true,
+        false
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base85-standard",
+      "name": "Base85 standard",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "6$.3W@r!2qF<G+&GA]#U9k@mX+Dk[4@X0)<BOr<)Ch+YtEbT&sAM*",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base85",
+      "args": [
+        "!-u",
+        true,
+        "z"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-base85-z85",
+      "name": "Base85 Z85",
+      "family": "encoding",
+      "source": "keyspace",
+      "input": "l3diSv@0h}BrCa5CwY2Qo>v)Taz>WjvTf8rxK@r8y?aU$A+P5%wI9",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "From Base85",
+      "args": [
+        "0-9a-zA-Z.\\-:+=^!/*?&<>()[]{}@%$#",
+        true,
+        ""
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-morse-pipe",
+      "name": "Morse pipe",
+      "family": "morse",
+      "source": "keyspace",
+      "input": ".-|-|-|.-|-.-.|-.-||.-|-||-..|.-|.--|-.|.-.-.-||--|.|.|-||--|.||-...|-.--||-|....|.||---|.-..|-..||-...|.-.|..|-..|--.|.|.-.-.-",
+      "expect": "attack at dawn. meet me by the old bridge.",
+      "op": "Morse Decode",
+      "args": [
+        "Standard",
+        "|"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-morse-reverse",
+      "name": "Morse reverse",
+      "family": "morse",
+      "source": "keyspace",
+      "input": "-.-.-././.--/..-/../.-./...-//..-/..-./---//./..../-//--.-/...-//./--//-/././--//-.-.-./.-/--./-./..-//-/-.//-.-/.-.-/-./-/-/-.",
+      "expect": "attack at dawn. meet me by the old bridge.",
+      "op": "Morse Decode",
+      "args": [
+        "Reverse sequence",
+        "/"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-morse-slash-and-line",
+      "name": "Morse slash and line feed",
+      "family": "morse",
+      "source": "keyspace",
+      "input": ".-/-/-/.-/-.-./-.-\n.-/-\n-../.-/.--/-./.-.-.-\n--/././-\n--/.\n-.../-.--\n-/..../.\n---/.-../-..\n-.../.-./../-../--././.-.-.-",
+      "expect": "ATTACK AT DAWN. MEET ME BY THE OLD BRIDGE.",
+      "op": "From Morse Code",
+      "args": [
+        "Forward slash",
+        "Line feed"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-morse-standard",
+      "name": "Morse standard",
+      "family": "morse",
+      "source": "keyspace",
+      "input": ".-/-/-/.-/-.-./-.-//.-/-//-../.-/.--/-./.-.-.-//--/././-//--/.//-.../-.--//-/...././/---/.-../-..//-.../.-./../-../--././.-.-.-",
+      "expect": "attack at dawn. meet me by the old bridge.",
+      "op": "Morse Decode",
+      "args": [
+        "Standard",
+        "/"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-beaufort-secret",
+      "name": "Beaufort SECRET",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Sljrcj sl zrig. Gayy sp rg jka fhb bawqma.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Beaufort Cipher Decode",
+      "args": [
+        "SECRET",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        [
+          "Beaufort classic (key-txt)",
+          "German variant (txt-key)"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-bifid-key",
+      "name": "Bifid KEY",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Apcacw ia ikqy. Lalc tx kt gnl hlw zhdweq.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Bifid Cipher Decode",
+      "args": [
+        "KEY"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-bifid-secret",
+      "name": "Bifid SECRET",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Aecaby hs hgcr. Iaia tv kt haw gwf vbpfdw.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Bifid Cipher Decode",
+      "args": [
+        "SECRET"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-gronsfeld-42",
+      "name": "Gronsfeld 42",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Evxcgm ev hcap. Qgiv qg fa xji qpf ftmfkg.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Gronsfeld Cipher Decode",
+      "args": [
+        "42",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-porta-porta",
+      "name": "Porta PORTA",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Tggrpq tg unja. Rvrg sw sl gnw byw uezqzx.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Porta Cipher Decode",
+      "args": [
+        "PORTA",
+        [
+          "Default (dCode)",
+          "ACA variant"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-variant-beaufort-secret",
+      "name": "Variant Beaufort SECRET",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Iprjyr ip bjsu. Uacc il ju rqa vtz zaekoa.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Variant Beaufort Cipher Decode",
+      "args": [
+        "SECRET",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        [
+          "German variant (txt-key)",
+          "Beaufort classic (key-txt)",
+          "Vigenere classic (txt+key)"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-vigenere-cipher",
+      "name": "Vigenere CIPHER",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Cbihgb cb shae. Omta qv dg ioi fnl qymuim.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Vigenère Decode",
+      "args": [
+        "CIPHER"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-vigenere-lemon",
+      "name": "Vigenere LEMON",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Lxfopv ef rnhr. Ysre qq pl elq cyo fdwqri.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Vigenère Decode",
+      "args": [
+        "LEMON"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-vigenere-secret",
+      "name": "Vigenere SECRET",
+      "family": "polyalphabetic",
+      "source": "keyspace",
+      "input": "Sxvrgd sx frag. Eigk qx tc vyi hdh dimwyi.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Vigenère Decode",
+      "args": [
+        "SECRET"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-13",
+      "name": "ROT13 shift 13",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Nggnpx ng qnja. Zrrg zr ol gur byq oevqtr.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        13
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-15",
+      "name": "ROT13 shift 15",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Piiprz pi splc. Btti bt qn iwt das qgxsvt.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        11
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-19",
+      "name": "ROT13 shift 19",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Tmmtvd tm wtpg. Fxxm fx ur max hew ukbwzx.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        7
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-21",
+      "name": "ROT13 shift 21",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Voovxf vo yvri. Hzzo hz wt ocz jgy wmdybz.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        5
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-25",
+      "name": "ROT13 shift 25",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Zsszbj zs czvm. Ldds ld ax sgd nkc aqhcfd.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        1
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-3",
+      "name": "ROT13 shift 3",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Dwwdfn dw gdzq. Phhw ph eb wkh rog eulgjh.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        23
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-5",
+      "name": "ROT13 shift 5",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Fyyfhp fy ifbs. Rjjy rj gd ymj tqi gwnilj.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        21
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-7",
+      "name": "ROT13 shift 7",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Haahjr ha khdu. Tlla tl if aol vsk iypknl.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        19
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot13-shift-9",
+      "name": "ROT13 shift 9",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Jccjlt jc mjfw. Vnnc vn kh cqn xum karmpn.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT13",
+      "args": [
+        true,
+        true,
+        false,
+        17
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot18",
+      "name": "ROT18",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "Nggnpx ng qnja 68 gvzrf. Zrrg zr ol gur byq oevqtr.",
+      "expect": "Attack at dawn 13 times. Meet me by the old bridge.",
+      "op": "ROT18",
+      "args": [],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-13",
+      "name": "ROT47 amount 13",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "N##npx n# qn&{; Zrr# zr o( #ur |yq o!vqtr;",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        81
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-20",
+      "name": "ROT47 amount 20",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "U**uw! u* xu-$B ayy* #y v/ *|y %\"x v(}x{yB",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        74
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-30",
+      "name": "ROT47 amount 30",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "_44!#+ !4 $!7.L k%%4 -% \"9 4(% /,$ \"2)$'%L",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        64
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-40",
+      "name": "ROT47 amount 40",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "i>>+-5 +> .+A8V u//> 7/ ,C >2/ 96. ,<3.1/V",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        54
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-47",
+      "name": "ROT47 amount 47",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "pEE24< 2E 52H?] |66E >6 3J E96 @=5 3C:586]",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        47
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-60",
+      "name": "ROT47 amount 60",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "}RR?AI ?R B?ULj +CCR KC @W RFC MJB @PGBECj",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        34
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot47-amount-70",
+      "name": "ROT47 amount 70",
+      "family": "rot",
+      "source": "keyspace",
+      "input": ")\\\\IKS I\\ LI_Vt 5MM\\ UM Ja \\PM WTL JZQLOMt",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT47",
+      "args": [
+        24
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rot8000",
+      "name": "ROT8000",
+      "family": "rot",
+      "source": "keyspace",
+      "input": "籊籽籽籪籬籴 籪籽 籭籪粀籷簷 籖籮籮籽 籶籮 籫粂 籽籱籮 籸籵籭 籫类籲籭籰籮簷",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "ROT8000",
+      "args": [],
+      "critical": true
+    },
+    {
+      "id": "keyspace-tap-digits-column",
+      "name": "Tap digits column",
+      "family": "tap",
+      "source": "keyspace",
+      "input": "11 44 44 11 31 11 44 41 11 25 33 23 51 51 44 23 51 21 45 44 32 51 43 13 41 21 24 42 41 22 51",
+      "expect": "ATTACATDAWNMEETMEBYTHEOLDBRIDGE",
+      "op": "Tap Code Decode",
+      "args": [
+        "ABCDEFGHIJLMNOPQRSTUVWXYZ",
+        "Digits",
+        " ",
+        "Column then Row"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-tap-dots-row",
+      "name": "Tap dots row",
+      "family": "tap",
+      "source": "keyspace",
+      "input": ". . .... .... .... .... . . . ... . . .... .... . .... . . ..... .. ... ... ... .. . ..... . ..... .... .... ... .. . ..... . .. ..... .... .... .... .. ... . ..... ... .... ... . . .... . .. .... .. .. .... . .... .. .. . .....",
+      "expect": "ATTACATDAWNMEETMEBYTHEOLDBRIDGE",
+      "op": "Tap Code Decode",
+      "args": [
+        "ABCDEFGHIJLMNOPQRSTUVWXYZ",
+        "Dots",
+        " ",
+        "Row then Column (by default)"
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-columnar-irregular-code",
+      "name": "Columnar irregular CODE",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "ActwM bhlret d.ee   daaa t tobgtk nemyedi.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Columnar Transposition Decode (irregular)",
+      "args": [
+        "CODE",
+        true
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-columnar-padded-col",
+      "name": "Columnar padded COL",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "Aa  w embt drgtkta.e   elbd.tcadnMteyho ie",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Columnar Transposition Decode (padded)",
+      "args": [
+        "COL",
+        "X",
+        true,
+        [
+          "Write by rows, read by columns (by default)",
+          "Write by rows, read by rows",
+          "Write by columns, read by rows",
+          "Write by columns, read by columns"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-columnar-padded-secret",
+      "name": "Columnar padded SECRET",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "tt.  ldtantyoicdMeh ea  mtdgA web rkae eb.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Columnar Transposition Decode (padded)",
+      "args": [
+        "SECRET",
+        "X",
+        true,
+        [
+          "Write by rows, read by columns (by default)",
+          "Write by rows, read by rows",
+          "Write by columns, read by rows",
+          "Write by columns, read by columns"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rail-fence-key-11",
+      "name": "Rail Fence key 11",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "A ettmg.teedae icMbrk yb .  antdtwhl aeod ",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Rail Fence Cipher Decode",
+      "args": [
+        11,
+        0
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rail-fence-key-4",
+      "name": "Rail Fence key 4",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "A web rtkaanet yeobi.tctd.M e hl dea  mtdg",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Rail Fence Cipher Decode",
+      "args": [
+        4,
+        0
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-rail-fence-key-7",
+      "name": "Rail Fence key 7",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "Awbrtan ybitd.e  da  mtdgctM hlekaeteo. e ",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Rail Fence Cipher Decode",
+      "args": [
+        7,
+        0
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-route-columns-5",
+      "name": "Route columns 5",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "Akd  y be.ro mMa ttaweetli..ddh entac .tbe g.",
+      "expect": "Attack at dawn. Meet me by the old bridge....",
+      "op": "Route Cipher Decode",
+      "args": [
+        5,
+        9,
+        ".",
+        [
+          "Horizontal Lines from top-left",
+          "Vertical Lines from top-left"
+        ],
+        [
+          "Horizontal Route from top-left",
+          "Horizontal Lines from top-left",
+          "Vertical Route from top-left",
+          "Vertical Lines from top-left",
+          "Horizontal Route from top-right",
+          "Horizontal Lines from top-right",
+          "Vertical Route from top-right",
+          "Vertical Lines from top-right",
+          "Horizontal Route from bottom-right",
+          "Horizontal Lines from bottom-right",
+          "Vertical Route from bottom-right",
+          "Vertical Lines from bottom-right",
+          "Horizontal Route from bottom-left",
+          "Horizontal Lines from bottom-left",
+          "Vertical Route from bottom-left",
+          "Vertical Lines from bottom-left"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-scytale-6",
+      "name": "Scytale 6",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "A web rtantyoitt.  lda  mtdgcdMeh ekae eb.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Scytale Cipher Decode",
+      "args": [
+        6,
+        "_",
+        true,
+        [
+          "Number of letters per turn of band",
+          "Number of turns of the band"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "keyspace-scytale-8",
+      "name": "Scytale 8",
+      "family": "transposition",
+      "source": "keyspace",
+      "input": "AtMblet eyd.tde  _aattb_cw hr_knmei_ .e d_a  og_",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Scytale Cipher Decode",
+      "args": [
+        8,
+        "_",
+        true,
+        [
+          "Number of letters per turn of band",
+          "Number of turns of the band"
+        ]
+      ],
+      "critical": true
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-0-1-21",
+      "name": "Bacon Decode: complete alphabet 0/1",
+      "family": "bacon",
+      "source": "cc",
+      "input": "00011 00100 00010 01110 00011 01000 01101 00110 00001 00000 00010 01110 01101 10110 01110 10001 01010 10010",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "0/1",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-0-1-inverse-22",
+      "name": "Bacon Decode: complete alphabet 0/1 inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "11100 11011 11101 10001 11100 10111 10010 11001 11110 11111 11101 10001 10010 01001 10001 01110 10101 01101",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "0/1",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-a-b-lower-case-23",
+      "name": "Bacon Decode: complete alphabet A/B lower case",
+      "family": "bacon",
+      "source": "cc",
+      "input": "aaabb aabaa aaaba abbba aaabb abaaa abbab aabba aaaab aaaaa aaaba abbba abbab babba abbba baaab ababa baaba",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "A/B",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-a-b-lower-case-inverse-24",
+      "name": "Bacon Decode: complete alphabet A/B lower case inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "bbbaa bbabb bbbab baaab bbbaa babbb baaba bbaab bbbba bbbbb bbbab baaab baaba abaab baaab abbba babab abbab",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "A/B",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-a-b-upper-case-25",
+      "name": "Bacon Decode: complete alphabet A/B upper case",
+      "family": "bacon",
+      "source": "cc",
+      "input": "AAABB AABAA AAABA ABBBA AAABB ABAAA ABBAB AABBA AAAAB AAAAA AAABA ABBBA ABBAB BABBA ABBBA BAAAB ABABA BAABA",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "A/B",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-a-b-upper-case-inverse-26",
+      "name": "Bacon Decode: complete alphabet A/B upper case inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "BBBAA BBABB BBBAB BAAAB BBBAA BABBB BAABA BBAAB BBBBA BBBBB BBBAB BAAAB BAABA ABAAB BAAAB ABBBA BABAB ABBAB",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "A/B",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-case-code-27",
+      "name": "Bacon Decode: complete alphabet case code",
+      "family": "bacon",
+      "source": "cc",
+      "input": "thiS IsaN exampLe oF THe bacON cIpher WItH upPPercasE letters tRanSLAtiNG tO OnES anD LOwErcaSe To ZeRoeS. kS",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "Case",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-complete-alphabet-case-code-inverse-28",
+      "name": "Bacon Decode: complete alphabet case code inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "THIs iSAn EXAMPlE Of thE BACon CiPHER wiTh UPppERCASe LETTERS TrANslaTIng To zEroES and LoWERcAsE tO oNEs. Ks",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Complete",
+        "Case",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-0-1-11",
+      "name": "Bacon Decode: reduced alphabet 0/1",
+      "family": "bacon",
+      "source": "cc",
+      "input": "00011 00100 00010 01101 00011 01000 01100 00110 00001 00000 00010 01101 01100 10100 01101 10000 01001 10001",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "0/1",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-0-1-inverse-12",
+      "name": "Bacon Decode: reduced alphabet 0/1 inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "11100 11011 11101 10010 11100 10111 10011 11001 11110 11111 11101 10010 10011 01011 10010 01111 10110 01110",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "0/1",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-a-b-lower-case-13",
+      "name": "Bacon Decode: reduced alphabet A/B lower case",
+      "family": "bacon",
+      "source": "cc",
+      "input": "aaabb aabaa aaaba abbab aaabb abaaa abbaa aabba aaaab aaaaa aaaba abbab abbaa babaa abbab baaaa abaab baaab",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-a-b-lower-case-inverse-14",
+      "name": "Bacon Decode: reduced alphabet A/B lower case inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "bbbaa bbabb bbbab baaba bbbaa babbb baabb bbaab bbbba bbbbb bbbab baaba baabb ababb baaba abbbb babba abbba",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-a-b-upper-case-15",
+      "name": "Bacon Decode: reduced alphabet A/B upper case",
+      "family": "bacon",
+      "source": "cc",
+      "input": "AAABB AABAA AAABA ABBAB AAABB ABAAA ABBAA AABBA AAAAB AAAAA AAABA ABBAB ABBAA BABAA ABBAB BAAAA ABAAB BAAAB",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-a-b-upper-case-inverse-16",
+      "name": "Bacon Decode: reduced alphabet A/B upper case inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "BBBAA BBABB BBBAB BAABA BBBAA BABBB BAABB BBAAB BBBBA BBBBB BBBAB BAABA BAABB ABABB BAABA ABBBB BABBA ABBBA",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "A/B",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-case-code-17",
+      "name": "Bacon Decode: reduced alphabet case code",
+      "family": "bacon",
+      "source": "cc",
+      "input": "thiS IsaN exampLe oF ThE bacON cIpher WIth upPPercasE letters tRanSLaTiNG to OnEs anD LoWErcase To zERoes. KS",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "Case",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-bacon-decode-reduced-alphabet-case-code-inverse-18",
+      "name": "Bacon Decode: reduced alphabet case code inverse",
+      "family": "bacon",
+      "source": "cc",
+      "input": "THIs iS An EXAMPlE Of tHe BACon CiPHER wiTH UPppERCASe LETTERS TrANslAtIng TO oNeS ANd lOweRCASE tO ZerOES. ks",
+      "expect": "DECODINGBACONWORKS",
+      "op": "Bacon Cipher Decode",
+      "args": [
+        "Standard (I=J and U=V)",
+        "Case",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-jwt-decode-es-192",
+      "name": "JWT Decode: ES",
+      "family": "document",
+      "source": "cc",
+      "input": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJTdHJpbmciOiJTb21lU3RyaW5nIiwiTnVtYmVyIjo0MiwiaWF0IjoxfQ.WkECT51jSfpRkcpQ4x0h5Dwe7CFBI6u6Et2gWp91HC7mpN_qCFadRpsvJLtKubm6cJTLa68xtei0YrDD8fxIUA",
+      "expect": "{\n    \"String\": \"SomeString\",\n    \"Number\": 42,\n    \"iat\": 1\n}",
+      "op": "JWT Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "cc-jwt-decode-hs-190",
+      "name": "JWT Decode: HS",
+      "family": "document",
+      "source": "cc",
+      "input": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJTdHJpbmciOiJTb21lU3RyaW5nIiwiTnVtYmVyIjo0MiwiaWF0IjoxfQ.0ha6-j4FwvEIKPVZ-hf3S_R9Hy_UtXzq4dnedXcUrXk",
+      "expect": "{\n    \"String\": \"SomeString\",\n    \"Number\": 42,\n    \"iat\": 1\n}",
+      "op": "JWT Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "cc-jwt-decode-rs-191",
+      "name": "JWT Decode: RS",
+      "family": "document",
+      "source": "cc",
+      "input": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJTdHJpbmciOiJTb21lU3RyaW5nIiwiTnVtYmVyIjo0MiwiaWF0IjoxfQ.MjEJhtZk2nXzigi24piMzANmrj3mILHJcDl0xOjl5a8EgdKVL1oaMEjTkMQp5RA8YrqeRBFaX-BGGCKOXn5zPY1DJwWsBUyN9C-wGR2Qye0eogH_3b4M9EW00TPCUPXm2rx8URFj7Wg9VlsmrGzLV2oKkPgkVxuFSxnpO3yjn1Y",
+      "expect": "{\n    \"String\": \"SomeString\",\n    \"Number\": 42,\n    \"iat\": 1\n}",
+      "op": "JWT Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base32-hex-extended-912koj2f41142kq56cp20haoah2ksh258g-32",
+      "name": "From Base32 Hex Extended: 912KOJ2F41142KQ56CP20HAOAH2KSH258G======",
+      "family": "encoding",
+      "source": "cc",
+      "input": "912KOJ2F41142KQ56CP20HAOAH2KSH258G======",
+      "expect": "HELLO BASE32 EXTENDED",
+      "op": "From Base32",
+      "args": [
+        "0-9A-V=",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base32-standard-jbcuytcpebbecu2fgmza-31",
+      "name": "From Base32 Standard: JBCUYTCPEBBECU2FGMZA====",
+      "family": "encoding",
+      "source": "cc",
+      "input": "JBCUYTCPEBBECU2FGMZA====",
+      "expect": "HELLO BASE32",
+      "op": "From Base32",
+      "args": [
+        "A-Z2-7=",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base58-bitcoin-stv1dl6cwtrykyv-36",
+      "name": "From Base58 (Bitcoin): 'StV1DL6CwTryKyV'",
+      "family": "encoding",
+      "source": "cc",
+      "input": "StV1DL6CwTryKyV",
+      "expect": "hello world",
+      "op": "From Base58",
+      "args": [
+        "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base58-ripple-stvrdlauatiykyv-37",
+      "name": "From Base58 (Ripple): 'StVrDLaUATiyKyV'",
+      "family": "encoding",
+      "source": "cc",
+      "input": "StVrDLaUATiyKyV",
+      "expect": "hello world",
+      "op": "From Base58",
+      "args": [
+        "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base62-hello-world-38",
+      "name": "From Base62: Hello, World!",
+      "family": "encoding",
+      "source": "cc",
+      "input": "1wJfrzvdbtXUOlUjUf",
+      "expect": "Hello, World!",
+      "op": "From Base62",
+      "args": [
+        "0-9A-Za-z"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base62-utf-8-39",
+      "name": "From Base62: UTF-8",
+      "family": "encoding",
+      "source": "cc",
+      "input": "BPDNbjoGvDCDzHbKT77eWg0vGQrJuWRXltuRVZ",
+      "expect": "ნუ პანიკას",
+      "op": "From Base62",
+      "args": [
+        "0-9A-Za-z"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base64-hello-world-40",
+      "name": "From Base64: Hello, World!",
+      "family": "encoding",
+      "source": "cc",
+      "input": "SGVsbG8sIFdvcmxkIQ==",
+      "expect": "Hello, World!",
+      "op": "From Base64",
+      "args": [
+        "A-Za-z0-9+/=",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base64-utf-8-41",
+      "name": "From Base64: UTF-8",
+      "family": "encoding",
+      "source": "cc",
+      "input": "4YOc4YOjIOGDnuGDkOGDnOGDmOGDmeGDkOGDoQ==",
+      "expect": "ნუ პანიკას",
+      "op": "From Base64",
+      "args": [
+        "A-Za-z0-9+/=",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-base85-42",
+      "name": "From Base85",
+      "family": "encoding",
+      "source": "cc",
+      "input": "9jqo^BlbD-BleB1DJ+*+F(f,q/0JhKF<GL>Cj@.4Gp$d7F!,L7@<6@)/0JDEF<G%<+EV:2F!,O<DJ+*.@<*K0@<6L(Df-\\0Ec5e;DffZ(EZee.Bl.9pF\"AGXBPCsi+DGm>@3BB/F*&OCAfu2/AKYi(DIb:@FD,*)+C]U=@3BN#EcYf8ATD3s@q?d$AftVqCh[NqF<G:8+EV:.+Cf>-FD5W8ARlolDIal(DId<j@<?3r@:F%a+D58'ATD4$Bl@l3De:,-DJs`8ARoFb/0JMK@qB4^F!,R<AKZ&-DfTqBG%G>uD.RTpAKYo'+CT/5+Cei#DII?(E,9)oF*2M7/c\n",
+      "expect": "Man is distinguished, not only by his reason, but by this singular passion from other animals, which is a lust of the mind, that by a perseverance of delight in the continued and indefatigable generation of knowledge, exceeds the short vehemence of any carnal pleasure.",
+      "op": "From Base85",
+      "args": [
+        "!-u",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-charcode-utf-8-79",
+      "name": "From Charcode: UTF-8",
+      "family": "encoding",
+      "source": "cc",
+      "input": "10dc 10e3 20 10de 10d0 10dc 10d8 10d9 10d0 10e1",
+      "expect": "ნუ პანიკას",
+      "op": "From Charcode",
+      "args": [
+        "Space",
+        16
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-decimal-175",
+      "name": "From Decimal",
+      "family": "encoding",
+      "source": "cc",
+      "input": "83 97 109 112 108 101 32 84 101 120 116",
+      "expect": "Sample Text",
+      "op": "From Decimal",
+      "args": [
+        "Space",
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-html-entity-named-181",
+      "name": "From HTML Entity: named",
+      "family": "encoding",
+      "source": "cc",
+      "input": "&lt;a href=&apos;#&apos;&gt;&quot;&amp;&quot;&lt;/a&gt;",
+      "expect": "<a href='#'>\"&\"</a>",
+      "op": "From HTML Entity",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "cc-from-octal-77",
+      "name": "From Octal: Γειά σου",
+      "family": "encoding",
+      "source": "cc",
+      "input": "316 223 316 265 316 271 316 254 40 317 203 316 277 317 205",
+      "expect": "Γειά σου",
+      "op": "From Octal",
+      "args": [
+        "Space"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-from-octal-hello-world-76",
+      "name": "From Octal: hello world",
+      "family": "encoding",
+      "source": "cc",
+      "input": "150 145 154 154 157 40 167 157 162 154 144",
+      "expect": "hello world",
+      "op": "From Octal",
+      "args": [
+        "Space"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-multiline-0x-hex-to-ascii-187",
+      "name": "Multiline 0x hex to ASCII",
+      "family": "encoding",
+      "source": "cc",
+      "input": "0x49,0x20,0x73,0x61,0x77,0x20,0x6d,0x79,0x73,0x65,0x6c,0x66,0x20,0x73,0x69,0x74,0x74,0x69,0x6e,0x67,0x20,0x69,0x6e,0x20,0x74,0x68,0x65,0x20,0x63,0x72,0x6f,0x74,0x63,0x68,0x20,0x6f,0x66,0x20,0x74,0x68,0x65,0x20,0x74,0x68,0x69,0x73,0x20,0x66,0x69,0x67,0x20,0x74,0x72,0x65,0x65,0x2c,0x20,0x73,0x74,0x61,0x72,0x76,0x69,0x6e,0x67,0x20,0x74,0x6f,0x20,0x64,0x65,0x61,0x74,0x68,0x2c,0x20,0x6a,0x75,0x73,0x74,0x20,0x62,0x65,0x63,0x61,0x75,0x73,0x65,0x20,0x49,0x20,0x63,0x6f,0x75,0x6c,0x64,0x6e,0x27,0x74,0x20,0x6d,0x61,0x6b,0x65,0x20,0x75,0x70,0x20,0x6d,0x79,0x20,0x6d,0x69,0x6e,0x64,0x20,0x77,0x68,0x69,0x63,0x68,0x20,0x6f,0x66,0x20,0x74,0x68,0x65,0x20,0x66,0x69,0x67,0x73,0x20,0x49,0x20,0x77,0x6f,0x75,0x6c,0x64,0x20,0x63,0x68,0x6f,0x6f,0x73,0x65,0x2e",
+      "expect": "I saw myself sitting in the crotch of the this fig tree, starving to death, just because I couldn't make up my mind which of the figs I would choose.",
+      "op": "From Hex",
+      "args": [
+        "Auto"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-mutiline-modhex-with-comma-to-ascii-auto-mode-207",
+      "name": "Mutiline Modhex with comma to ASCII (Auto Mode)",
+      "family": "encoding",
+      "source": "cc",
+      "input": "fk,dc,ie,hb,ii,dc,ht,ik,ie,hg,hr,hh,dc,ie,hk,\nif,if,hk,hu,hi,dc,hk,hu,dc,if,hj,hg,dc,he,id,\nhv,if,he,hj,dc,hv,hh,dc,if,hj,hg,dc,if,hj,hk,\nie,dc,hh,hk,hi,dc,if,id,hg,hg,dr,dc,ie,if,hb,\nid,ih,hk,hu,hi,dc,if,hv,dc,hf,hg,hb,if,hj,dr,\ndc,hl,ig,ie,if,dc,hd,hg,he,hb,ig,ie,hg,dc,fk,\ndc,he,hv,ig,hr,hf,hu,di,if,dc,ht,hb,hn,hg,dc,\nig,ic,dc,ht,ik,dc,ht,hk,hu,hf,dc,ii,hj,hk,he,\nhj,dc,hv,hh,dc,if,hj,hg,dc,hh,hk,hi,ie,dc,fk,\ndc,ii,hv,ig,hr,hf,dc,he,hj,hv,hv,ie,hg,du",
+      "expect": "I saw myself sitting in the crotch of the this fig tree, starving to death, just because I couldn't make up my mind which of the figs I would choose.",
+      "op": "From Modhex",
+      "args": [
+        "Auto"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-urldecode-spaces-with-special-chars-246",
+      "name": "URLDecode: spaces with special chars",
+      "family": "encoding",
+      "source": "cc",
+      "input": "Hello%20world!",
+      "expect": "Hello world!",
+      "op": "URL Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "cc-urldecode-spaces-without-special-chars-245",
+      "name": "URLDecode: spaces without special chars",
+      "family": "encoding",
+      "source": "cc",
+      "input": "Hello%20world%21",
+      "expect": "Hello world!",
+      "op": "URL Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-punycode-decode-175",
+      "name": "Punycode Decode: xn--caf-dma.example",
+      "family": "encoding",
+      "source": "dcode",
+      "input": "xn--caf-dma.example",
+      "expect": "café.example",
+      "op": "Punycode Decode",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-base64-0",
+      "name": "To Base64 → From Base64",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "QXR0YWNrIGF0IGRhd24gMTMgdGltZXMsIG5vZGUgZWRpdG9yISC9IGNhZuk=",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "From Base64",
+      "args": [
+        "A-Za-z0-9+/=",
+        true,
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-hex-1",
+      "name": "To Hex → From Hex",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "41 74 74 61 63 6b 20 61 74 20 64 61 77 6e 20 31 33 20 74 69 6d 65 73 2c 20 6e 6f 64 65 20 65 64 69 74 6f 72 21 20 bd 20 63 61 66 e9",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "From Hex",
+      "args": [
+        "Auto"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-htmlentity-4",
+      "name": "To HTML Entity → From HTML Entity",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "Attack at dawn 13 times&comma; node editor&excl; &frac12; caf&eacute;",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "From HTML Entity",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-punycode-2",
+      "name": "To Punycode → From Punycode",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "Attack at dawn 13 times, node editor!  caf-bgc45q",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "From Punycode",
+      "args": [
+        false
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-quotedprintable-5",
+      "name": "To Quoted Printable → From Quoted Printable",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "Attack at dawn 13 times, node editor! =BD caf=E9",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "From Quoted Printable",
+      "args": [],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-url-3",
+      "name": "URL Encode → URL Decode",
+      "family": "encoding",
+      "source": "roundtrip",
+      "input": "Attack%20at%20dawn%2013%20times,%20node%20editor!%20%BD%20caf%E9",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "URL Decode",
+      "args": [
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-morse",
+      "name": "Morse Encode → Morse Decode",
+      "family": "morse",
+      "source": "dcode",
+      "input": ".../---/...//...././.-../.--.",
+      "expect": "sos help",
+      "op": "Morse Decode",
+      "args": [
+        "Standard",
+        "/"
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-affine-decode-normal-84",
+      "name": "Affine Decode: normal",
+      "family": "polyalphabetic",
+      "source": "cc",
+      "input": "vhnl tldv xyl vcxelo xv qhrtv. zkolg[nl]",
+      "expect": "some keys are shaped as locks. index[me]",
+      "op": "Affine Cipher Decode",
+      "args": [
+        23,
+        23
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-fractionated-morse-decode-46",
+      "name": "Fractionated Morse Decode: JVLNVGZQODSG",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "JVLNVGZQODSG",
+      "expect": "DCODE MORSE",
+      "op": "Fractionated Morse Decode",
+      "args": [
+        "|",
+        "||",
+        ".",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ."
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-gronsfeld-cipher-decode-4",
+      "name": "Gronsfeld Cipher Decode: HTRRTHHPE",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "HTRRTHHPE",
+      "expect": "GRONSFELD",
+      "op": "Gronsfeld Cipher Decode",
+      "args": [
+        "1234",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-phillips-cipher-decode-35",
+      "name": "Phillips Cipher Decode: JIPJFVDERROVY",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "JIPJFVDERROVY",
+      "expect": "DCODEPHILLIPS",
+      "op": "Phillips Cipher Decode",
+      "args": [
+        "",
+        5,
+        1,
+        1
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-beaufort",
+      "name": "Beaufort Cipher Encode → Beaufort Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "Klfkco kl vkil. Yaur su jg fda kzb xtwvea.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Beaufort Cipher Decode",
+      "args": [
+        "KEY",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "Beaufort classic (key-txt)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-gronsfeld",
+      "name": "Gronsfeld Cipher Encode → Gronsfeld Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "Bvwedm dx eczr. Nghx ng ec ujh smf evjfji.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Gronsfeld Cipher Decode",
+      "args": [
+        "1234",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-phillips",
+      "name": "Phillips Cipher Encode → Phillips Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "GUUGIQLUOLIEUODUETPYFFJOUFXNLQK",
+      "expect": "ATTACKATDAWNTIMESNODEEDITORCAFE",
+      "op": "Phillips Cipher Decode",
+      "args": [
+        "",
+        5,
+        1,
+        1
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-playfair",
+      "name": "Playfair Cipher Encode → Playfair Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "PVVPBNPVOEUQ",
+      "expect": "ATTACKATDAWN",
+      "op": "Playfair Cipher Decode",
+      "args": [
+        "PLAYFAIR EXAMPLE",
+        "J>I",
+        "X",
+        "Cell on the right →",
+        "Cell below ↓",
+        "Same row as letter 1 first"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-variant-beaufort",
+      "name": "Variant Beaufort Cipher Encode → Variant Beaufort Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "dcode",
+      "input": "Qpvqym qp fqsp. Cagj ig ru vxa qbz dhefwa.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Variant Beaufort Cipher Decode",
+      "args": [
+        "KEY",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "German variant (txt-key)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-beaufort-7",
+      "name": "Beaufort Cipher Encode → Beaufort Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "roundtrip",
+      "input": "Klfkco kl vkil 13 rwmgm, lwbu gbqrqh! ½ ieté",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Beaufort Cipher Decode",
+      "args": [
+        "KEY",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "Beaufort classic (key-txt)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-gronsfeld-9",
+      "name": "Gronsfeld Cipher Encode → Gronsfeld Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "roundtrip",
+      "input": "Bvwedm dx eczr 13 ukpit, prhf ggmuqu! ½ gbhé",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Gronsfeld Cipher Decode",
+      "args": [
+        "1234",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-porta-6",
+      "name": "Porta Cipher Encode → Porta Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "roundtrip",
+      "input": "Tggrpq tg unja 13 gzzxf, abqx xvzgbe! ½ ursé",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Porta Cipher Decode",
+      "args": [
+        "PORTA",
+        "Default (dCode)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-variant-beaufort-8",
+      "name": "Variant Beaufort Cipher Encode → Variant Beaufort Cipher Decode",
+      "family": "polyalphabetic",
+      "source": "roundtrip",
+      "input": "Qpvqym qp fqsp 13 jeouo, pezg uzkjkt! ½ swhé",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Variant Beaufort Cipher Decode",
+      "args": [
+        "KEY",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "German variant (txt-key)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-keyed-caesar-cipher-decode-106",
+      "name": "Keyed Caesar Cipher Decode: NOPQRSTUVWXYZCAHEBDFGIJKLM",
+      "family": "rot",
+      "source": "dcode",
+      "input": "NOPQRSTUVWXYZCAHEBDFGIJKLM",
+      "expect": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "op": "Keyed Caesar Cipher Decode",
+      "args": [
+        13,
+        "CACHE",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-keyed-caesar",
+      "name": "Keyed Caesar Cipher Encode → Keyed Caesar Cipher Decode",
+      "family": "rot",
+      "source": "dcode",
+      "input": "NFFNPXNFQNJC",
+      "expect": "ATTACKATDAWN",
+      "op": "Keyed Caesar Cipher Decode",
+      "args": [
+        13,
+        "CACHE",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-progressive-caesar",
+      "name": "Progressive Caesar Cipher Encode → Progressive Caesar Cipher Decode",
+      "family": "rot",
+      "source": "dcode",
+      "input": "Dxygjs jd omjb. Buvl fy wu qfd omf evnjnm.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Progressive Caesar Cipher Decode",
+      "args": [
+        1,
+        3,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "No",
+        "Each character (/c)",
+        1
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-progressive-caesar-12",
+      "name": "Progressive Caesar Cipher Encode → Progressive Caesar Cipher Decode",
+      "family": "rot",
+      "source": "roundtrip",
+      "input": "Dxygjs jd omjb 13 iydwl, hjzb cciuqu! ½ gflé",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Progressive Caesar Cipher Decode",
+      "args": [
+        1,
+        3,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "No",
+        "Each character (/c)",
+        1
+      ],
+      "critical": false
+    },
+    {
+      "id": "cc-rail-fence-cipher-decode-normal-95",
+      "name": "Rail Fence Cipher Decode: normal",
+      "family": "transposition",
+      "source": "cc",
+      "input": "Cytgah sTEAto rtn rsligcdsrporpyi H r fWiigo ovn oe",
+      "expect": "Cryptography is THE Art of Writing or solving codes",
+      "op": "Rail Fence Cipher Decode",
+      "args": [
+        2,
+        0
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-double-transposition-decode-109",
+      "name": "Double Transposition Decode: EFNRWSDEIVEEEDRACOAOELTEC",
+      "family": "transposition",
+      "source": "dcode",
+      "input": "EFNRWSDEIVEEEDRACOAOELTEC",
+      "expect": "WEAREDISCOVEREDFLEEATONCE",
+      "op": "Double Transposition Decode",
+      "args": [
+        "CACHE",
+        "SLEUTH"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-check-route-cipher-decode-92",
+      "name": "Route Cipher Decode: DCODUORETEAB",
+      "family": "transposition",
+      "source": "dcode",
+      "input": "DCODUORETEAB",
+      "expect": "DCODEROUTEAB",
+      "op": "Route Cipher Decode",
+      "args": [
+        4,
+        3,
+        ".",
+        "Horizontal Lines from top-left",
+        "Horizontal Route from top-left"
+      ],
+      "critical": false
+    },
+    {
+      "id": "dcode-pair-scytale",
+      "name": "Scytale Cipher Encode → Scytale Cipher Decode",
+      "family": "transposition",
+      "source": "dcode",
+      "input": "Aa  w embt drgtcadnMteyho ietkta.e   elbd.",
+      "expect": "Attack at dawn. Meet me by the old bridge.",
+      "op": "Scytale Cipher Decode",
+      "args": [
+        3,
+        "_",
+        true,
+        "Number of letters per turn of band"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-columnar-irregular-28",
+      "name": "Columnar Transposition Encode (irregular) → Columnar Transposition Decode (irregular)",
+      "family": "transposition",
+      "source": "roundtrip",
+      "input": "Actw3m ei!ct d tsoeo½faaa1i,ddr étk n en t a",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Columnar Transposition Decode (irregular)",
+      "args": [
+        "CODE",
+        true
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-columnar-padded-27",
+      "name": "Columnar Transposition Encode (padded) → Columnar Transposition Decode (padded)",
+      "family": "transposition",
+      "source": "roundtrip",
+      "input": "Aa  w1te det! ftkta  m,o ir½aXtcadn3isnedo cé",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Columnar Transposition Decode (padded)",
+      "args": [
+        "COL",
+        "X",
+        true,
+        "Write by rows, read by columns (by default)"
+      ],
+      "critical": false
+    },
+    {
+      "id": "roundtrip-scytale-32",
+      "name": "Scytale Cipher Encode → Scytale Cipher Decode",
+      "family": "transposition",
+      "source": "roundtrip",
+      "input": "Aa  w1te det! ftcadn3isnedo cétkta  m,o ir½a_",
+      "expect": "Attack at dawn 13 times, node editor! ½ café",
+      "op": "Scytale Cipher Decode",
+      "args": [
+        3,
+        "_",
+        true,
+        "Number of letters per turn of band"
+      ],
+      "critical": false
+    }
+  ]
+}

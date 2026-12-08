@@ -1496,6 +1496,13 @@ select.control { padding-right: 4px; }
 .magic-value { flex: 0 0 auto; width: 22px; text-align: right; font-size: 8.2px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .magic-notes { margin-top: 4px; color: var(--faint); font-size: 8.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .magic-warning { margin-top: 6px; color: var(--danger); font-size: 8.6px; overflow-wrap: anywhere; }
+/* Tier headers divide the ranking without boxing it: a small label and a rule to the end. */
+.magic-tier { display: flex; align-items: center; gap: 6px; margin: 5px 2px 1px; color: var(--faint); font-size: 7.8px; letter-spacing: .08em; text-transform: uppercase; }
+.magic-tier::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.magic-tier-label { flex: 0 0 auto; font-weight: 600; }
+/* The selected answer at full width: five lines, whitespace preserved, scrollable if a
+ * decode has more. The card stays a card; the block cannot push the ports off it. */
+.magic-top-preview { margin: 6px 0 0; padding: 5px 6px; max-height: 70px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); color: var(--ink); font-family: var(--mono); font-size: 8.4px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
 /* Diff: the verdict, then both values with the changed characters marked. The marks sit on
  * the characters rather than on the lines, so a single substituted letter is visible inside
  * an otherwise identical word. */
@@ -2966,10 +2973,105 @@ a.icon-button:hover { color: var(--ink); }
     padding: 0 7px;
     font-size: 10px;
 }
-.lab-progress-wrap { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 8px; }
-.lab-progress { flex: 1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+/* One bar for the whole sweep: the per-worker timeout meters sat near zero because a
+ * check usually finishes long before its 9-30 s limit. The same bar keeps the elapsed
+ * clock while running and the final duration after the run. */
+.lab-progress-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 19px;
+    border-bottom: 1px solid var(--line);
+}
+.lab-progress { flex: 1; height: 9px; border-radius: 99px; background: var(--line); overflow: hidden; }
 .lab-progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: inherit; transition: width 120ms ease; }
-.lab-progress-label { color: var(--faint); font-size: 9px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lab-progress-label { color: var(--faint); font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lab-eta { color: var(--faint); font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The pool's worker chips, and the failure strip that stays above the list. Both are
+ * hidden until a parallel sweep or a failure gives them something to say. The chip strip
+ * is a grid whose column count comes from renderLabWorkers(): rows are kept even instead
+ * of leaving a lone 6+2 or 7+1 wrap. */
+.lab-workers {
+    display: grid;
+    grid-template-columns: repeat(var(--lab-worker-cols, 4), minmax(0, 1fr));
+    gap: 6px;
+    padding: 7px 19px;
+    border-bottom: 1px solid var(--line);
+}
+.lab-workers[hidden] { display: none; }
+.lab-worker {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 6px;
+    padding: 5px 7px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel-2);
+}
+.lab-worker-label { color: var(--faint); font-size: 8px; font-weight: 800; letter-spacing: .06em; }
+.lab-worker-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.lab-worker[data-state="running"] .lab-worker-dot { background: var(--accent); }
+.lab-worker[data-state="starting"] .lab-worker-dot { background: var(--warn); animation: labpulse 1s ease-in-out infinite; }
+.lab-worker[data-state="restarting"] .lab-worker-dot { background: var(--warn); }
+.lab-worker[data-state="error"] .lab-worker-dot { background: var(--danger); }
+.lab-worker-op { min-width: 0; color: var(--muted); font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-worker-count { color: var(--faint); font-size: 8.5px; font-variant-numeric: tabular-nums; }
+.lab-failure-strip {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 19px;
+    border-bottom: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 9.5px;
+    font-weight: 600;
+}
+.lab-failure-strip[hidden] { display: none; }
+.lab-failure-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--danger); }
+.lab-failure-strip .mini-btn { margin-left: auto; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }
+.test-worker {
+    flex: 0 0 auto;
+    color: var(--accent);
+    font-size: 8px;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-variant-numeric: tabular-nums;
+}
+.test-worker[hidden] { display: none; }
+.test-row.flash { animation: labflash .8s ease; }
+/* The flask carries a quiet pulse while a sweep runs in the background, instead of a
+ * failure count that changes several times a second. */
+#labOpenBtn[data-running]::before {
+    content: "";
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: labpulse 1.4s ease-out infinite;
+}
+@keyframes labpulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+    100% { box-shadow: 0 0 0 5px transparent; }
+}
+@keyframes labflash {
+    0% { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+    100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #labOpenBtn[data-running]::before,
+    .lab-worker[data-state="starting"] .lab-worker-dot,
+    .test-row.flash { animation: none; }
+}
 .lab-summary {
     padding: 8px 20px;
     display: flex;

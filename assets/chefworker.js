@@ -43,6 +43,8 @@
             ? data.input
             : (data.input && data.input.buffer ? data.input.buffer.slice(0) : new ArrayBuffer(0));
         const list = data.candidates || [];
+        // The host's scorer can use a much longer tail than the old 1,500-character slice.
+        const MAGIC_RESULT_CHARS = 8192;
         // The finished row from the previous candidate rides the next progress message, so
         // the host can rank what has already come back instead of waiting for the whole
         // sweep. Nothing extra is posted: the row hitches a ride on a message that was
@@ -77,7 +79,7 @@
                     if (!text && res && typeof res.result === "string") text = res.result;
                     // The arguments come back with the result: a swept candidate is not always the
                     // operation's default, and the host needs the exact ones to bake the pick.
-                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, MAGIC_RESULT_CHARS), length: text.length, kind: res && res.type, ms: Date.now() - started});
                 }
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});

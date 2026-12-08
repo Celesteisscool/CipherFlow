@@ -383,6 +383,23 @@ function gronsfeldRun(input, key, alphabetValue, decode) {
     });
 }
 
+/* ---------------------------------------------------------------- ROT18
+ * ROT13 over the letters plus ROT5 over the digits in one pass. Both halves are
+ * their own inverses, so encoding and decoding are the same operation; spaces,
+ * punctuation and accented letters pass through untouched.
+ */
+function rot18Run(input) {
+    let out = "";
+    for (const ch of String(input)) {
+        const code = ch.charCodeAt(0);
+        if (code >= 65 && code <= 90) out += String.fromCharCode((code - 65 + 13) % 26 + 65);
+        else if (code >= 97 && code <= 122) out += String.fromCharCode((code - 97 + 13) % 26 + 97);
+        else if (code >= 48 && code <= 57) out += String.fromCharCode((code - 48 + 5) % 10 + 48);
+        else out += ch;
+    }
+    return out;
+}
+
 /* ---------------------------------------------------------------- Autoclave (Vigenere autokey)
  * Keystream = initial key followed by the plaintext itself.
  */
@@ -2013,6 +2030,129 @@ function mexicanRun(input, positionValue, diskChoice, decode) {
     return out;
 }
 
+/* English word evidence (shared runtime) ----------------------------------------
+ * Decoders that must choose between unspaced readings need more than letter pairs:
+ * "KRAMPUSSAYSRELAX" and a scramble can have the same vowel ratio. This compact
+ * common-word lexicon lets a decoder count the words a reading actually hides. It is
+ * the same vocabulary Magic uses for its dictionary evidence, copied here because
+ * worker operation bodies cannot import from the host page. Keep the two in step when
+ * adding an everyday word. Embedded into the worker module by dev/dcode/payload.mjs.
+ */
+
+const CF_ENGLISH_WORDS = new Set((
+    "able about above access account across act add address admin administrator after again against age  " +
+    "ago agree air alert all allow allowed almost alone along already also although always among amount  " +
+    "and another answer any anyone anything appear apply are area argue army around arrive art article  " +
+    "ask attack away baby back bad bag ball bank bar base bat battle beat beautiful become bed been  " +
+    "before begin behind being believe below beside best better between beyond bill bird bit black blood  " +
+    "blue board boat body book born both bottom box boy break bridge bring brother brown buffer build  " +
+    "burn business but buy call camera can capital car card care carry case castle cat catch cause cell  " +
+    "center century certain certificate chair challenge chance change charge checksum child choice  " +
+    "choose church cipher ciphertext city civil claim class clear client close cloud clue coach code  " +
+    "cold college color column combination come command common company compare compass computer concern  " +
+    "condition conference congratulations consider consumer contain continue cookie copper correct cost  " +
+    "could country couple course court cover create crime culture cup current customer cut dark data  " +
+    "database daughter dawn day days dead deal death debate debug decade decide decision decrypted  " +
+    "decryption deep defense degree denied describe design despite detail determine develop did  " +
+    "difference different difficult digest dinner direction director discover discuss disease doctor  " +
+    "does dog done door down dragon draw dream drink drive drop drug during each eagle early earth east  " +
+    "easy eat economic edge education editor effect effort eight either election else employee encrypted  " +
+    "encryption end enemy energy enjoy enough enter entire environment especially establish even evening  " +
+    "event ever every everyone everything evidence exactly example except experience explain exploit eye  " +
+    "face fact factor fail failure fall false family far fast father fear federal feel feeling few field  " +
+    "fight figure fill film final finally financial find fine finger finish fire firm first fish five  " +
+    "flag floor fly focus follow food foot footer for forbidden force foreign forget form former forward  " +
+    "four fox free friend friends from front full fund future game garden general generation get girl  " +
+    "give glass goal gold good goodbye government granted grass great green ground group grow growth  " +
+    "guess gun guy had hair half hand hang happen happy hard has hash hat hate have having head header  " +
+    "health heap hear heart heat heavy hello help her herself hidden high hill him himself hint his  " +
+    "history hit hold home hope horse hospital hot hotel hour house however huge human hundred hunt  " +
+    "hunter husband idea identify image imagine impact important improve include incorrect increase  " +
+    "indeed individual industry info information insecure inside instead institution interest  " +
+    "international interview into investment involve iron issue its itself job join jump jumps just keep  " +
+    "kernel key kid kill kind king kitchen knight know knowledge land lands language large last late  " +
+    "later laugh law lawyer lazy lead leader leaf learn least leave leaves left leg legal less let  " +
+    "letter letters level lie life light like likely line list listen little live local lock locked  " +
+    "login logout long look lose loss love low machine magic main maintain major man manage manager many  " +
+    "map market material matter may maybe mean measure media medical meet meeting member memory men  " +
+    "mention message method middle midnight might million mind minute miss mission model modern moment  " +
+    "money month moon more morning most mother mountain mouth move movement movie much music must myself  " +
+    "mystery name names nation national natural nature near nearly necessary need network never new news  " +
+    "newspaper next nice night node none north not note nothing notice now number occur ocean offer office  " +
+    "officer official often old once one only open operation opportunity option order organization other  " +
+    "our out outside over overflow owner packet page pain painting paper parent part particular partner  " +
+    "party pass passphrase password past patient pattern pay payload peace people perfect perform  " +
+    "perhaps period permission person personal phone physical pick picture piece place places plaintext  " +
+    "plan plane plant play player please point pointer police policy political poor popular population  " +
+    "position possible power practice prepare present president pressure pretty prevent price prince  " +
+    "princess private privileges probably problem process produce product program project property  " +
+    "protect protocol prove provide public pull purpose push put puzzle quality queen query question  " +
+    "quick quickly quite race radio rain raise ran range rat rate rather reach read ready real reality  " +
+    "realize really reason receive recent recently recognize record reduce reflect region register  " +
+    "relate relationship relax religious remain remember remove report represent require research  " +
+    "resource respond response rest result return reveal rich riddle right rise risk river road rock  " +
+    "role room root rule run safe salt same sat save say scene school science score script sea sealed  " +
+    "search season seat second secret section secure security see seek seem sell send senior sense  " +
+    "series serious serve server service session set seven several shake shall share she shield ship  " +
+    "shoot short should shoulder show side sign signature significant silver similar simple simply since  " +
+    "sing single sister sit site situation six size skill skin sky sleep small smile snow social society  " +
+    "socket soldier solve solved some somebody someone something sometimes son song soon sorry sort  " +
+    "sound source south space speak special specific speech spell spend sport spring stack staff stage  " +
+    "stand standard star start state statement station stay steel step still stock stone stop store  " +
+    "storm story strategy street strong structure student study stuff style subject success such  " +
+    "suddenly sudo suffer suggest summer sun support sure surface sword system table take talk task tax  " +
+    "teach teacher team technology television tell ten tend term terminal test text than thank thanks  " +
+    "that the themselves theory there these they thing think third this those though thought thousand  " +
+    "thread threat three through throughout throw thus time today together token tomorrow tonight too  " +
+    "top total tough toward town trace trade traditional train training travel treasure treat treatment  " +
+    "tree trial trip trouble true truth try turn two type under understand unit unlocked until upon use  " +
+    "usually value various vault verified verify very victim view violence visible visit voice vote  " +
+    "vulnerability wait wake walk wall want war warning was watch water way weapon wear week weight  " +
+    "welcome well west whatever when where whether which while white who whole whom whose why wide wife  " +
+    "will win wind window wish witch with within without wizard woman wonder word words work worker  " +
+    "world worry would write writer wrong yard year yes yesterday yet you young yourself " +
+    ""
+).split(/\s+/).filter(Boolean));
+
+// The inflections a sentence carries — "says", "jumped", "quickly" — are not separate
+// entries in the list, so a word counts when one of its ordinary stems is known.
+function cfEnglishKnownWord(word) {
+    const w = String(word == null ? "" : word).toLowerCase();
+    if (w.length < 3) return false;
+    if (CF_ENGLISH_WORDS.has(w)) return true;
+    return [
+        w.replace(/ies$/, "y"),
+        w.replace(/es$/, ""), w.replace(/s$/, ""),
+        w.replace(/ed$/, ""), w.replace(/ed$/, "e"),
+        w.replace(/ing$/, ""), w.replace(/ing$/, "e"),
+        w.replace(/ly$/, ""), w.replace(/er$/, ""), w.replace(/est$/, "")
+    ].some(stem => stem.length >= 3 && CF_ENGLISH_WORDS.has(stem));
+}
+
+// Points for the known words in a reading. Longer words are stronger evidence, and a
+// run of letters is scanned greedily from the longest match so "THERE" is not counted
+// as "THE" plus a stray "RE". Small values on purpose: this breaks a close call
+// between candidate readings rather than deciding the cipher on its own.
+function cfEnglishWordScore(text) {
+    let score = 0;
+    for (const run of String(text == null ? "" : text).toUpperCase().split(/[^A-Z]+/)) {
+        let i = 0;
+        while (i < run.length) {
+            let hit = 0;
+            for (let len = Math.min(10, run.length - i); len >= 3; len--) {
+                if (cfEnglishKnownWord(run.slice(i, i + len))) { hit = len; break; }
+            }
+            if (hit) {
+                score += hit >= 5 ? 8 : hit === 4 ? 6 : 4;
+                i += hit;
+            } else {
+                i++;
+            }
+        }
+    }
+    return score;
+}
+
 /* Text-cipher helpers (dCode family) ---------------------------------------------
  * Ragbaby, Grandpre, Collon, Bazeries, homophonic substitution, triliteral,
  * slidefair, Swagman, Ubchi, route transposition, three-square, trifid and a
@@ -2328,8 +2468,11 @@ function cfTriliteralTable(variant) {
 }
 
 // dCode's decoder can test ABC, ACB, BAC and the other symbol assignments. Picking one
-// result means the host needs a score: common English pairs and a vowel ratio are enough
-// to separate the real order from the five wrong ones on ordinary text.
+// result means the host needs a score: common English pairs and trigrams, a vowel ratio
+// and the dictionary words hidden in an unspaced reading separate the real order from the
+// five wrong ones. The named alphabets have no space, so the word evidence matters more
+// than it can for an ordinary sentence. Unknown trigram codes are penalised so a table
+// miss cannot win on a few accidental pairs.
 function cfTriliteralReads(text) {
     const s = String(text || "").toUpperCase();
     if (!s) return -1e9;
@@ -2338,8 +2481,14 @@ function cfTriliteralReads(text) {
         let i = s.indexOf(pair);
         while (i >= 0) { score += 2; i = s.indexOf(pair, i + 1); }
     }
+    for (const trigram of ["THE", "AND", "ING", "HER", "ERE", "ENT", "THA", "NTH", "WAS", "ETH", "FOR", "DTH", "HES", "VER", "HIS", "OFT", "ITH", "FTH", "STH", "OTH", "RES", "ONT", "ION", "TIO", "ATE", "ALL", "CON", "PRO", "COM", "EST", "STA", "AIN", "TER", "OUL", "OUN", "OMM", "COD", "ODE"]) {
+        let i = s.indexOf(trigram);
+        while (i >= 0) { score += 3; i = s.indexOf(trigram, i + 1); }
+    }
     score += (s.match(/[AEIOU]/g) || []).length * 0.5;
     score += (s.match(/ /g) || []).length * 1.5;
+    score -= (s.match(/\?/g) || []).length * 10;
+    score += cfEnglishWordScore(s);
     return score;
 }
 
@@ -5488,6 +5637,13 @@ function micEncodeRun(year, month, day, hour, minute, serial, col15) {
 var CF_MODULE = "CipherFlowDcode";
 var CF_SPECS = [
     {
+        name: "ROT18",
+        group: "dCode · Poly-alphabetic",
+        description: "ROT18 is ROT13 over the letters plus ROT5 over the digits: A-Z and a-z rotate by 13, 0-9 by 5, and every other character passes through. Both rotations are their own inverses, so encoding and decoding are the same operation.",
+        args: [],
+        run: input => rot18Run(input)
+    },
+    {
         name: "Porta Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Porta cipher (Giambattista della Porta). The key letter selects one of 13 reversible alphabets; the substitution is its own inverse. Default alphabets are the ones printed on dcode.fr (first half rotated right); the ACA variant rotates left instead. Non-letters pass through and do not advance the key.",
@@ -6183,7 +6339,7 @@ var CF_SPECS = [
     {
         name: "Triliteral Cipher Decode",
         group: "dCode · Fractionation",
-        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
+        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs and dictionary words, which is what separates the named alphabets whose output has no spaces. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
         args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Automatic detection","Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]},{"name":"Test characters permutation","type":"boolean","value":false}],
         run: (input, args) => triliteralRun(input, args[0], args[1], true, args[2], args[3], args[4])
     },
@@ -7198,8 +7354,8 @@ var CF_SPECS = [
     {
         name: "Magic",
         group: "CipherFlow · Magic",
-        description: "Runs only the operations that can read the input and ranks what comes back. Typed or computed text is swept by the cipher library — the Caesar shifts from 1 to 25, the Affine and Rail Fence key spaces, and the rest — plus every keyed cipher when a Key is supplied. A text file is swept by that same cipher pass and by the text steganography decoders; a binary file is swept only by the extractors that read its carrier, each with its own tool, algorithm and bit-depth choices. The two kinds never mix, so a ciphertext is never handed to a carrier decoder that can only refuse it and a carrier is never buried under cipher guesses. A failed operation is never a result: its error is recorded and its untouched input is not scored. Each success is scored on how much it reads like real output — printable characters, English letter frequencies, common letter pairs, dictionary words, word shape and structure — with JSON, documents, PEM envelopes, file signatures, URLs, addresses and timestamps counting as structure. Encoders, results with no real words and very short results are capped. Findings come first, then only the plausible runners-up; Show top is an upper bound, so a sweep with three useful rows returns three. Encoders are off by default because they only restate the input; Include encoders adds them below the decodes, still capped at 30. Show top, Scope, Include slow operations, Key and Include encoders are the five options: Scope chooses all modules, only loaded modules or only the core set; slow, random or network operations run only with Include slow operations; analysis and chart operations are never probed, and brute-force tables are never offered. Two operations that land on the same text share one row, and clicking a row sends its output downstream.",
-        args: [{"name":"Show top","type":"number","value":10},{"name":"Scope","type":"option","value":["Everything (loads every module)","Loaded modules only","Core module only"]},{"name":"Include slow operations","type":"boolean","value":false},{"name":"Key","type":"string","value":""},{"name":"Include encoders","type":"boolean","value":false}],
+        description: "Magic finds the single operation that best explains an input and ranks what comes back. It never builds a recipe or chains steps: you pick one row and that result becomes the node's output. Typed or computed text is swept by the cipher library — Caesar shifts, the Affine and Rail Fence key spaces, and the rest — plus every keyed cipher when a Key is supplied. A text file gets that same cipher pass and the text steganography decoders. A binary file is swept only by the extractors that read its carrier, each with its own tool, algorithm and bit-depth choices; the two kinds never mix, so a ciphertext is not handed to a carrier decoder that can only refuse it, and a carrier is not buried under cipher guesses. Search effort controls the adaptive sweep. Auto runs the base pass and goes deeper only when the ranking is weak — no reading result clearly better than the input. Shallow only stops after the base pass. Deep only always follows it with the deep families: ROT18 and the other ROT variants, alternate encodings and alphabets, transposition widths, Vigenère and Beaufort key recovery with the common-key and Gronsfeld lists, and the Morse, Bacon and Tap variants. The base pass runs the ordinary catalogue once; the deep pass adds only families that fit the input's shape. Each result is scored on how much it reads like real output. English is judged by printable characters, letter frequencies, common letter pairs, dictionary words, word shape and sentence structure. For non-Latin text, Unicode script coherence, shape, structure and entropy are judged instead, and no language label is added. Code and configuration need two independent code signals, and JSON must carry real strings. File signatures, PEM envelopes, documents, URLs, email and IP addresses, and timestamps count as structure. A refusal or an operation's error is dropped; analysis and chart reports are not findings. Every row has a confidence tier. Confirmed is a validated stego extraction or carrier, or a structural, recovered-key or high-scoring plaintext that reads and gains on the input. Likely reads, scores at least 55 and gains on the input. Possible reads and gains but is weaker, or is structural below the Confirmed bar. Runners-up are plausible near misses that are not findings. Findings lead the list, a weak list adds the runners-up at the tail, and a warning says when nothing is convincing. Show top is an upper bound, not a quota, and two operations that land on the same text share one row. The seven options are Show top, Scope, Include slow operations, Key, Include encoders, Search effort and Include stego. Scope chooses every module, only loaded modules or only the core set; slow, random and network operations run only when Include slow operations is on. Include stego controls both the text decoders and the binary extractors; turn it off to keep a carrier away from them. Encoders are off by default because they only restate the input; Include encoders adds them below the decodes, still capped at 30 and never Confirmed or Likely. The sweep has no total time cap. The card reports how many operations have run and keeps ranking rows as they arrive; Run becomes Stop while the graph is running, and Stop keeps the rows found so far with a Stopped warning. A worker that goes two minutes without reporting progress is treated as wedged and restarted.",
+        args: [{"name":"Show top","type":"number","value":10},{"name":"Scope","type":"option","value":["Everything (loads every module)","Loaded modules only","Core module only"]},{"name":"Include slow operations","type":"boolean","value":false},{"name":"Key","type":"string","value":""},{"name":"Include encoders","type":"boolean","value":false},{"name":"Search effort","type":"option","value":["Auto","Shallow only","Deep only"]},{"name":"Include stego","type":"boolean","value":true}],
         run: (input, args) => input
     }
 ];

@@ -380,6 +380,23 @@ function gronsfeldRun(input, key, alphabetValue, decode) {
     });
 }
 
+/* ---------------------------------------------------------------- ROT18
+ * ROT13 over the letters plus ROT5 over the digits in one pass. Both halves are
+ * their own inverses, so encoding and decoding are the same operation; spaces,
+ * punctuation and accented letters pass through untouched.
+ */
+function rot18Run(input) {
+    let out = "";
+    for (const ch of String(input)) {
+        const code = ch.charCodeAt(0);
+        if (code >= 65 && code <= 90) out += String.fromCharCode((code - 65 + 13) % 26 + 65);
+        else if (code >= 97 && code <= 122) out += String.fromCharCode((code - 97 + 13) % 26 + 97);
+        else if (code >= 48 && code <= 57) out += String.fromCharCode((code - 48 + 5) % 10 + 48);
+        else out += ch;
+    }
+    return out;
+}
+
 /* ---------------------------------------------------------------- Autoclave (Vigenere autokey)
  * Keystream = initial key followed by the plaintext itself.
  */

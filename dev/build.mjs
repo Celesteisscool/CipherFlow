@@ -136,6 +136,8 @@ const HOOK = `
             ? data.input
             : (data.input && data.input.buffer ? data.input.buffer.slice(0) : new ArrayBuffer(0));
         const list = data.candidates || [];
+        // The host's scorer can use a much longer tail than the old 1,500-character slice.
+        const MAGIC_RESULT_CHARS = 8192;
         // The finished row from the previous candidate rides the next progress message, so
         // the host can rank what has already come back instead of waiting for the whole
         // sweep. Nothing extra is posted: the row hitches a ride on a message that was
@@ -170,7 +172,7 @@ const HOOK = `
                     if (!text && res && typeof res.result === "string") text = res.result;
                     // The arguments come back with the result: a swept candidate is not always the
                     // operation's default, and the host needs the exact ones to bake the pick.
-                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, 1500), length: text.length, kind: res && res.type, ms: Date.now() - started});
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, MAGIC_RESULT_CHARS), length: text.length, kind: res && res.type, ms: Date.now() - started});
                 }
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});
@@ -430,9 +432,18 @@ ${css}
                 <option value="probes">Live probes</option>
                 <option value="skip">Not auto-run</option>
             </select>
+        </div>
+        <div class="lab-ops-chrome" id="labOpsChrome">
             <div class="lab-progress-wrap">
                 <div class="lab-progress"><span id="labProgressBar"></span></div>
                 <span class="lab-progress-label" id="labProgressLabel">0 / 0</span>
+                <span class="lab-eta" id="labEta"></span>
+            </div>
+            <div class="lab-workers" id="labWorkers" hidden></div>
+            <div class="lab-failure-strip" id="labFailureStrip" hidden>
+                <span class="lab-failure-dot" aria-hidden="true"></span>
+                <span id="labFailureText"></span>
+                <button class="mini-btn" id="labFailureJump" type="button">Jump to first</button>
             </div>
         </div>
         <div class="lab-summary" id="labSummary"></div>
@@ -513,8 +524,9 @@ ${css}
             </details>
             <details class="help-section">
                 <summary><h3>Magic</h3></summary>
-                <p><b>Magic</b> lives in the <b>Graph</b> section of the node list (the wand icon). It is not one step in a chain: wire data into it and it tries the operations that can read that input. Typed or computed text is swept by the cipher library — every Caesar shift from 1 to 25, the Affine and Rail Fence key spaces, and the rest — plus keyed ciphers when a Key is set. A text file adds the text steganography decoders; a binary file is swept only by the extractors that read its carrier, so the two kinds never mix. Click a row to make that result the node's output and send it downstream.</p>
-                <p><b>How it decides.</b> A failed operation is never a result: its error is recorded and its untouched input is not scored. Each success is scored on legibility, English letter frequencies, common letter pairs, dictionary words, word shape and structure, with JSON, documents, PEM envelopes, file signatures, URLs, addresses and timestamps counting as structure. Encoders, results with no real words and very short results are capped. Findings come first, then only the plausible runners-up; <b>Show top</b> is an upper bound, not a quota. Encoders are off by default because they only restate the input; <b>Include encoders</b> adds them below the decodes, still capped at 30. The five options are <b>Show top</b>, <b>Scope</b> (all modules, only loaded modules or only the core set), <b>Include slow operations</b>, <b>Key</b> and <b>Include encoders</b>. Analysis and chart operations are never probed, brute-force tables are never offered, and slow, random or network operations run only when <b>Include slow operations</b> is on. Two operations that land on the same text share one row.</p>
+                <p><b>Magic</b> lives in the <b>Graph</b> section of the node list (the wand icon). It is not a recipe: it finds the single operation that best explains the input, ranks the results, and sends the row you click downstream. Typed or computed text is swept by the cipher library — every Caesar shift, the Affine and Rail Fence key spaces, keyspace variants, and keyed ciphers when a Key is set. A text file adds the text steganography decoders; a binary file is swept only by the extractors that read its carrier, so the two kinds never mix.</p>
+                <p><b>How it decides.</b> Each result is scored on how much it reads like real output: printable characters, English letter frequencies, common letter pairs, dictionary words, word shape and sentence structure. For non-Latin text, Unicode script coherence, shape, structure and entropy are judged instead; no language label is added. Code and configuration need two independent signals, and JSON must carry real strings. File signatures, PEM envelopes, documents, URLs, email and IP addresses, and timestamps count as structure. A refusal or an operation's error is dropped, and analysis or chart reports are not findings. Rows carry a tier — <b>Confirmed</b>, <b>Likely</b>, <b>Possible</b> or <b>Runners-up</b> — and only Confirmed or Likely clears the warning. <b>Show top</b> is an upper bound, not a quota. Encoders are off by default and capped at 30; <b>Include encoders</b> adds them below the decodes.</p>
+                <p><b>Options and stopping.</b> <b>Search effort</b> chooses the adaptive sweep: <b>Auto</b> runs the base pass and goes deeper only when the ranking is weak, <b>Shallow only</b> stops after the base pass, and <b>Deep only</b> always adds the ROT, encoding, transposition, Vigenère/Beaufort and Morse/Bacon/Tap families. The seven options are <b>Show top</b>, <b>Scope</b> (all modules, only loaded modules or only the core set), <b>Include slow operations</b>, <b>Key</b>, <b>Include encoders</b>, <b>Search effort</b> and <b>Include stego</b>. The sweep has no total time cap: the card reports progress and ranks rows as they arrive, and the graph's <b>Run</b> button becomes <b>Stop</b> while it runs. Stopping keeps the rows found so far with a Stopped warning. Analysis and chart operations are never probed, brute-force tables are never offered, and slow, random or network operations run only when <b>Include slow operations</b> is on.</p>
             </details>
             <details class="help-section">
                 <summary><h3>Steganalysis, all local</h3></summary>

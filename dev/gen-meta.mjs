@@ -684,8 +684,9 @@ for (const name of opNames) {
         // is already the whole story.
         source: meta.source || "",
         // Magic is the one host operation with a long, user-facing explanation; the
-        // ordinary 420-character cap cuts off the scoring and option details.
-        description: stripHtml(meta.description).slice(0, name === "Magic" ? 2400 : 420),
+        // ordinary 420-character cap cuts off the scoring and option details, and the
+        // confidence tiers and Stop behaviour need room beyond the old 2,400.
+        description: stripHtml(meta.description).slice(0, name === "Magic" ? 4000 : 420),
         inputType: meta.inputType,
         outputType: meta.outputType,
         flowControl: Boolean(meta.flowControl),

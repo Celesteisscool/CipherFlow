@@ -169,7 +169,7 @@ export const ops = [
     {
         name: "Triliteral Cipher Decode",
         group: FRACTIONATION,
-        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
+        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs and dictionary words, which is what separates the named alphabets whose output has no spaces. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
         args: [
             {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ "},
             {name: "Separator", type: "string", value: " "},
@@ -523,7 +523,7 @@ export const pairs = [
     {id: "collon", encode: "Collon Cipher Encode", decode: "Collon Cipher Decode", args: ["ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ", 2, "← First letter of the row - ↓ Last letter of column"], sample: "DCODE"},
     {id: "bazeries", encode: "Bazeries Cipher Encode", decode: "Bazeries Cipher Decode", args: ["23", "ABCDEFGHIKLMNOPQRSTUVWXYZ", "TWENTYTHREE"], sample: "DCODEZ"},
     {id: "homophonic", encode: "Homophonic Substitution Encode", decode: "Homophonic Substitution Decode", args: ["A(45,96,17), B(37,60), C(05,88)", ",", false, "Keep order (1st then 2nd, etc.)"], sample: "ABC"},
-    {id: "triliteral", encode: "Triliteral Cipher Encode", decode: "Triliteral Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ ", " "], sample: "DCODE"},
+    {id: "triliteral", encode: "Triliteral Cipher Encode", decode: "Triliteral Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ ", " ", "Base 3 (space=CCC)"], sample: "DCODE"},
     {id: "slidefair", encode: "Slidefair Cipher Encode", decode: "Slidefair Cipher Decode", args: ["ABC", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "X"], sample: "MESSAGES"},
     {id: "swagman", encode: "Swagman Cipher Encode", decode: "Swagman Cipher Decode", args: [SWAGMAN_KEY, "X"], sample: "DCODESWAGMANCIPH"},
     {id: "ubchi", encode: "Ubchi Cipher Encode", decode: "Ubchi Cipher Decode", args: ["UBER", 1, "X"], sample: "SECRET"},
@@ -566,7 +566,7 @@ export const checks = [
     {name: "Homophonic Substitution Decode", input: "34,25,10", args: {"Correspondence table": "A(87,34,11), B(25,80), C(10,55)", Separator: ","}, expected: "ABC"},
     // dCode's triliteral example: DCODE is written as base 3 triplets.
     {name: "Triliteral Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " "}, expected: "ABA AAC BBC ABA ABB"},
-    {name: "Triliteral Cipher Decode", input: "ABA AAC BBC ABA ABB", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " "}, expected: "DCODE"},
+    {name: "Triliteral Cipher Decode", input: "ABA AAC BBC ABA ABB", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Base 3 (space=CCC)"}, expected: "DCODE"},
     // The six alphabets printed on the dCode page, and the three symbol sets.
     {name: "Triliteral Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Base 3 (space=AAA)"}, expected: "ABB ABA BCA ABB ABC"},
     {name: "Triliteral Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Frederici"}, expected: "ABB ABA BCB ABB ABC"},
@@ -578,9 +578,16 @@ export const checks = [
     {name: "Triliteral Cipher Decode", input: "AAA BAC CCA AAA AAC", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Vigenere"}, expected: "DCODE"},
     {name: "Triliteral Cipher Decode", input: "BAA AAC ABC BAA BBA", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Wilkins"}, expected: "DCODE"},
     {name: "Triliteral Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Characters used": "1,2,3"}, expected: "121 113 223 121 122"},
-    {name: "Triliteral Cipher Decode", input: "121 113 223 121 122", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Characters used": "1,2,3"}, expected: "DCODE"},
+    {name: "Triliteral Cipher Decode", input: "121 113 223 121 122", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Base 3 (space=CCC)", "Characters used": "1,2,3"}, expected: "DCODE"},
     {name: "Triliteral Cipher Decode", input: "ACA AAB CCB ACA ACC", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Test characters permutation": true}, expected: "DCODE"},
     {name: "Triliteral Cipher Decode", input: "ABB ABA BCB ABB ABC", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Automatic detection"}, expected: "DCODE"},
+    // A longer multi-word probe for automatic detection: the phrase is encoded with the
+    // space at AAA, so the decoder has to choose the variant and the symbol order itself.
+    // The correct reading scores 68.0 against 19.5 for the runner-up.
+    {name: "Triliteral Cipher Decode", input: "CAC CAA BAA BBA BAA CAC ABC CAA AAB BBA AAA ABA BAA BCB ACC ABC CAA AAA AAB CBA CAC BCA BBB AAB CAC BAA ABA AAA ABB ABC CAC ABC ABA CAC BAA BCA BBC AAA CBC BCA CAA BAC CAB", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Automatic detection"}, expected: "TRILITERAL CIPHER AUTOMATIC DETECTION WORKS"},
+    // Cardan's table has no space, so the plaintext is one run: the word evidence must
+    // find SAYS and RELAX instead of preferring a scramble with a better vowel ratio.
+    {name: "Triliteral Cipher Decode", input: "CAB BAA AAC CCA CBC BAB CCC CCC AAC BCC CCC BAA ACB CAA AAC BCA", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ ", Separator: " ", "Alphabet/Variant": "Automatic detection"}, expected: "KRAMPUSSAYSRELAX"},
     // dCode's slidefair example (key ABC, the last pair padded with X).
     {name: "Slidefair Cipher Encode", input: "MESSAGE", args: {Key: "ABC", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "X"}, expected: "EMRTECXE"},
     {name: "Slidefair Cipher Decode", input: "EMRTECXE", args: {Key: "ABC", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Filler: "X"}, expected: "MESSAGEX"},
@@ -589,12 +596,12 @@ export const checks = [
     // dCode's trifid example: the coordinates of SECRET in the 27-character cube,
     // read by rows and cut into triplets, spell out SJLKZT (the page prints the same
     // triplets with 1-based digits: 311 211 213 212 332 312).
-    {name: "Trifid Cipher Encode", input: "SECRET", args: {"Group size (N)": 5, "Alphabet (27 characters)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}, expected: "SJLKZT"},
-    {name: "Trifid Cipher Decode", input: "SJLKZT", args: {"Group size (N)": 5, "Alphabet (27 characters)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}, expected: "SECRET"},
+    {name: "Trifid Cipher Encode", input: "SECRET", args: {"Group size (N)": 5, "Alphabet (27 characters)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", Method: "Use the following grids"}, expected: "SJLKZT"},
+    {name: "Trifid Cipher Decode", input: "SJLKZT", args: {"Group size (N)": 5, "Alphabet (27 characters)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", Method: "Use the following grids"}, expected: "SECRET"},
     // dCode's Ubchi example: SECRET under the key UBER with one null letter.
     {name: "Ubchi Cipher Encode", input: "SECRET", args: {Keyword: "UBER", "Null letters": 1, "Null letter": "X"}, expected: "TECXRES"},
     // dCode's route example: DCODEROUTE on a 4x3 grid read as a serpentine column.
-    {name: "Route Cipher Encode", input: "DCODEROUTE", args: {Columns: 4, Rows: 3, Filler: "."}, expected: "DETERCOO..UD"},
+    {name: "Route Cipher Encode", input: "DCODEROUTE", args: {Columns: 4, Rows: 3, Filler: ".", "Reading mode": "Vertical Route from top-left"}, expected: "DETERCOO..UD"},
     // dCode's three-square ciphertext (keys ONE / TWO / THREE) read back. The last
     // letter is the padding the encoder added, which decoding cannot tell apart from
     // a real letter; it is whatever letter of the second square the encoder chose.
@@ -641,7 +648,7 @@ export const checks = [
     {name: "Collon Cipher Decode", input: "VE", args: {Grid: "ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ", "Block size": 1, "Coordinates in the grid": "↓ Last letter of the column - → Last letter of the row"}, expected: "A"},
     // Keep case leaves characters the table does not list, and Pollux's custom symbols
     // replace the pools entirely.
-    {name: "Homophonic Substitution Encode", input: "Ab!", args: {"Correspondence table": "A(45,96,17), B(37,60), C(05,88)", Separator: ",", "Keep case and special characters": true}, expected: "45,37,!"},
+    {name: "Homophonic Substitution Encode", input: "Ab!", args: {"Correspondence table": "A(45,96,17), B(37,60), C(05,88)", Separator: ",", "Keep case and special characters": true, Order: "Keep order (1st then 2nd, etc.)"}, expected: "45,37,!"},
     {name: "Pollux Cipher Encode", input: "E", args: {"Character pools": "Alphanumeric pools", "Dash replacement": "-", "Dot replacement": "#", "Space replacement": "|"}, expected: "#"},
     {name: "Pollux Cipher Decode", input: "#", args: {"Character pools": "Alphanumeric pools", "Dash replacement": "-", "Dot replacement": "#", "Space replacement": "|"}, expected: "E"},
     // ASCII character key ("!" is 33) and the hexadecimal format.

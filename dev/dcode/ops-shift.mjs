@@ -13,6 +13,13 @@ const GROUP = "dCode · Poly-alphabetic";
 
 export const ops = [
     {
+        name: "ROT18",
+        group: GROUP,
+        description: "ROT18 is ROT13 over the letters plus ROT5 over the digits: A-Z and a-z rotate by 13, 0-9 by 5, and every other character passes through. Both rotations are their own inverses, so encoding and decoding are the same operation.",
+        args: [],
+        run: input => rot18Run(input)
+    },
+    {
         name: "Porta Cipher Encode",
         group: GROUP,
         description: "Porta cipher (Giambattista della Porta). The key letter selects one of 13 reversible alphabets; the substitution is its own inverse. Default alphabets are the ones printed on dcode.fr (first half rotated right); the ACA variant rotates left instead. Non-letters pass through and do not advance the key.",
@@ -467,6 +474,7 @@ export const ops = [
 ];
 
 export const pairs = [
+    {id: "rot18", encode: "ROT18", decode: "ROT18", args: []},
     {id: "porta", encode: "Porta Cipher Encode", decode: "Porta Cipher Decode", args: ["PORTA", "Default (dCode)"]},
     {id: "beaufort", encode: "Beaufort Cipher Encode", decode: "Beaufort Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Beaufort classic (key-txt)"]},
     {id: "variant-beaufort", encode: "Variant Beaufort Cipher Encode", decode: "Variant Beaufort Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "German variant (txt-key)"]},
@@ -491,6 +499,9 @@ export const pairs = [
 ];
 
 export const checks = [
+    // ROT18 pairs: letters rotate by 13, digits by 5, punctuation is untouched.
+    {name: "ROT18", input: "Hello, World! 123", args: {}, expected: "Uryyb, Jbeyq! 678"},
+    {name: "ROT18", input: "Uryyb, Jbeyq! 678", args: {}, expected: "Hello, World! 123"},
     // dCode's FAQ example for Porta (DCODE + PORTA) contradicts the alphabet table
     // printed on that same page, so this vector is derived from the table.
     {name: "Porta Cipher Encode", input: "DCODE", args: {Key: "PORTA", Alphabets: "Default (dCode)"}, expected: "WVBUR"},

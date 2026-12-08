@@ -313,8 +313,11 @@ function cfTriliteralTable(variant) {
 }
 
 // dCode's decoder can test ABC, ACB, BAC and the other symbol assignments. Picking one
-// result means the host needs a score: common English pairs and a vowel ratio are enough
-// to separate the real order from the five wrong ones on ordinary text.
+// result means the host needs a score: common English pairs and trigrams, a vowel ratio
+// and the dictionary words hidden in an unspaced reading separate the real order from the
+// five wrong ones. The named alphabets have no space, so the word evidence matters more
+// than it can for an ordinary sentence. Unknown trigram codes are penalised so a table
+// miss cannot win on a few accidental pairs.
 function cfTriliteralReads(text) {
     const s = String(text || "").toUpperCase();
     if (!s) return -1e9;
@@ -323,8 +326,14 @@ function cfTriliteralReads(text) {
         let i = s.indexOf(pair);
         while (i >= 0) { score += 2; i = s.indexOf(pair, i + 1); }
     }
+    for (const trigram of ["THE", "AND", "ING", "HER", "ERE", "ENT", "THA", "NTH", "WAS", "ETH", "FOR", "DTH", "HES", "VER", "HIS", "OFT", "ITH", "FTH", "STH", "OTH", "RES", "ONT", "ION", "TIO", "ATE", "ALL", "CON", "PRO", "COM", "EST", "STA", "AIN", "TER", "OUL", "OUN", "OMM", "COD", "ODE"]) {
+        let i = s.indexOf(trigram);
+        while (i >= 0) { score += 3; i = s.indexOf(trigram, i + 1); }
+    }
     score += (s.match(/[AEIOU]/g) || []).length * 0.5;
     score += (s.match(/ /g) || []).length * 1.5;
+    score -= (s.match(/\?/g) || []).length * 10;
+    score += cfEnglishWordScore(s);
     return score;
 }
 

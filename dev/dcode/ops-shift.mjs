@@ -35,106 +35,156 @@ export const ops = [
     {
         name: "Beaufort Cipher Encode",
         group: GROUP,
-        description: "Beaufort cipher: each ciphertext letter is (key - plaintext) modulo 26. Reciprocal, so the decoder is the same operation.",
-        args: [{name: "Key", type: "string", value: "KEY"}],
-        run: (input, args) => beaufortRun(input, args)
+        description: "Beaufort cipher: each ciphertext letter is (key - plaintext) modulo the alphabet length (the classic key-txt form); the German txt-key variant writes (plaintext - key) instead. The alphabet can be changed; characters outside it pass through and do not advance the key.",
+        args: [
+            {name: "Key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Variant", type: "option", value: ["Beaufort classic (key-txt)", "German variant (txt-key)"]}
+        ],
+        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), false)
     },
     {
         name: "Beaufort Cipher Decode",
         group: GROUP,
-        description: "Beaufort decoder. Reciprocal: identical to the encoder.",
-        args: [{name: "Key", type: "string", value: "KEY"}],
-        run: (input, args) => beaufortRun(input, args)
+        description: "Beaufort decoder: the classic form is reciprocal, while the German txt-key variant adds the key back to recover the plaintext. Use the same key, alphabet and variant as the encoder.",
+        args: [
+            {name: "Key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Variant", type: "option", value: ["Beaufort classic (key-txt)", "German variant (txt-key)"]}
+        ],
+        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), true)
     },
     {
         name: "Variant Beaufort Cipher Encode",
         group: GROUP,
         description: "Variant Beaufort cipher: ciphertext = (plaintext - key) modulo 26.",
-        args: [{name: "Key", type: "string", value: "KEY"}],
-        run: (input, args) => variantBeaufortRun(input, args, false)
+        args: [
+            {name: "Key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Variant", type: "option", value: ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"]}
+        ],
+        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), false)
     },
     {
         name: "Variant Beaufort Cipher Decode",
         group: GROUP,
         description: "Variant Beaufort decoder: plaintext = (ciphertext + key) modulo 26.",
-        args: [{name: "Key", type: "string", value: "KEY"}],
-        run: (input, args) => variantBeaufortRun(input, args, true)
+        args: [
+            {name: "Key", type: "string", value: "KEY"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Variant", type: "option", value: ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"]}
+        ],
+        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), true)
     },
     {
         name: "Gronsfeld Cipher Encode",
         group: GROUP,
         description: "Gronsfeld cipher: Vigenere with a numeric key. Each letter is shifted forward by the matching key digit, cycling the digits over the letters.",
-        args: [{name: "Numeric key", type: "string", value: "1234"}],
-        run: (input, args) => gronsfeldRun(input, args, false)
+        args: [
+            {name: "Numeric key", type: "string", value: "1234"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => gronsfeldRun(input, args[0], args[1], false)
     },
     {
         name: "Gronsfeld Cipher Decode",
         group: GROUP,
         description: "Gronsfeld decoder: each letter is shifted back by the matching key digit.",
-        args: [{name: "Numeric key", type: "string", value: "1234"}],
-        run: (input, args) => gronsfeldRun(input, args, true)
+        args: [
+            {name: "Numeric key", type: "string", value: "1234"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => gronsfeldRun(input, args[0], args[1], true)
     },
     {
         name: "Autoclave Cipher Encode",
         group: GROUP,
         description: "Autoclave (Vigenere autokey): the keystream is the initial key followed by the plaintext itself, so the key must be shorter than the message.",
-        args: [{name: "Initial key", type: "string", value: "SECRET"}],
-        run: (input, args) => autoclaveRun(input, args, false)
+        args: [
+            {name: "Initial key", type: "string", value: "SECRET"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => autoclaveRun(input, args[0], args[1], false)
     },
     {
         name: "Autoclave Cipher Decode",
         group: GROUP,
         description: "Autoclave decoder: each recovered plaintext letter extends the keystream.",
-        args: [{name: "Initial key", type: "string", value: "SECRET"}],
-        run: (input, args) => autoclaveRun(input, args, true)
+        args: [
+            {name: "Initial key", type: "string", value: "SECRET"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => autoclaveRun(input, args[0], args[1], true)
     },
     {
         name: "Trithemius Cipher Encode",
         group: GROUP,
         description: "Trithemius cipher: the first letter is shifted by 0, the next by 1, then 2, and so on, wrapping at 26.",
-        args: [],
-        run: (input, args) => progressiveRun(input, [1], false, false)
+        args: [
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Initial shift", type: "number", value: 0},
+            {name: "Evolution of the Shift", type: "option", value: ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"]}
+        ],
+        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), false)
     },
     {
         name: "Trithemius Cipher Decode",
         group: GROUP,
         description: "Trithemius decoder: shifts of 0, 1, 2 ... are subtracted instead of added.",
-        args: [],
-        run: (input, args) => progressiveRun(input, [1], true, false)
+        args: [
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Initial shift", type: "number", value: 0},
+            {name: "Evolution of the Shift", type: "option", value: ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"]}
+        ],
+        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), true)
     },
     {
         name: "Progressive Caesar Cipher Encode",
         group: GROUP,
         description: "Progressive Caesar: the shift grows by a fixed increment for every letter, starting from an initial shift.",
         args: [
-            {name: "Increment", type: "number", value: 1},
-            {name: "Initial shift", type: "number", value: 3}
+            {name: "Increment (ratio N)", type: "number", value: 1},
+            {name: "Initial shift", type: "number", value: 3},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Start at 0", type: "option", value: ["No", "Yes"]},
+            {name: "Step", type: "option", value: ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"]},
+            {name: "Step length (N)", type: "number", value: 1}
         ],
-        run: (input, args) => progressiveRun(input, args, false, true)
+        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], false)
     },
     {
         name: "Progressive Caesar Cipher Decode",
         group: GROUP,
         description: "Progressive Caesar decoder: the growing shift is subtracted.",
         args: [
-            {name: "Increment", type: "number", value: 1},
-            {name: "Initial shift", type: "number", value: 3}
+            {name: "Increment (ratio N)", type: "number", value: 1},
+            {name: "Initial shift", type: "number", value: 3},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Start at 0", type: "option", value: ["No", "Yes"]},
+            {name: "Step", type: "option", value: ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"]},
+            {name: "Step length (N)", type: "number", value: 1}
         ],
-        run: (input, args) => progressiveRun(input, args, true, true)
+        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], true)
     },
     {
         name: "Multiplicative Cipher Encode",
         group: GROUP,
         description: "Multiplicative cipher: each letter index is multiplied by the key modulo 26 (A = 0). Only keys coprime with 26 can be decoded.",
-        args: [{name: "Key", type: "number", value: 17}],
-        run: (input, args) => multiplicativeRun(input, args, false)
+        args: [
+            {name: "Key", type: "number", value: 17},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => multiplicativeRun(input, args[0], args[1], false)
     },
     {
         name: "Multiplicative Cipher Decode",
         group: GROUP,
         description: "Multiplicative decoder: multiplies each letter index by the modular inverse of the key.",
-        args: [{name: "Key", type: "number", value: 17}],
-        run: (input, args) => multiplicativeRun(input, args, true)
+        args: [
+            {name: "Key", type: "number", value: 17},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+        ],
+        run: (input, args) => multiplicativeRun(input, args[0], args[1], true)
     },
     {
         name: "Vigenere Multiplicative Cipher Encode",
@@ -194,15 +244,23 @@ export const ops = [
         name: "Solitaire Cipher Encode",
         group: GROUP,
         description: "Solitaire cipher (Bruce Schneier's deck cipher, used by the novel Cryptonomicon): a keystream is generated from a 54-card deck by moving the jokers, a triple cut, a count cut and an output card. The deck is listed by card value 1-52 plus jokers A and B.",
-        args: [{name: "Deck", type: "string", value: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}],
-        run: (input, args) => solitaireRun(input, args, false)
+        args: [
+            {name: "Card codes", type: "string", value: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Card codes are", type: "option", value: ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"]}
+        ],
+        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), false)
     },
     {
         name: "Solitaire Cipher Decode",
         group: GROUP,
         description: "Solitaire decoder: the same deck keystream is subtracted instead of added.",
-        args: [{name: "Deck", type: "string", value: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}],
-        run: (input, args) => solitaireRun(input, args, true)
+        args: [
+            {name: "Card codes", type: "string", value: "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},
+            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Card codes are", type: "option", value: ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"]}
+        ],
+        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), true)
     },
     {
         name: "Quagmire I Cipher Encode",
@@ -410,17 +468,17 @@ export const ops = [
 
 export const pairs = [
     {id: "porta", encode: "Porta Cipher Encode", decode: "Porta Cipher Decode", args: ["PORTA", "Default (dCode)"]},
-    {id: "beaufort", encode: "Beaufort Cipher Encode", decode: "Beaufort Cipher Decode", args: ["KEY"]},
-    {id: "variant-beaufort", encode: "Variant Beaufort Cipher Encode", decode: "Variant Beaufort Cipher Decode", args: ["KEY"]},
-    {id: "gronsfeld", encode: "Gronsfeld Cipher Encode", decode: "Gronsfeld Cipher Decode", args: ["1234"]},
-    {id: "autoclave", encode: "Autoclave Cipher Encode", decode: "Autoclave Cipher Decode", args: ["SECRET"]},
-    {id: "trithemius", encode: "Trithemius Cipher Encode", decode: "Trithemius Cipher Decode", args: []},
-    {id: "progressive-caesar", encode: "Progressive Caesar Cipher Encode", decode: "Progressive Caesar Cipher Decode", args: [1, 3]},
-    {id: "multiplicative", encode: "Multiplicative Cipher Encode", decode: "Multiplicative Cipher Decode", args: [17]},
+    {id: "beaufort", encode: "Beaufort Cipher Encode", decode: "Beaufort Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Beaufort classic (key-txt)"]},
+    {id: "variant-beaufort", encode: "Variant Beaufort Cipher Encode", decode: "Variant Beaufort Cipher Decode", args: ["KEY", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "German variant (txt-key)"]},
+    {id: "gronsfeld", encode: "Gronsfeld Cipher Encode", decode: "Gronsfeld Cipher Decode", args: ["1234", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]},
+    {id: "autoclave", encode: "Autoclave Cipher Encode", decode: "Autoclave Cipher Decode", args: ["SECRET", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]},
+    {id: "trithemius", encode: "Trithemius Cipher Encode", decode: "Trithemius Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0, "Ascending ↗ (0,1,2,3,…)"]},
+    {id: "progressive-caesar", encode: "Progressive Caesar Cipher Encode", decode: "Progressive Caesar Cipher Decode", args: [1, 3, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "No", "Each character (/c)", 1]},
+    {id: "multiplicative", encode: "Multiplicative Cipher Encode", decode: "Multiplicative Cipher Decode", args: [17, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]},
     {id: "vigenere-multiplicative", encode: "Vigenere Multiplicative Cipher Encode", decode: "Vigenere Multiplicative Cipher Decode", args: ["11,5,25", ","], sample: "4,3,15,4,5", expected: "4,3,15,4,5"},
     {id: "vernam", encode: "Vernam Cipher Encode", decode: "Vernam Cipher Decode", args: ["KEYWO"], sample: "DCODE"},
     {id: "chaocipher", encode: "Chaocipher Encode", decode: "Chaocipher Decode", args: ["CHAOBDEFGIJKLMNPQRSTUVWXYZ", "CIPHERABDFGJKLMNOQSTUVWXYZ"]},
-    {id: "solitaire", encode: "Solitaire Cipher Encode", decode: "Solitaire Cipher Decode", args: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"]},
+    {id: "solitaire", encode: "Solitaire Cipher Encode", decode: "Solitaire Cipher Decode", args: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "the deck of cards in initial position (from 1 to 52 + A + B)"]},
     {id: "quagmire-1", encode: "Quagmire I Cipher Encode", decode: "Quagmire I Cipher Decode", args: ["SECRET", "CODE", "A"]},
     {id: "quagmire-2", encode: "Quagmire II Cipher Encode", decode: "Quagmire II Cipher Decode", args: ["SECRET", "CODE", "A"]},
     {id: "quagmire-3", encode: "Quagmire III Cipher Encode", decode: "Quagmire III Cipher Decode", args: ["SECRET", "CODE", "A"]},
@@ -482,5 +540,18 @@ export const checks = [
     {name: "Rozier Cipher Encode", input: "ROZIER", args: {"Initial key": "DCODE", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, expected: "QAOJDQ"},
     {name: "Rozier Cipher Decode", input: "QAOJDQ", args: {"Initial key": "DCODE", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}, expected: "ROZIER"},
     {name: "Wolseley Cipher Encode", input: "WOLSELEY", args: {"Key (word)": "SECRET", Remove: "J (replaced by I)"}, expected: "RFIZYIYE"},
-    {name: "Wolseley Cipher Decode", input: "RFIZYIYE", args: {"Key (word)": "SECRET", Remove: "J (replaced by I)"}, expected: "WOLSELEY"}
+    {name: "Wolseley Cipher Decode", input: "RFIZYIYE", args: {"Key (word)": "SECRET", Remove: "J (replaced by I)"}, expected: "WOLSELEY"},
+    // New alphabet/variant arguments: German Beaufort is the txt-key form, and the
+    // reversed 27-character alphabet proves the alphabet argument is really used.
+    {name: "Beaufort Cipher Encode", input: "DCODE", args: {Key: "KEY", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Variant: "German variant (txt-key)"}, expected: "TYQTA"},
+    {name: "Beaufort Cipher Decode", input: "TYQTA", args: {Key: "KEY", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Variant: "German variant (txt-key)"}, expected: "DCODE"},
+    {name: "Beaufort Cipher Encode", input: "DCODE", args: {Key: "KEY", Alphabet: "ZYXWVUTSRQPONMLKJIHGFEDCBA_", Variant: "Beaufort classic (key-txt)"}, expected: "FAIFZ"},
+    {name: "Variant Beaufort Cipher Encode", input: "DCODE", args: {Key: "KEY", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Variant: "Vigenere classic (txt+key)"}, expected: "NGMNI"},
+    {name: "Gronsfeld Cipher Encode", input: "DCODE", args: {"Numeric key": "1234", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}, expected: "EERHF"},
+    {name: "Trithemius Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Initial shift": 0, "Evolution of the Shift": "Descending ↘ (0,-1,-2,-3,…)"}, expected: "DBMAA"},
+    {name: "Trithemius Cipher Encode", input: "DCODE", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Initial shift": 2, "Evolution of the Shift": "Ascending ↗ (0,1,2,3,…)"}, expected: "FFSIK"},
+    {name: "Progressive Caesar Cipher Encode", input: "AB CD", args: {"Increment (ratio N)": 1, "Initial shift": 3, Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Start at 0": "No", Step: "Each word (/w)", "Step length (N)": 1}, expected: "DE GH"},
+    {name: "Progressive Caesar Cipher Encode", input: "ABCD", args: {"Increment (ratio N)": 1, "Initial shift": 3, Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Start at 0": "Yes", Step: "Every N characters (/n)", "Step length (N)": 2}, expected: "ABDE"},
+    {name: "Multiplicative Cipher Encode", input: "DCODE", args: {Key: 2, Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}, expected: "GEBGI"},
+    {name: "Solitaire Cipher Encode", input: "DCODE", args: {"Card codes": "1,2,3,4,5", Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Card codes are": "the generated keystream (sequence of cards as numbers from 1 to 52)"}, expected: "EERHJ"}
 ];

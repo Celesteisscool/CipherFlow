@@ -40,6 +40,48 @@ function cfApplyCase(source, replacement) {
     return replacement.toUpperCase();
 }
 
+// Read an alphabet argument; an empty value means the plain A-Z alphabet.
+function cfAlphabet(value, fallback) {
+    const raw = String(value == null || value === "" ? (fallback == null ? CF_ALPHABET : fallback) : value).toUpperCase();
+    const alpha = [...new Set(raw.split(""))].join("");
+    if (alpha.length < 2) throw new Error("The alphabet needs at least two characters.");
+    return alpha;
+}
+
+// Walk the text over an arbitrary alphabet: characters outside it pass through and
+// do not advance the position. The replacement gets the source case restored.
+function cfMapAlphabet(text, alphabet, fn) {
+    let out = "";
+    let pos = 0;
+    for (const ch of String(text == null ? "" : text)) {
+        const at = alphabet.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; continue; }
+        const rep = fn(at, pos);
+        out += rep == null ? ch : cfApplyCase(ch, rep);
+        pos++;
+    }
+    return out;
+}
+
+function cfAlphabetCount(text, alphabet) {
+    let n = 0;
+    for (const ch of String(text == null ? "" : text)) if (alphabet.indexOf(ch.toUpperCase()) >= 0) n++;
+    return n;
+}
+
+// Keep non-letter characters where they are and transform only the letters.
+function cfMapKeptChars(text, fn) {
+    const letters = String(text == null ? "" : text).split("").filter(ch => /[A-Za-z]/.test(ch)).join("");
+    const mapped = fn(letters);
+    let out = "";
+    let at = 0;
+    for (const ch of String(text == null ? "" : text)) {
+        if (/[A-Za-z]/.test(ch)) out += mapped[at++] == null ? ch : mapped[at - 1];
+        else out += ch;
+    }
+    return out;
+}
+
 // Walk the text, calling fn(letterIndex, letterPosition) for every letter.
 function cfMapLetters(text, fn) {
     let out = "";
@@ -294,60 +336,111 @@ function portaRun(input, args, variant, decode) {
 }
 
 /* ---------------------------------------------------------------- Beaufort family
- * Beaufort:        C = (K - P) mod 26   (reciprocal)
- * Variant Beaufort: C = (P - K) mod 26  (decode adds the key back)
+ * Beaufort classic:        C = (K - P) mod n   (reciprocal)
+ * German variant (txt-key): C = (P - K) mod n  (decode adds the key back)
+ * Vigenere classic:        C = (P + K) mod n   (decode subtracts the key)
  */
-function beaufortRun(input, args) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide a key made of letters.");
-    return cfMapLetters(input, (p, pos) => cfLetter(cfIndex(key[pos % key.length]) - p));
+function beaufortRun(input, key, alphabetValue, variantValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keys = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keys.length) throw new Error("Provide a key made of letters.");
+    if (keys.some(index => index < 0)) throw new Error("The key uses a letter that is not in the alphabet.");
+    const classic = String(variantValue == null ? "" : variantValue).toLowerCase().indexOf("classic") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const k = keys[pos % keys.length];
+        return classic ? alpha[cfMod(k - p, alpha.length)] : alpha[cfMod(decode ? p + k : p - k, alpha.length)];
+    });
 }
-function variantBeaufortRun(input, args, decode) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide a key made of letters.");
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p + cfIndex(key[pos % key.length]) : p - cfIndex(key[pos % key.length])));
+function variantBeaufortRun(input, key, alphabetValue, variantValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keys = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keys.length) throw new Error("Provide a key made of letters.");
+    if (keys.some(index => index < 0)) throw new Error("The key uses a letter that is not in the alphabet.");
+    const variant = String(variantValue == null ? "" : variantValue).toLowerCase();
+    const vigenere = variant.indexOf("vigenere") >= 0;
+    const classic = !vigenere && variant.indexOf("classic") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const k = keys[pos % keys.length];
+        if (classic) return alpha[cfMod(k - p, alpha.length)];
+        if (vigenere) return alpha[cfMod(decode ? p - k : p + k, alpha.length)];
+        return alpha[cfMod(decode ? p + k : p - k, alpha.length)];
+    });
 }
 
 /* ---------------------------------------------------------------- Gronsfeld
  * Vigenere with a numeric key: shift forward by the digit to encode.
  */
-function gronsfeldRun(input, args, decode) {
-    const digits = cfNumbers(args[0]);
+function gronsfeldRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const digits = cfNumbers(key);
     if (!digits.length) throw new Error("Provide a numeric key, for example 1234.");
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p - digits[pos % digits.length] : p + digits[pos % digits.length]));
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const d = digits[pos % digits.length];
+        return alpha[cfMod(decode ? p - d : p + d, alpha.length)];
+    });
 }
 
 /* ---------------------------------------------------------------- Autoclave (Vigenere autokey)
  * Keystream = initial key followed by the plaintext itself.
  */
-function autoclaveRun(input, args, decode) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide an initial key made of letters.");
-    let stream = key.slice();
-    let seen = 0;
-    return cfMapLetters(input, (p, pos) => {
+function autoclaveRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keyIndexes = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keyIndexes.length) throw new Error("Provide an initial key made of letters.");
+    if (keyIndexes.some(index => index < 0)) throw new Error("The initial key uses a letter that is not in the alphabet.");
+    const stream = keyIndexes.slice();
+    return cfMapAlphabet(input, alpha, (p, pos) => {
         const k = stream[pos];
         if (k === undefined) throw new Error("The initial key must be shorter than the text.");
-        const shift = cfIndex(k);
-        const outIndex = decode ? p - shift : p + shift;
-        const letter = cfLetter(outIndex);
+        const letter = alpha[cfMod(decode ? p - k : p + k, alpha.length)];
         // Autokey: the keystream continues with the plaintext, not the ciphertext.
-        stream.push(decode ? letter : cfLetter(p));
-        seen++;
+        stream.push(decode ? cfMod(p - k, alpha.length) : p);
         return letter;
     });
 }
 
-/* ---------------------------------------------------------------- Trithemius / progressive Caesar
- * Shift the i-th letter by (start + i * increment).
+/* ---------------------------------------------------------------- Trithemius
+ * Shift the i-th letter by initial + i (ascending) or initial - i (descending).
  */
-function progressiveRun(input, args, decode, useStart) {
-    const inc = cfNumber(args[0], 1);
-    const start = useStart ? cfNumber(args[1], 0) : 0;
-    return cfMapLetters(input, (p, pos) => {
-        const shift = start + pos * inc;
-        return cfLetter(decode ? p - shift : p + shift);
+function trithemiusRun(input, alphabetValue, initialShift, orderValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const start = cfNumber(initialShift, 0);
+    const descending = String(orderValue == null ? "" : orderValue).toLowerCase().indexOf("desc") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const shift = start + (descending ? -pos : pos);
+        return alpha[cfMod(decode ? p - shift : p + shift, alpha.length)];
     });
+}
+
+/* ---------------------------------------------------------------- Progressive Caesar
+ * The shift grows by `ratio` for every unit: character, word, or block of N
+ * characters. With "Start at 0" the first unit uses shift 0; otherwise the initial
+ * shift is used for the first unit.
+ */
+function progressiveCaesarRun(input, alphabetValue, ratio, startAtZeroValue, initialShift, stepValue, stepLengthValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const increment = cfNumber(ratio, 1);
+    const startZero = String(startAtZeroValue == null ? "" : startAtZeroValue).toLowerCase() === "yes";
+    const start = startZero ? 0 : cfNumber(initialShift, 0);
+    const step = String(stepValue == null ? "" : stepValue).toLowerCase();
+    const every = Math.max(1, Math.round(cfNumber(stepLengthValue, 1)));
+    const perWord = step.indexOf("word") >= 0;
+    const perBlock = step.indexOf("every") >= 0 || step.indexOf("/n") >= 0;
+    let out = "";
+    let pos = 0;
+    let unit = -1;
+    let inWord = false;
+    for (const ch of String(input == null ? "" : input)) {
+        const at = alpha.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; inWord = false; continue; }
+        if (perWord) { if (!inWord) unit++; }
+        else unit = perBlock ? Math.floor(pos / every) : pos;
+        inWord = true;
+        const shift = start + unit * increment;
+        out += cfApplyCase(ch, alpha[cfMod(decode ? at - shift : at + shift, alpha.length)]);
+        pos++;
+    }
+    return out;
 }
 
 /* ---------------------------------------------------------------- Multiplicative
@@ -358,14 +451,16 @@ function modInverse(a, m) {
     for (let x = 1; x < m; x++) if ((a * x) % m === 1) return x;
     return null;
 }
-function multiplicativeRun(input, args, decode) {
-    const k = cfNumber(args[0], 5);
+function multiplicativeRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const n = alpha.length;
+    const k = cfNumber(key, 5);
     if (decode) {
-        const inv = modInverse(k, 26);
-        if (inv == null) throw new Error(`The key ${k} has no inverse modulo 26, so it cannot be decoded. Use a key that is coprime with 26.`);
-        return cfMapLetters(input, p => cfLetter(p * inv));
+        const inv = modInverse(k, n);
+        if (inv == null) throw new Error(`The key ${k} has no inverse modulo ${n}, so it cannot be decoded. Use a key that is coprime with ${n}.`);
+        return cfMapAlphabet(input, alpha, p => alpha[cfMod(p * inv, n)]);
     }
-    return cfMapLetters(input, p => cfLetter(p * k));
+    return cfMapAlphabet(input, alpha, p => alpha[cfMod(p * k, n)]);
 }
 
 /* ---------------------------------------------------------------- Vigenere multiplicative
@@ -503,12 +598,22 @@ function solitaireKeystream(value, length) {
     }
     return stream;
 }
-function solitaireRun(input, args, decode) {
-    const letters = cfLetterCount(input);
-    const stream = solitaireKeystream(args[0], letters);
-    // Keystream values are 1-26 (A = 1); cfLetter takes a zero-based index, so the
-    // shift is applied directly to the letter index.
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p - stream[pos] : p + stream[pos]));
+function solitaireRun(input, codesValue, alphabetValue, modeValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keystream = String(modeValue == null ? "" : modeValue).toLowerCase().indexOf("keystream") >= 0;
+    let stream;
+    if (keystream) {
+        stream = String(codesValue == null ? "" : codesValue).split(/[^0-9]+/).filter(Boolean).map(Number);
+        if (!stream.length) throw new Error("Give the generated keystream as numbers from 1 to 26.");
+    } else {
+        stream = solitaireKeystream(codesValue, cfAlphabetCount(input, alpha));
+    }
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        if (stream[pos] == null) throw new Error("The keystream is shorter than the message.");
+        // Keystream values are 1-26 (A = 1), applied directly to the letter index.
+        const k = stream[pos] % alpha.length;
+        return alpha[cfMod(decode ? p - k : p + k, alpha.length)];
+    });
 }
 
 /* ------------------------------------------------------------ Quagmire

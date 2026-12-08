@@ -22,31 +22,96 @@ function transColumnSizes(text, width, complete) {
     }
     return sizes;
 }
-function transColumnarEncode(text, key, filler, complete) {
-    const width = key.length;
-    if (!width) throw new Error("The key must have at least one character.");
-    const source = complete ? cfPad(String(text), width, filler) : String(text);
-    const rows = cfFillRows(source, width, filler);
-    return cfReadColumns(rows, cfKeyOrder(key));
+/* dCode's Mode dropdown: the message can be written by rows or by columns and read
+ * by rows or by columns. The keyword permutes the columns on both reading paths. For
+ * a full rectangle the four choices collapse to two distinct outputs, which is why
+ * the page prints only the default and the "read by rows" example.
+ */
+const COLUMNAR_MODES = [
+    "Write by rows, read by columns (by default)",
+    "Write by rows, read by rows",
+    "Write by columns, read by rows",
+    "Write by columns, read by columns"
+];
+function columnarDirection(value) {
+    const mode = cfOption(value, COLUMNAR_MODES, COLUMNAR_MODES[0]);
+    return {
+        writeColumns: mode.indexOf("Write by columns") === 0,
+        readRows: mode.indexOf("read by rows") >= 0
+    };
 }
-function transColumnarDecode(cipher, key, filler, complete) {
+function transColumnarGrid(source, width, complete, filler, writeColumns) {
+    const rows = Math.ceil(source.length / width) || 1;
+    const sizes = complete
+        ? new Array(width).fill(rows)
+        : transColumnSizes(source, width, false);
+    const grid = Array.from({length: rows}, () => new Array(width).fill(null));
+    if (writeColumns) {
+        let at = 0;
+        for (let c = 0; c < width; c++) {
+            for (let r = 0; r < sizes[c]; r++) grid[r][c] = source[at++];
+        }
+    } else {
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < width; c++) {
+                const at = r * width + c;
+                if (at < source.length) grid[r][c] = source[at];
+            }
+        }
+    }
+    return {grid, rows, sizes};
+}
+function transColumnarEncode(text, key, filler, complete, keepPunctuation, modeValue) {
     const width = key.length;
     if (!width) throw new Error("The key must have at least one character.");
-    const sizes = transColumnSizes(cipher, width, complete);
+    const {writeColumns, readRows} = columnarDirection(modeValue);
+    const plain = keepPunctuation === false ? cfLettersOnly(text) : String(text);
+    const source = complete ? cfPad(plain, width, filler) : plain;
+    const {grid, rows} = transColumnarGrid(source, width, complete, filler, writeColumns);
     const order = cfKeyOrder(key);
-    // Hand the ciphertext to the columns in the same order they were read out.
-    const columns = new Array(width).fill("");
-    let at = 0;
-    for (const col of order) {
-        columns[col] = String(cipher).slice(at, at + sizes[col]);
-        at += sizes[col];
-    }
-    const rows = Math.max(...sizes);
     let out = "";
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < width; c++) out += columns[c][r] == null ? "" : columns[c][r];
+    if (readRows) {
+        for (let r = 0; r < rows; r++) {
+            for (const c of order) if (grid[r][c] != null) out += grid[r][c];
+        }
+    } else {
+        for (const c of order) {
+            for (let r = 0; r < rows; r++) if (grid[r][c] != null) out += grid[r][c];
+        }
     }
-    // A padded rectangle carries filler at the end of the last row.
+    return out;
+}
+function transColumnarDecode(cipher, key, filler, complete, modeValue) {
+    const width = key.length;
+    if (!width) throw new Error("The key must have at least one character.");
+    const {writeColumns, readRows} = columnarDirection(modeValue);
+    const sizes = transColumnSizes(cipher, width, complete);
+    const rows = Math.max(...sizes);
+    const order = cfKeyOrder(key);
+    const grid = Array.from({length: rows}, () => new Array(width).fill(null));
+    let at = 0;
+    if (readRows) {
+        for (let r = 0; r < rows; r++) {
+            for (const c of order) {
+                if (r < sizes[c]) grid[r][c] = String(cipher)[at++];
+            }
+        }
+    } else {
+        for (const c of order) {
+            for (let r = 0; r < sizes[c]; r++) grid[r][c] = String(cipher)[at++];
+        }
+    }
+    let out = "";
+    if (writeColumns) {
+        for (let c = 0; c < width; c++) {
+            for (let r = 0; r < rows; r++) if (grid[r][c] != null) out += grid[r][c];
+        }
+    } else {
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < width; c++) if (grid[r][c] != null) out += grid[r][c];
+        }
+    }
+    // Padding is always at the end of the writing order, so trim it there.
     if (complete && filler) {
         while (out.length && out.endsWith(filler)) out = out.slice(0, -1);
     }
@@ -136,34 +201,40 @@ function redefenceRails(text, rails) {
     }
     return buckets;
 }
-function redefenceEncode(text, key) {
+function redefenceEncode(text, key, keepPunctuation) {
     const letters = String(key).toUpperCase().split("");
     if (!letters.length) throw new Error("The key must have at least one letter.");
-    const buckets = redefenceRails(text, letters.length);
-    return cfKeyOrder(key).map(rail => buckets[rail]).join("");
+    const encode = source => {
+        const buckets = redefenceRails(source, letters.length);
+        return cfKeyOrder(key).map(rail => buckets[rail]).join("");
+    };
+    return keepPunctuation === false ? encode(cfLettersOnly(text)) : cfMapKeptChars(text, encode);
 }
-function redefenceDecode(cipher, key) {
+function redefenceDecode(cipher, key, keepPunctuation) {
     const letters = String(key).toUpperCase().split("");
     if (!letters.length) throw new Error("The key must have at least one letter.");
-    const railLengths = redefenceRails(cipher, letters.length).map(bucket => bucket.length);
-    const buckets = new Array(letters.length).fill("");
-    let at = 0;
-    for (const rail of cfKeyOrder(key)) {
-        buckets[rail] = String(cipher).slice(at, at + railLengths[rail]);
-        at += railLengths[rail];
-    }
-    const cursors = new Array(letters.length).fill(0);
-    let out = "";
-    let rail = 0;
-    let step = 1;
-    for (let i = 0; i < String(cipher).length; i++) {
-        out += buckets[rail][cursors[rail]++];
-        if (letters.length > 1) {
-            rail += step;
-            if (rail === letters.length - 1 || rail === 0) step = -step;
+    const decode = source => {
+        const railLengths = redefenceRails(source, letters.length).map(bucket => bucket.length);
+        const buckets = new Array(letters.length).fill("");
+        let at = 0;
+        for (const rail of cfKeyOrder(key)) {
+            buckets[rail] = String(source).slice(at, at + railLengths[rail]);
+            at += railLengths[rail];
         }
-    }
-    return out;
+        const cursors = new Array(letters.length).fill(0);
+        let out = "";
+        let rail = 0;
+        let step = 1;
+        for (let i = 0; i < String(source).length; i++) {
+            out += buckets[rail][cursors[rail]++];
+            if (letters.length > 1) {
+                rail += step;
+                if (rail === letters.length - 1 || rail === 0) step = -step;
+            }
+        }
+        return out;
+    };
+    return keepPunctuation === false ? decode(cfLettersOnly(cipher)) : cfMapKeptChars(cipher, decode);
 }
 
 /* ------------------------------------------------------------ Skip
@@ -187,42 +258,56 @@ function skipOrder(length, skip, start) {
     }
     return order;
 }
-function skipEncode(text, skip, start) {
+function skipEncode(text, skip, start, ignorePunctuation) {
     if (skip < 1) throw new Error("The skip value must be at least 1.");
-    const order = skipOrder(String(text).length, skip, start);
-    return order.map(i => String(text)[i]).join("");
+    const encode = source => skipOrder(source.length, skip, start).map(i => source[i]).join("");
+    return ignorePunctuation === true ? cfMapKeptChars(text, encode) : encode(String(text));
 }
-function skipDecode(cipher, skip, start) {
+function skipDecode(cipher, skip, start, ignorePunctuation) {
     if (skip < 1) throw new Error("The skip value must be at least 1.");
-    const order = skipOrder(String(cipher).length, skip, start);
-    const out = new Array(String(cipher).length).fill("");
-    order.forEach((source, i) => { out[source] = String(cipher)[i]; });
-    return out.join("");
+    const decode = source => {
+        const order = skipOrder(source.length, skip, start);
+        const out = new Array(source.length).fill("");
+        order.forEach((at, i) => { out[at] = source[i]; });
+        return out.join("");
+    };
+    return ignorePunctuation === true ? cfMapKeptChars(cipher, decode) : decode(String(cipher));
 }
 
 /* ------------------------------------------------------------ Scytale
  * Write the message in rows of `turns` letters and read down the columns.
  */
-function scytaleEncode(text, turns, filler) {
-    if (turns < 1) throw new Error("The number of turns must be at least 1.");
-    const rows = cfFillRows(text, turns, filler);
+// The page can count either the band's turns (rows) or the letters per turn
+// (columns); both resolve to the width used by the grid.
+function scytaleWidth(text, size, modeValue) {
+    const value = Math.max(1, Math.round(cfNumber(size, 3)));
+    if (String(modeValue == null ? "" : modeValue).toLowerCase().indexOf("turns") >= 0) {
+        return Math.max(1, Math.ceil(String(text).length / value));
+    }
+    return value;
+}
+function scytaleEncode(text, size, filler, modeValue, keepPunctuation) {
+    const source = keepPunctuation === false ? cfLettersOnly(text) : String(text);
+    const width = scytaleWidth(source, size, modeValue);
+    const rows = cfFillRows(source, width, filler);
     let out = "";
-    for (let c = 0; c < turns; c++) for (const row of rows) if (row[c] != null) out += row[c];
+    for (let c = 0; c < width; c++) for (const row of rows) if (row[c] != null) out += row[c];
     return out;
 }
-function scytaleDecode(cipher, turns, filler) {
-    if (turns < 1) throw new Error("The number of turns must be at least 1.");
-    const len = String(cipher).length;
-    const rows = Math.ceil(len / turns) || 1;
+function scytaleDecode(cipher, size, filler, modeValue, keepPunctuation) {
+    const source = keepPunctuation === false ? cfLettersOnly(cipher) : String(cipher);
+    const width = scytaleWidth(source, size, modeValue);
+    const len = source.length;
+    const rows = Math.ceil(len / width) || 1;
     const columns = [];
     let at = 0;
-    for (let c = 0; c < turns; c++) {
-        const size = Math.min(rows, len - at);
-        columns.push(String(cipher).substr(at, size));
-        at += size;
+    for (let c = 0; c < width; c++) {
+        const sizeAt = Math.min(rows, len - at);
+        columns.push(source.substr(at, sizeAt));
+        at += sizeAt;
     }
     let out = "";
-    for (let r = 0; r < rows; r++) for (let c = 0; c < turns; c++) out += columns[c][r] == null ? "" : columns[c][r];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < width; c++) out += columns[c][r] == null ? "" : columns[c][r];
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
     return out;
 }
@@ -260,10 +345,61 @@ function spiralPath(size, direction, corner) {
     else if (corner === "Bottom left") path = path.map(([r, c]) => [size - 1 - c, r]);
     return path;
 }
-function spiralEncode(text, direction, corner, readOrder, filler) {
-    const source = String(text);
+const SPIRAL_MODES = [
+    "Inward from top-left, clockwise", "Inward from top-left, counterclockwise",
+    "Inward from top-right, clockwise", "Inward from top-right, counterclockwise",
+    "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise",
+    "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise",
+    "Outward, start by right, clockwise", "Outward, start by right, counterclockwise",
+    "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise",
+    "Outward, start by left, counterclockwise", "Outward, start by left, clockwise",
+    "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"
+];
+function spiralMode(value) {
+    const mode = cfOption(value, SPIRAL_MODES, SPIRAL_MODES[0]);
+    const outward = /^Outward/.test(mode);
+    if (!outward) {
+        const corner = mode.indexOf("top-right") >= 0 ? "Top right"
+            : mode.indexOf("bottom-right") >= 0 ? "Bottom right"
+            : mode.indexOf("bottom-left") >= 0 ? "Bottom left" : "Top left";
+        return {outward: false, corner, direction: mode.indexOf("counterclockwise") >= 0 ? "Counter-clockwise" : "Clockwise"};
+    }
+    const match = /^Outward, start by (right|bottom|left|up), (clockwise|counterclockwise)$/.exec(mode);
+    return {outward: true, start: match[1], rotation: match[2] === "clockwise" ? "Clockwise" : "Counter-clockwise"};
+}
+// The outward spiral is the inward one walked backwards: it starts in the middle and
+// grows outwards. dCode names the first move (right/bottom/left/up) and the rotation
+// sense; reflecting and rotating the base path gives every one of the eight modes.
+function spiralOutwardPath(size, start, rotation) {
+    let path = spiralPath(size, "Clockwise", "Top left").slice().reverse();
+    if (path.length < 3) return path;
+    const vector = (a, b) => [b[0] - a[0], b[1] - a[1]];
+    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+    const baseCross = cross(vector(path[0], path[1]), vector(path[1], path[2]));
+    const baseRotation = baseCross > 0 ? "Counter-clockwise" : "Clockwise";
+    if (baseRotation !== rotation) {
+        path = path.map(([r, c]) => [r, size - 1 - c]);
+    }
+    const wanted = {right: [0, 1], bottom: [1, 0], left: [0, -1], up: [-1, 0]}[start];
+    const rotateCW = ([r, c]) => [c, size - 1 - r];
+    const rotateVectorCW = ([dr, dc]) => [dc, -dr];
+    let current = vector(path[0], path[1]);
+    for (let turn = 0; turn < 4; turn++) {
+        if (current[0] === wanted[0] && current[1] === wanted[1]) break;
+        path = path.map(rotateCW);
+        current = rotateVectorCW(current);
+    }
+    return path;
+}
+function spiralUsePath(size, modeValue) {
+    const mode = spiralMode(modeValue);
+    return mode.outward ? spiralOutwardPath(size, mode.start, mode.rotation) : spiralPath(size, mode.direction, mode.corner);
+}
+function spiralEncode(text, modeValue, readOrder, filler, punctuationValue) {
+    const lettersOnly = String(punctuationValue == null ? "" : punctuationValue).toLowerCase().indexOf("letter") >= 0;
+    const source = lettersOnly ? cfLettersOnly(text) : String(text);
     const size = Math.max(1, Math.ceil(Math.sqrt(source.length)));
-    const path = spiralPath(size, direction, corner);
+    const path = spiralUsePath(size, modeValue);
     const grid = Array.from({length: size}, () => new Array(size).fill(filler));
     path.forEach(([r, c], i) => { if (i < source.length && grid[r][c] != null) grid[r][c] = source[i]; });
     let out = "";
@@ -274,7 +410,7 @@ function spiralEncode(text, direction, corner, readOrder, filler) {
     }
     return out;
 }
-function spiralDecode(cipher, direction, corner, readOrder, filler) {
+function spiralDecode(cipher, modeValue, readOrder, filler) {
     const source = String(cipher);
     // Same square as the encoder, and never more cells than there are characters: a
     // ciphertext that is not a perfect square must not leave holes in the grid.
@@ -287,7 +423,7 @@ function spiralDecode(cipher, direction, corner, readOrder, filler) {
     } else {
         for (let c = 0; c < size; c++) for (let r = 0; r < size; r++) place(r, c);
     }
-    const path = spiralPath(size, direction, corner);
+    const path = spiralUsePath(size, modeValue);
     let out = "";
     for (const [r, c] of path) if (grid[r][c] != null) out += grid[r][c];
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
@@ -330,14 +466,16 @@ function grilleSize(mask) {
     const lines = String(mask || "").split(/[\s|/]+/).filter(Boolean);
     return lines.length;
 }
-function grilleEncode(text, mask, rotation, filler) {
+function grilleEncode(text, mask, rotation, filler, charsetValue) {
     const rotations = grilleMask(mask, rotation);
     const size = grilleSize(mask);
     const capacity = size * size;
-    if (String(text).length > capacity) {
-        throw new Error(`This ${size}x${size} grille holds ${capacity} characters, but the input has ${String(text).length}.`);
+    const digitsOnly = String(charsetValue == null ? "" : charsetValue).toLowerCase().indexOf("digits") >= 0;
+    const cleaned = digitsOnly ? String(text).replace(/[^A-Za-z0-9]/g, "") : String(text);
+    if (cleaned.length > capacity) {
+        throw new Error(`This ${size}x${size} grille holds ${capacity} characters, but the input has ${cleaned.length}.`);
     }
-    const source = String(text).padEnd(capacity, filler);
+    const source = cleaned.padEnd(capacity, filler);
     const grid = new Array(size * size).fill(filler);
     let at = 0;
     for (const holes of rotations) {
@@ -346,16 +484,22 @@ function grilleEncode(text, mask, rotation, filler) {
     }
     return grid.join("");
 }
-function grilleDecode(cipher, mask, rotation, filler) {
+function grilleDecode(cipher, mask, rotation, filler, charsetValue, stopValue) {
     const rotations = grilleMask(mask, rotation);
     const size = grilleSize(mask);
-    const source = String(cipher);
+    const digitsOnly = String(charsetValue == null ? "" : charsetValue).toLowerCase().indexOf("digits") >= 0;
+    const source = digitsOnly ? String(cipher).replace(/[^A-Za-z0-9]/g, "") : String(cipher);
+    const stopAfterLetters = String(stopValue == null ? "" : stopValue).toLowerCase().indexOf("all letters") >= 0;
     const grid = new Array(size * size).fill("");
     for (let i = 0; i < grid.length; i++) grid[i] = source[i] == null ? filler : source[i];
     let out = "";
     for (const holes of rotations) {
         const ordered = [...holes].sort((a, b) => a - b);
-        for (const idx of ordered) out += grid[idx];
+        for (const idx of ordered) {
+            if (stopAfterLetters && out.length >= source.length) break;
+            out += grid[idx];
+        }
+        if (stopAfterLetters && out.length >= source.length) break;
     }
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
     return out;

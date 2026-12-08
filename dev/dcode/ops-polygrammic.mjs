@@ -47,9 +47,12 @@ export const ops = [
         args: [
             {name: "Keyword", type: "string", value: "PLAYFAIR EXAMPLE"},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler (null letter)", type: "string", value: "X"},
+            {name: "Shift if same row", type: "option", value: ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"]},
+            {name: "Shift if same column", type: "option", value: ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"]},
+            {name: "Order of letter elsewhere", type: "option", value: ["Same row as letter 1 first", "Same column as letter 1 first"]}
         ],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), false)
+        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), false)
     },
     {
         name: "Playfair Cipher Decode",
@@ -58,9 +61,12 @@ export const ops = [
         args: [
             {name: "Keyword", type: "string", value: "PLAYFAIR EXAMPLE"},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler (null letter)", type: "string", value: "X"},
+            {name: "Shift if same row", type: "option", value: ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"]},
+            {name: "Shift if same column", type: "option", value: ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"]},
+            {name: "Order of letter elsewhere", type: "option", value: ["Same row as letter 1 first", "Same column as letter 1 first"]}
         ],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), true)
+        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), true)
     },
     {
         name: "Two-Square Cipher Encode",
@@ -71,9 +77,10 @@ export const ops = [
             {name: "Keyword 2", type: "string", value: "WORD"},
             {name: "Orientation", type: "option", value: ["Horizontal", "Vertical"]},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler", type: "string", value: "X"},
+            {name: "Bigram order", type: "option", value: ["Grid2-Grid1", "Grid1-Grid2 (variant)"]}
         ],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), false)
+        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), false)
     },
     {
         name: "Two-Square Cipher Decode",
@@ -84,9 +91,10 @@ export const ops = [
             {name: "Keyword 2", type: "string", value: "WORD"},
             {name: "Orientation", type: "option", value: ["Horizontal", "Vertical"]},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler", type: "string", value: "X"},
+            {name: "Bigram order", type: "option", value: ["Grid2-Grid1", "Grid1-Grid2 (variant)"]}
         ],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), true)
+        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), true)
     },
     {
         name: "Four-Square Cipher Encode",
@@ -98,9 +106,10 @@ export const ops = [
             {name: "Bottom left keyword", type: "string", value: "PAUL"},
             {name: "Bottom right keyword", type: "string", value: "RINGO"},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler", type: "string", value: "X"},
+            {name: "Reverse letters in bigrams", type: "boolean", value: false}
         ],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), false)
+        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, false)
     },
     {
         name: "Four-Square Cipher Decode",
@@ -112,9 +121,10 @@ export const ops = [
             {name: "Bottom left keyword", type: "string", value: "PAUL"},
             {name: "Bottom right keyword", type: "string", value: "RINGO"},
             MERGE,
-            {name: "Filler", type: "string", value: "X"}
+            {name: "Filler", type: "string", value: "X"},
+            {name: "Reverse letters in bigrams", type: "boolean", value: false}
         ],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), true)
+        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, true)
     },
     {
         name: "Hill Cipher Encode",
@@ -123,10 +133,11 @@ export const ops = [
         args: [
             {name: "Matrix", type: "string", value: "2,3,5,7"},
             {name: "Size", type: "option", value: ["2", "3"]},
-            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Alphabet", type: "option", value: ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"]},
+            {name: "Custom alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
             {name: "Filler", type: "string", value: "Z"}
         ],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), args[2], cfChar(args[3], "Z"), false)
+        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), false)
     },
     {
         name: "Hill Cipher Decode",
@@ -135,10 +146,11 @@ export const ops = [
         args: [
             {name: "Matrix", type: "string", value: "2,3,5,7"},
             {name: "Size", type: "option", value: ["2", "3"]},
-            {name: "Alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+            {name: "Alphabet", type: "option", value: ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"]},
+            {name: "Custom alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
             {name: "Filler", type: "string", value: "Z"}
         ],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), args[2], cfChar(args[3], "Z"), true)
+        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), true)
     },
     {
         name: "ADFGX Cipher Encode",
@@ -150,7 +162,7 @@ export const ops = [
             {name: "Square keyword", type: "string", value: ""},
             MERGE
         ],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", false)
+        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, false)
     },
     {
         name: "ADFGX Cipher Decode",
@@ -164,7 +176,7 @@ export const ops = [
             {name: "Square keyword", type: "string", value: ""},
             MERGE
         ],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true)
+        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, true)
     },
     {
         name: "ADFGVX Cipher Encode",
@@ -172,9 +184,10 @@ export const ops = [
         description: "ADFGVX: the same coordinate substitution over a 6x6 square holding A-Z and 0-9, with the six labels A, D, F, G, V, X, followed by a keyword transposition. dCode's default square is the alphabet followed by the digits.",
         args: [
             {name: "Transposition keyword", type: "string", value: "CODE"},
-            {name: "Square alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
+            {name: "Square alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
+            {name: "Fill last row with X", type: "boolean", value: true}
         ],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", false)
+        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, false)
     },
     {
         name: "ADFGVX Cipher Decode",
@@ -182,9 +195,10 @@ export const ops = [
         description: "ADFGVX decoder: undoes the transposition and maps the coordinate pairs back through the 6x6 square.",
         args: [
             {name: "Transposition keyword", type: "string", value: "CODE"},
-            {name: "Square alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
+            {name: "Square alphabet", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},
+            {name: "Fill last row with X", type: "boolean", value: true}
         ],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", true)
+        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, true)
     },
     {
         name: "Fractionated Morse Encode",
@@ -193,9 +207,10 @@ export const ops = [
         args: [
             {name: "Letter separator", type: "string", value: "|"},
             {name: "Word separator", type: "string", value: "||"},
-            {name: "Pad character", type: "string", value: "."}
+            {name: "Pad character", type: "string", value: "."},
+            {name: "Alphabet (27 characters)", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ."}
         ],
-        run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."))
+        run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
     },
     {
         name: "Fractionated Morse Decode",
@@ -204,9 +219,10 @@ export const ops = [
         args: [
             {name: "Letter separator", type: "string", value: "|"},
             {name: "Word separator", type: "string", value: "||"},
-            {name: "Pad character", type: "string", value: "."}
+            {name: "Pad character", type: "string", value: "."},
+            {name: "Alphabet (27 characters)", type: "string", value: "ABCDEFGHIJKLMNOPQRSTUVWXYZ."}
         ],
-        run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."))
+        run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
     },
     {
         name: "Tap Code Encode",
@@ -215,9 +231,10 @@ export const ops = [
         args: [
             {name: "Square alphabet", type: "string", value: "ABCDEFGHIJLMNOPQRSTUVWXYZ"},
             {name: "Format", type: "option", value: ["Dots", "Digits"]},
-            {name: "Separator", type: "string", value: " "}
+            {name: "Separator", type: "string", value: " "},
+            {name: "Order", type: "option", value: ["Row then Column (by default)", "Column then Row"]}
         ],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), false)
+        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), false)
     },
     {
         name: "Tap Code Decode",
@@ -226,9 +243,10 @@ export const ops = [
         args: [
             {name: "Square alphabet", type: "string", value: "ABCDEFGHIJLMNOPQRSTUVWXYZ"},
             {name: "Format", type: "option", value: ["Dots", "Digits"]},
-            {name: "Separator", type: "string", value: " "}
+            {name: "Separator", type: "string", value: " "},
+            {name: "Order", type: "option", value: ["Row then Column (by default)", "Column then Row"]}
         ],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), true)
+        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), true)
     },
     {
         name: "Polybius Square Encode",
@@ -238,9 +256,11 @@ export const ops = [
             {name: "Keyword", type: "string", value: ""},
             MERGE,
             {name: "Separator", type: "string", value: ","},
-            {name: "Coordinate base", type: "option", value: ["1", "0"]}
+            {name: "Coordinate base", type: "option", value: ["1", "0"]},
+            {name: "Remove characters not in the grid", type: "boolean", value: true},
+            {name: "Order", type: "option", value: ["Line, Column (usual)", "Column, Line (unusual)"]}
         ],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, false)
+        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), false)
     },
     {
         name: "Polybius Square Decode",
@@ -250,9 +270,11 @@ export const ops = [
             {name: "Keyword", type: "string", value: ""},
             MERGE,
             {name: "Separator", type: "string", value: ","},
-            {name: "Coordinate base", type: "option", value: ["1", "0"]}
+            {name: "Coordinate base", type: "option", value: ["1", "0"]},
+            {name: "Remove characters not in the grid", type: "boolean", value: true},
+            {name: "Order", type: "option", value: ["Line, Column (usual)", "Column, Line (unusual)"]}
         ],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, true)
+        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), true)
     },
     {
         name: "Digrafid Cipher Encode",
@@ -343,14 +365,14 @@ export const ops = [
 const MERGE_OPTS = "J>I";
 
 export const pairs = [
-    {id: "playfair", encode: "Playfair Cipher Encode", decode: "Playfair Cipher Decode", args: ["PLAYFAIR EXAMPLE", MERGE_OPTS, "X"], sample: "ATTACKATDAWN"},
-    {id: "two-square", encode: "Two-Square Cipher Encode", decode: "Two-Square Cipher Decode", args: ["KEY", "WORD", "Horizontal", MERGE_OPTS, "X"], sample: "DCODES"},
-    {id: "four-square", encode: "Four-Square Cipher Encode", decode: "Four-Square Cipher Decode", args: ["JOHN", "GEORGE", "PAUL", "RINGO", MERGE_OPTS, "X"], sample: "BEATLESX"},
-    {id: "hill", encode: "Hill Cipher Encode", decode: "Hill Cipher Decode", args: ["2,3,5,7", "2", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Z"], sample: "DCODES"},
+    {id: "playfair", encode: "Playfair Cipher Encode", decode: "Playfair Cipher Decode", args: ["PLAYFAIR EXAMPLE", MERGE_OPTS, "X", "Cell on the right →", "Cell below ↓", "Same row as letter 1 first"], sample: "ATTACKATDAWN"},
+    {id: "two-square", encode: "Two-Square Cipher Encode", decode: "Two-Square Cipher Decode", args: ["KEY", "WORD", "Horizontal", MERGE_OPTS, "X", "Grid2-Grid1"], sample: "DCODES"},
+    {id: "four-square", encode: "Four-Square Cipher Encode", decode: "Four-Square Cipher Decode", args: ["JOHN", "GEORGE", "PAUL", "RINGO", MERGE_OPTS, "X", false], sample: "BEATLESX"},
+    {id: "hill", encode: "Hill Cipher Encode", decode: "Hill Cipher Decode", args: ["2,3,5,7", "2", "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Z"], sample: "DCODES"},
     {id: "adfgx", encode: "ADFGX Cipher Encode", decode: "ADFGX Cipher Decode", args: ["CODE", "", MERGE_OPTS], sample: "ATTACKATDAWN"},
-    {id: "adfgvx", encode: "ADFGVX Cipher Encode", decode: "ADFGVX Cipher Decode", args: ["CODE", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"], sample: "ATTACKATDAWN"},
-    {id: "fractionated-morse", encode: "Fractionated Morse Encode", decode: "Fractionated Morse Decode", args: ["|", "||", "."], sample: "DCODE"},
-    {id: "polybius", encode: "Polybius Square Encode", decode: "Polybius Square Decode", args: ["", MERGE_OPTS, ",", "1"], sample: "DCODE"},
+    {id: "adfgvx", encode: "ADFGVX Cipher Encode", decode: "ADFGVX Cipher Decode", args: ["CODE", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", true], sample: "ATTACKATDAWN"},
+    {id: "fractionated-morse", encode: "Fractionated Morse Encode", decode: "Fractionated Morse Decode", args: ["|", "||", ".", "ABCDEFGHIJKLMNOPQRSTUVWXYZ."], sample: "DCODE"},
+    {id: "polybius", encode: "Polybius Square Encode", decode: "Polybius Square Decode", args: ["", MERGE_OPTS, ",", "1", true, "Line, Column (usual)"], sample: "DCODE"},
     {id: "digrafid", encode: "Digrafid Cipher Encode", decode: "Digrafid Cipher Decode", args: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "ABCDEFGHIJKLMNOPQRSTUVWXYZ#", "#"], sample: "DCODE"},
     {id: "monome-dinome", encode: "Monome-Dinome Cipher Encode", decode: "Monome-Dinome Cipher Decode", args: ["ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*", "0123456789"], sample: "DINOME"},
     {id: "jefferson", encode: "Jefferson Wheel Cipher Encode", decode: "Jefferson Wheel Cipher Decode", args: [JEFFERSON_WHEELS, "", 1]},
@@ -403,5 +425,28 @@ export const checks = [
     {name: "Jefferson Wheel Cipher Decode", input: "WWPATYZSZ", args: {Wheels: JEFFERSON_WHEELS, "Wheel order": "", "Read line": 1}, expected: "PRESIDENT"},
     // dCode's Mexican wheel examples: 5681158231 decodes to DCODE; disk 1 encodes it back.
     {name: "Mexican Army Wheel Decode", input: "5681158231", args: {"Disk positions": "01,27,53,79", "Encoding disk": "1"}, expected: "DCODE"},
-    {name: "Mexican Army Wheel Encode", input: "DCODE", args: {"Disk positions": "01,27,53,79", "Encoding disk": "1"}, expected: "0403150405"}
+    {name: "Mexican Army Wheel Encode", input: "DCODE", args: {"Disk positions": "01,27,53,79", "Encoding disk": "1"}, expected: "0403150405"},
+    // Playfair direction/rectangle arguments on the plain 5x5 square.
+    {name: "Playfair Cipher Encode", input: "AB", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Shift if same row": "Cell on the left ←"}, expected: "EA"},
+    {name: "Playfair Cipher Decode", input: "EA", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Shift if same row": "Cell on the left ←"}, expected: "AB"},
+    {name: "Playfair Cipher Encode", input: "AF", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Shift if same column": "Cell above ↑"}, expected: "VA"},
+    {name: "Playfair Cipher Decode", input: "VA", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Shift if same column": "Cell above ↑"}, expected: "AF"},
+    {name: "Playfair Cipher Encode", input: "AG", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Order of letter elsewhere": "Same column as letter 1 first"}, expected: "FB"},
+    {name: "Playfair Cipher Decode", input: "FB", args: {Keyword: "", "Merge letters": "J>I", Filler: "X", "Order of letter elsewhere": "Same column as letter 1 first"}, expected: "AG"},
+    // Two-square bigram order reverses each pair; four-square reverse does the same.
+    {name: "Two-Square Cipher Encode", input: "DCODEZ", args: {"Keyword 1": "KEY", "Keyword 2": "WORD", Orientation: "Horizontal", "Merge letters": "J>I", Filler: "X", "Bigram order": "Grid1-Grid2 (variant)"}, expected: "DCBLVA"},
+    {name: "Two-Square Cipher Decode", input: "DCBLVA", args: {"Keyword 1": "KEY", "Keyword 2": "WORD", Orientation: "Horizontal", "Merge letters": "J>I", Filler: "X", "Bigram order": "Grid1-Grid2 (variant)"}, expected: "DCODEZ"},
+    {name: "Four-Square Cipher Encode", input: "BEATLES", args: {"Top left keyword": "JOHN", "Top right keyword": "GEORGE", "Bottom left keyword": "PAUL", "Bottom right keyword": "RINGO", "Merge letters": "Z omitted", Filler: "X", "Reverse letters in bigrams": true}, expected: "CHSAFMXS"},
+    {name: "Four-Square Cipher Decode", input: "CHSAFMXS", args: {"Top left keyword": "JOHN", "Top right keyword": "GEORGE", "Bottom left keyword": "PAUL", "Bottom right keyword": "RINGO", "Merge letters": "Z omitted", Filler: "X", "Reverse letters in bigrams": true}, expected: "BEATLESX"},
+    // Hill with the 27-character A=0 alphabet: the filler Z is index 25.
+    {name: "Hill Cipher Encode", input: "DCODE", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", Filler: "Z"}, expected: "MCKKCG"},
+    {name: "Hill Cipher Decode", input: "MCKKCG", args: {Matrix: "2,3,5,7", Size: "2", Alphabet: "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", Filler: "Z"}, expected: "DCODEZ"},
+    // Fractionated Morse's alphabet replaces the A-Z table.
+    {name: "Fractionated Morse Encode", input: "S", args: {"Letter separator": "|", "Word separator": "||", "Pad character": ".", "Alphabet (27 characters)": "ZYXWVUTSRQPONMLKJIHGFEDCBA."}, expected: "Z"},
+    {name: "Fractionated Morse Decode", input: "Z", args: {"Letter separator": "|", "Word separator": "||", "Pad character": ".", "Alphabet (27 characters)": "ZYXWVUTSRQPONMLKJIHGFEDCBA."}, expected: "S"},
+    // Tap and Polybius coordinate order.
+    {name: "Tap Code Encode", input: "DCODE", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Digits", Separator: " ", Order: "Column then Row"}, expected: "41 31 43 41 51"},
+    {name: "Tap Code Decode", input: "41 31 43 41 51", args: {"Square alphabet": "ABCDEFGHIJLMNOPQRSTUVWXYZ", Format: "Digits", Separator: " ", Order: "Column then Row"}, expected: "DCODE"},
+    {name: "Polybius Square Encode", input: "DCODE", args: {Keyword: "", "Merge letters": "J>I", Separator: ",", "Coordinate base": "1", Order: "Column, Line (unusual)"}, expected: "41,31,43,41,51"},
+    {name: "Polybius Square Decode", input: "41,31,43,41,51", args: {Keyword: "", "Merge letters": "J>I", Separator: ",", "Coordinate base": "1", Order: "Column, Line (unusual)"}, expected: "DCODE"}
 ];

@@ -40,24 +40,38 @@ function pgUnpair(pairs) {
 }
 
 /* ------------------------------------------------------------ Playfair */
-function playfairShift(square, letter, rowStep, colStep) {
+var CF_PLAYFAIR_STEPS = {
+    "Cell on the right →": [0, 1],
+    "Cell on the left ←": [0, -1],
+    "Cell below ↓": [1, 0],
+    "Cell above ↑": [-1, 0]
+};
+function playfairShift(square, letter, step, decode) {
     const at = square.find(letter);
     if (!at) throw new Error(`${letter} is not in the square.`);
-    return square.at(at.row + rowStep, at.col + colStep);
+    const sign = decode ? -1 : 1;
+    return square.at(at.row + step[0] * sign, at.col + step[1] * sign);
 }
-function playfairRun(text, keyword, merge, filler, decode) {
+function playfairRun(text, keyword, merge, filler, rowShiftValue, colShiftValue, rectOrderValue, decode) {
     const square = pgSquare(keyword, merge);
     const pairs = pgPairs(text, filler, merge);
+    const rowStep = CF_PLAYFAIR_STEPS[String(rowShiftValue)] || [0, 1];
+    const colStep = CF_PLAYFAIR_STEPS[String(colShiftValue)] || [1, 0];
+    const columnFirst = String(rectOrderValue == null ? "" : rectOrderValue).toLowerCase().indexOf("same column") >= 0;
     const out = pairs.map(([a, b]) => {
         const pa = square.find(a);
         const pb = square.find(b);
-        if (pa.row === pb.row) {
-            return playfairShift(square, a, 0, decode ? -1 : 1) + playfairShift(square, b, 0, decode ? -1 : 1);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the Playfair square.`);
+        if (pa.row === pb.row) return playfairShift(square, a, rowStep, decode) + playfairShift(square, b, rowStep, decode);
+        if (pa.col === pb.col) return playfairShift(square, a, colStep, decode) + playfairShift(square, b, colStep, decode);
+        if (decode) {
+            return columnFirst
+                ? square.at(pb.row, pa.col) + square.at(pa.row, pb.col)
+                : square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
         }
-        if (pa.col === pb.col) {
-            return playfairShift(square, a, decode ? -1 : 1, 0) + playfairShift(square, b, decode ? -1 : 1, 0);
-        }
-        return square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
+        return columnFirst
+            ? square.at(pb.row, pa.col) + square.at(pa.row, pb.col)
+            : square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
     });
     return pgUnpair(out);
 }
@@ -67,25 +81,32 @@ function playfairRun(text, keyword, merge, filler, decode) {
  * square and the second letter in the second square; each ciphertext letter sits
  * in the other's row.
  */
-function twoSquareRun(text, key1, key2, direction, merge, filler, decode) {
+function twoSquareRun(text, key1, key2, direction, merge, filler, bigramValue, decode) {
     const s1 = pgSquare(key1, merge);
     const s2 = pgSquare(key2, merge);
     const pairs = pgPairs(text, filler, merge);
+    const grid1First = String(bigramValue == null ? "" : bigramValue).toLowerCase().indexOf("grid1-grid2") >= 0;
     const out = pairs.map(([a, b]) => {
         if (decode) {
-            // C1 sits in square 2, C2 in square 1; each ciphertext letter carries
-            // one coordinate of each plaintext letter.
-            const c1 = s2.find(a);
-            const c2 = s1.find(b);
+            // C1 normally sits in square 2 and C2 in square 1; the variant swaps them.
+            const c1 = (grid1First ? s1 : s2).find(a);
+            const c2 = (grid1First ? s2 : s1).find(b);
+            if (!c1 || !c2) throw new Error(`“${!c1 ? a : b}” is not in the two-square grids.`);
+            if (!grid1First) {
+                return direction === "Vertical"
+                    ? s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col)
+                    : s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col);
+            }
             return direction === "Vertical"
-                ? s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col)
-                : s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col);
+                ? s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col)
+                : s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col);
         }
         const pa = s1.find(a);
         const pb = s2.find(b);
-        return direction === "Vertical"
-            ? s2.at(pb.row, pa.col) + s1.at(pa.row, pb.col)
-            : s2.at(pa.row, pb.col) + s1.at(pb.row, pa.col);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the two-square grids.`);
+        const first = direction === "Vertical" ? s2.at(pb.row, pa.col) : s2.at(pa.row, pb.col);
+        const second = direction === "Vertical" ? s1.at(pa.row, pb.col) : s1.at(pb.row, pa.col);
+        return grid1First ? second + first : first + second;
     });
     return pgUnpair(out);
 }
@@ -94,21 +115,27 @@ function twoSquareRun(text, key1, key2, direction, merge, filler, decode) {
  * Grids: top-left and bottom-right are the plain alphabets, top-right and
  * bottom-left are keyed. A digraph (a,b) maps to (TR[ra][cb], BL[rb][ca]).
  */
-function fourSquareRun(text, keyTL, keyTR, keyBL, keyBR, merge, filler, decode) {
+function fourSquareRun(text, keyTL, keyTR, keyBL, keyBR, merge, filler, reverseValue, decode) {
     const sTL = pgSquare(keyTL, merge);
     const sTR = pgSquare(keyTR, merge);
     const sBL = pgSquare(keyBL, merge);
     const sBR = pgSquare(keyBR, merge);
     const pairs = pgPairs(text, filler, merge);
+    const reverse = reverseValue === true;
     const out = pairs.map(([a, b]) => {
+        if (decode && reverse) { const first = a; a = b; b = first; }
         if (decode) {
             const ca = sTR.find(a);
             const cb = sBL.find(b);
+            if (!ca || !cb) throw new Error(`“${!ca ? a : b}” is not in the keyed squares.`);
             return sTL.at(ca.row, cb.col) + sBR.at(cb.row, ca.col);
         }
         const pa = sTL.find(a);
         const pb = sBR.find(b);
-        return sTR.at(pa.row, pb.col) + sBL.at(pb.row, pa.col);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the plaintext squares.`);
+        const c1 = sTR.at(pa.row, pb.col);
+        const c2 = sBL.at(pb.row, pa.col);
+        return reverse ? c2 + c1 : c1 + c2;
     });
     return pgUnpair(out);
 }
@@ -149,6 +176,18 @@ function hillInverse(matrix, modulus) {
 function hillMultiply(matrix, vector, modulus) {
     return matrix.map(row => cfMod(row.reduce((sum, value, i) => sum + value * vector[i], 0), modulus));
 }
+var CF_HILL_ALPHABETS = [
+    ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+    ["Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "ZABCDEFGHIJKLMNOPQRSTUVWXY"],
+    ["Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"],
+    ["Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "_ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+];
+function hillAlphabet(optionValue, customValue) {
+    const label = String(optionValue == null ? "" : optionValue).toUpperCase();
+    for (const [name, alpha] of CF_HILL_ALPHABETS) if (label.indexOf(name.toUpperCase()) >= 0) return alpha;
+    const custom = String(customValue == null ? "" : customValue).toUpperCase();
+    return custom || CF_ALPHABET;
+}
 function hillRun(text, matrixText, size, alphabet, filler, decode) {
     const alpha = String(alphabet || CF_ALPHABET).toUpperCase();
     if (alpha.length < 2) throw new Error("The alphabet needs at least two characters.");
@@ -168,15 +207,16 @@ function hillRun(text, matrixText, size, alphabet, filler, decode) {
 /* ------------------------------------------------------------ ADFGX / ADFGVX
  * Substitution with coordinate letters, followed by a columnar transposition.
  */
-function adfgRun(text, keyword, alphabet, labels, decode) {
+function adfgRun(text, keyword, alphabet, labels, fillValue, decode) {
     const alpha = String(alphabet);
     const size = Math.round(Math.sqrt(alpha.length));
     if (size * size !== alpha.length) throw new Error("The alphabet length must be a perfect square (25 for ADFGX, 36 for ADFGVX).");
     const square = cfSquare(alpha, size);
     const key = cfKeyLetters(keyword).join("");
     if (!key) throw new Error("Provide a transposition keyword.");
+    const complete = fillValue !== false;
     if (decode) {
-        const decoded = transColumnarDecode(text, key, "X", true);
+        const decoded = transColumnarDecode(text, key, "X", complete);
         let out = "";
         for (let i = 0; i + 1 < decoded.length; i += 2) {
             const r = labels.indexOf(decoded[i]);
@@ -192,7 +232,7 @@ function adfgRun(text, keyword, alphabet, labels, decode) {
         if (!at) continue;
         coordinates += labels[at.row] + labels[at.col];
     }
-    return transColumnarEncode(coordinates, key, "X", true);
+    return transColumnarEncode(coordinates, key, "X", complete);
 }
 
 /* ------------------------------------------------------------ Fractionated Morse
@@ -205,23 +245,31 @@ function fracMorseTable() {
     for (const a of symbols) for (const b of symbols) for (const c of symbols) table.push(a + b + c);
     return table;
 }
-function fracMorseEncode(text, letterSep, wordSep, filler) {
+function fracMorseAlphabet(value) {
+    const alpha = String(value == null || value === "" ? CF_ALPHABET + "." : value).toUpperCase();
+    if (alpha.length !== 27) throw new Error("The fractionated Morse alphabet needs exactly 27 characters (A-Z plus the separator symbol).");
+    return alpha;
+}
+function fracMorseEncode(text, letterSep, wordSep, filler, alphabetValue) {
     const stream = cfToMorse(text, letterSep, wordSep);
     const padded = cfPad(stream, 3, filler);
     const table = fracMorseTable();
+    const alpha = fracMorseAlphabet(alphabetValue);
     let out = "";
     for (let i = 0; i < padded.length; i += 3) {
         const index = table.indexOf(padded.substr(i, 3));
-        out += index < 26 ? cfLetter(index) : ".";
+        out += alpha[index];
     }
     return out;
 }
-function fracMorseDecode(text, letterSep, wordSep, filler) {
+function fracMorseDecode(text, letterSep, wordSep, filler, alphabetValue) {
     const table = fracMorseTable();
+    const alpha = fracMorseAlphabet(alphabetValue);
     let stream = "";
     for (const ch of String(text).toUpperCase()) {
-        if (ch === ".") stream += filler;
-        else if (/[A-Z]/.test(ch)) stream += table[cfIndex(ch)];
+        const index = alpha.indexOf(ch);
+        if (index < 0) continue;
+        stream += index === 26 ? filler : table[index];
     }
     return cfFromMorse(stream, letterSep, wordSep);
 }
@@ -235,8 +283,9 @@ function tapGrid(alphabet) {
     if (!grid) throw new Error("The tap code alphabet must have 25 letters (one letter is merged away).");
     return grid;
 }
-function tapRun(text, alphabet, format, separator, decode) {
+function tapRun(text, alphabet, format, separator, orderValue, decode) {
     const grid = tapGrid(alphabet);
+    const columnFirst = String(orderValue == null ? "" : orderValue).trim().toLowerCase().indexOf("column") === 0;
     if (decode) {
         const source = String(text);
         let out = "";
@@ -246,7 +295,7 @@ function tapRun(text, alphabet, format, separator, decode) {
             for (const token of tokens) {
                 const runs = token.trim().split(/\s+/).map(run => run.replace(/[^.]/g, "").length).filter(Boolean);
                 for (let i = 0; i + 1 < runs.length; i += 2) {
-                    const letter = grid.at(runs[i] - 1, runs[i + 1] - 1);
+                    const letter = columnFirst ? grid.at(runs[i + 1] - 1, runs[i] - 1) : grid.at(runs[i] - 1, runs[i + 1] - 1);
                     if (letter) out += letter;
                 }
                 out += " ";
@@ -256,7 +305,9 @@ function tapRun(text, alphabet, format, separator, decode) {
         // Two digits per letter (row then column), whatever the separator.
         const digits = source.replace(/[^0-9]/g, "");
         for (let i = 0; i + 1 < digits.length; i += 2) {
-            const letter = grid.at(Number(digits[i]) - 1, Number(digits[i + 1]) - 1);
+            const letter = columnFirst
+                ? grid.at(Number(digits[i + 1]) - 1, Number(digits[i]) - 1)
+                : grid.at(Number(digits[i]) - 1, Number(digits[i + 1]) - 1);
             if (letter) out += letter;
         }
         return out;
@@ -267,34 +318,43 @@ function tapRun(text, alphabet, format, separator, decode) {
     for (const ch of String(text).toUpperCase()) {
         const at = grid.find(ch);
         if (!at) continue;
-        parts.push(format === "Dots" ? `${toDots(at.row + 1)} ${toDots(at.col + 1)}` : `${at.row + 1}${at.col + 1}`);
+        const row = columnFirst ? at.col + 1 : at.row + 1;
+        const col = columnFirst ? at.row + 1 : at.col + 1;
+        parts.push(format === "Dots" ? `${toDots(row)} ${toDots(col)}` : `${row}${col}`);
     }
     return parts.join(format === "Dots" ? sep : sep);
 }
 
 /* ------------------------------------------------------------ Polybius square */
-function polybiusRun(text, keyword, merge, separator, base, decode) {
+function polybiusRun(text, keyword, merge, separator, base, removeOthersValue, orderValue, decode) {
     const alphabet = cfMergeAlphabet(merge);
     const square = cfSquare(cfKeyedAlphabet(keyword || "", alphabet, null), 5);
     if (!square) throw new Error("Could not build the Polybius square.");
     const b = base === 0 ? 0 : 1;
     const sep = separator == null || separator === "" ? "," : separator;
+    const columnFirst = String(orderValue == null ? "" : orderValue).trim().toLowerCase().indexOf("column") === 0;
     if (decode) {
         // Coordinates are written two digits per letter ("14" = row 1, column 4),
         // so every digit is read in turn whatever the separator is.
         const digits = String(text).replace(/[^0-9]/g, "");
         let out = "";
         for (let i = 0; i + 1 < digits.length; i += 2) {
-            const letter = square.at(Number(digits[i]) - b, Number(digits[i + 1]) - b);
+            const letter = columnFirst
+                ? square.at(Number(digits[i + 1]) - b, Number(digits[i]) - b)
+                : square.at(Number(digits[i]) - b, Number(digits[i + 1]) - b);
             if (letter) out += letter;
         }
         return out;
     }
+    const keepOthers = removeOthersValue === false;
     const parts = [];
     for (const ch of String(text).toUpperCase()) {
         const at = square.find(ch);
-        if (!at) continue;
-        parts.push(`${at.row + b}${at.col + b}`);
+        if (!at) {
+            if (keepOthers) parts.push(ch);
+            continue;
+        }
+        parts.push(columnFirst ? `${at.col + b}${at.row + b}` : `${at.row + b}${at.col + b}`);
     }
     return parts.join(sep);
 }

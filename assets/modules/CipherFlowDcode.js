@@ -43,6 +43,48 @@ function cfApplyCase(source, replacement) {
     return replacement.toUpperCase();
 }
 
+// Read an alphabet argument; an empty value means the plain A-Z alphabet.
+function cfAlphabet(value, fallback) {
+    const raw = String(value == null || value === "" ? (fallback == null ? CF_ALPHABET : fallback) : value).toUpperCase();
+    const alpha = [...new Set(raw.split(""))].join("");
+    if (alpha.length < 2) throw new Error("The alphabet needs at least two characters.");
+    return alpha;
+}
+
+// Walk the text over an arbitrary alphabet: characters outside it pass through and
+// do not advance the position. The replacement gets the source case restored.
+function cfMapAlphabet(text, alphabet, fn) {
+    let out = "";
+    let pos = 0;
+    for (const ch of String(text == null ? "" : text)) {
+        const at = alphabet.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; continue; }
+        const rep = fn(at, pos);
+        out += rep == null ? ch : cfApplyCase(ch, rep);
+        pos++;
+    }
+    return out;
+}
+
+function cfAlphabetCount(text, alphabet) {
+    let n = 0;
+    for (const ch of String(text == null ? "" : text)) if (alphabet.indexOf(ch.toUpperCase()) >= 0) n++;
+    return n;
+}
+
+// Keep non-letter characters where they are and transform only the letters.
+function cfMapKeptChars(text, fn) {
+    const letters = String(text == null ? "" : text).split("").filter(ch => /[A-Za-z]/.test(ch)).join("");
+    const mapped = fn(letters);
+    let out = "";
+    let at = 0;
+    for (const ch of String(text == null ? "" : text)) {
+        if (/[A-Za-z]/.test(ch)) out += mapped[at++] == null ? ch : mapped[at - 1];
+        else out += ch;
+    }
+    return out;
+}
+
 // Walk the text, calling fn(letterIndex, letterPosition) for every letter.
 function cfMapLetters(text, fn) {
     let out = "";
@@ -297,60 +339,111 @@ function portaRun(input, args, variant, decode) {
 }
 
 /* ---------------------------------------------------------------- Beaufort family
- * Beaufort:        C = (K - P) mod 26   (reciprocal)
- * Variant Beaufort: C = (P - K) mod 26  (decode adds the key back)
+ * Beaufort classic:        C = (K - P) mod n   (reciprocal)
+ * German variant (txt-key): C = (P - K) mod n  (decode adds the key back)
+ * Vigenere classic:        C = (P + K) mod n   (decode subtracts the key)
  */
-function beaufortRun(input, args) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide a key made of letters.");
-    return cfMapLetters(input, (p, pos) => cfLetter(cfIndex(key[pos % key.length]) - p));
+function beaufortRun(input, key, alphabetValue, variantValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keys = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keys.length) throw new Error("Provide a key made of letters.");
+    if (keys.some(index => index < 0)) throw new Error("The key uses a letter that is not in the alphabet.");
+    const classic = String(variantValue == null ? "" : variantValue).toLowerCase().indexOf("classic") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const k = keys[pos % keys.length];
+        return classic ? alpha[cfMod(k - p, alpha.length)] : alpha[cfMod(decode ? p + k : p - k, alpha.length)];
+    });
 }
-function variantBeaufortRun(input, args, decode) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide a key made of letters.");
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p + cfIndex(key[pos % key.length]) : p - cfIndex(key[pos % key.length])));
+function variantBeaufortRun(input, key, alphabetValue, variantValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keys = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keys.length) throw new Error("Provide a key made of letters.");
+    if (keys.some(index => index < 0)) throw new Error("The key uses a letter that is not in the alphabet.");
+    const variant = String(variantValue == null ? "" : variantValue).toLowerCase();
+    const vigenere = variant.indexOf("vigenere") >= 0;
+    const classic = !vigenere && variant.indexOf("classic") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const k = keys[pos % keys.length];
+        if (classic) return alpha[cfMod(k - p, alpha.length)];
+        if (vigenere) return alpha[cfMod(decode ? p - k : p + k, alpha.length)];
+        return alpha[cfMod(decode ? p + k : p - k, alpha.length)];
+    });
 }
 
 /* ---------------------------------------------------------------- Gronsfeld
  * Vigenere with a numeric key: shift forward by the digit to encode.
  */
-function gronsfeldRun(input, args, decode) {
-    const digits = cfNumbers(args[0]);
+function gronsfeldRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const digits = cfNumbers(key);
     if (!digits.length) throw new Error("Provide a numeric key, for example 1234.");
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p - digits[pos % digits.length] : p + digits[pos % digits.length]));
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const d = digits[pos % digits.length];
+        return alpha[cfMod(decode ? p - d : p + d, alpha.length)];
+    });
 }
 
 /* ---------------------------------------------------------------- Autoclave (Vigenere autokey)
  * Keystream = initial key followed by the plaintext itself.
  */
-function autoclaveRun(input, args, decode) {
-    const key = cfKeyLetters(args[0]);
-    if (!key.length) throw new Error("Provide an initial key made of letters.");
-    let stream = key.slice();
-    let seen = 0;
-    return cfMapLetters(input, (p, pos) => {
+function autoclaveRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keyIndexes = cfKeyLetters(key).map(ch => alpha.indexOf(ch));
+    if (!keyIndexes.length) throw new Error("Provide an initial key made of letters.");
+    if (keyIndexes.some(index => index < 0)) throw new Error("The initial key uses a letter that is not in the alphabet.");
+    const stream = keyIndexes.slice();
+    return cfMapAlphabet(input, alpha, (p, pos) => {
         const k = stream[pos];
         if (k === undefined) throw new Error("The initial key must be shorter than the text.");
-        const shift = cfIndex(k);
-        const outIndex = decode ? p - shift : p + shift;
-        const letter = cfLetter(outIndex);
+        const letter = alpha[cfMod(decode ? p - k : p + k, alpha.length)];
         // Autokey: the keystream continues with the plaintext, not the ciphertext.
-        stream.push(decode ? letter : cfLetter(p));
-        seen++;
+        stream.push(decode ? cfMod(p - k, alpha.length) : p);
         return letter;
     });
 }
 
-/* ---------------------------------------------------------------- Trithemius / progressive Caesar
- * Shift the i-th letter by (start + i * increment).
+/* ---------------------------------------------------------------- Trithemius
+ * Shift the i-th letter by initial + i (ascending) or initial - i (descending).
  */
-function progressiveRun(input, args, decode, useStart) {
-    const inc = cfNumber(args[0], 1);
-    const start = useStart ? cfNumber(args[1], 0) : 0;
-    return cfMapLetters(input, (p, pos) => {
-        const shift = start + pos * inc;
-        return cfLetter(decode ? p - shift : p + shift);
+function trithemiusRun(input, alphabetValue, initialShift, orderValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const start = cfNumber(initialShift, 0);
+    const descending = String(orderValue == null ? "" : orderValue).toLowerCase().indexOf("desc") >= 0;
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        const shift = start + (descending ? -pos : pos);
+        return alpha[cfMod(decode ? p - shift : p + shift, alpha.length)];
     });
+}
+
+/* ---------------------------------------------------------------- Progressive Caesar
+ * The shift grows by `ratio` for every unit: character, word, or block of N
+ * characters. With "Start at 0" the first unit uses shift 0; otherwise the initial
+ * shift is used for the first unit.
+ */
+function progressiveCaesarRun(input, alphabetValue, ratio, startAtZeroValue, initialShift, stepValue, stepLengthValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const increment = cfNumber(ratio, 1);
+    const startZero = String(startAtZeroValue == null ? "" : startAtZeroValue).toLowerCase() === "yes";
+    const start = startZero ? 0 : cfNumber(initialShift, 0);
+    const step = String(stepValue == null ? "" : stepValue).toLowerCase();
+    const every = Math.max(1, Math.round(cfNumber(stepLengthValue, 1)));
+    const perWord = step.indexOf("word") >= 0;
+    const perBlock = step.indexOf("every") >= 0 || step.indexOf("/n") >= 0;
+    let out = "";
+    let pos = 0;
+    let unit = -1;
+    let inWord = false;
+    for (const ch of String(input == null ? "" : input)) {
+        const at = alpha.indexOf(ch.toUpperCase());
+        if (at < 0) { out += ch; inWord = false; continue; }
+        if (perWord) { if (!inWord) unit++; }
+        else unit = perBlock ? Math.floor(pos / every) : pos;
+        inWord = true;
+        const shift = start + unit * increment;
+        out += cfApplyCase(ch, alpha[cfMod(decode ? at - shift : at + shift, alpha.length)]);
+        pos++;
+    }
+    return out;
 }
 
 /* ---------------------------------------------------------------- Multiplicative
@@ -361,14 +454,16 @@ function modInverse(a, m) {
     for (let x = 1; x < m; x++) if ((a * x) % m === 1) return x;
     return null;
 }
-function multiplicativeRun(input, args, decode) {
-    const k = cfNumber(args[0], 5);
+function multiplicativeRun(input, key, alphabetValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const n = alpha.length;
+    const k = cfNumber(key, 5);
     if (decode) {
-        const inv = modInverse(k, 26);
-        if (inv == null) throw new Error(`The key ${k} has no inverse modulo 26, so it cannot be decoded. Use a key that is coprime with 26.`);
-        return cfMapLetters(input, p => cfLetter(p * inv));
+        const inv = modInverse(k, n);
+        if (inv == null) throw new Error(`The key ${k} has no inverse modulo ${n}, so it cannot be decoded. Use a key that is coprime with ${n}.`);
+        return cfMapAlphabet(input, alpha, p => alpha[cfMod(p * inv, n)]);
     }
-    return cfMapLetters(input, p => cfLetter(p * k));
+    return cfMapAlphabet(input, alpha, p => alpha[cfMod(p * k, n)]);
 }
 
 /* ---------------------------------------------------------------- Vigenere multiplicative
@@ -506,12 +601,22 @@ function solitaireKeystream(value, length) {
     }
     return stream;
 }
-function solitaireRun(input, args, decode) {
-    const letters = cfLetterCount(input);
-    const stream = solitaireKeystream(args[0], letters);
-    // Keystream values are 1-26 (A = 1); cfLetter takes a zero-based index, so the
-    // shift is applied directly to the letter index.
-    return cfMapLetters(input, (p, pos) => cfLetter(decode ? p - stream[pos] : p + stream[pos]));
+function solitaireRun(input, codesValue, alphabetValue, modeValue, decode) {
+    const alpha = cfAlphabet(alphabetValue);
+    const keystream = String(modeValue == null ? "" : modeValue).toLowerCase().indexOf("keystream") >= 0;
+    let stream;
+    if (keystream) {
+        stream = String(codesValue == null ? "" : codesValue).split(/[^0-9]+/).filter(Boolean).map(Number);
+        if (!stream.length) throw new Error("Give the generated keystream as numbers from 1 to 26.");
+    } else {
+        stream = solitaireKeystream(codesValue, cfAlphabetCount(input, alpha));
+    }
+    return cfMapAlphabet(input, alpha, (p, pos) => {
+        if (stream[pos] == null) throw new Error("The keystream is shorter than the message.");
+        // Keystream values are 1-26 (A = 1), applied directly to the letter index.
+        const k = stream[pos] % alpha.length;
+        return alpha[cfMod(decode ? p - k : p + k, alpha.length)];
+    });
 }
 
 /* ------------------------------------------------------------ Quagmire
@@ -762,31 +867,96 @@ function transColumnSizes(text, width, complete) {
     }
     return sizes;
 }
-function transColumnarEncode(text, key, filler, complete) {
-    const width = key.length;
-    if (!width) throw new Error("The key must have at least one character.");
-    const source = complete ? cfPad(String(text), width, filler) : String(text);
-    const rows = cfFillRows(source, width, filler);
-    return cfReadColumns(rows, cfKeyOrder(key));
+/* dCode's Mode dropdown: the message can be written by rows or by columns and read
+ * by rows or by columns. The keyword permutes the columns on both reading paths. For
+ * a full rectangle the four choices collapse to two distinct outputs, which is why
+ * the page prints only the default and the "read by rows" example.
+ */
+const COLUMNAR_MODES = [
+    "Write by rows, read by columns (by default)",
+    "Write by rows, read by rows",
+    "Write by columns, read by rows",
+    "Write by columns, read by columns"
+];
+function columnarDirection(value) {
+    const mode = cfOption(value, COLUMNAR_MODES, COLUMNAR_MODES[0]);
+    return {
+        writeColumns: mode.indexOf("Write by columns") === 0,
+        readRows: mode.indexOf("read by rows") >= 0
+    };
 }
-function transColumnarDecode(cipher, key, filler, complete) {
+function transColumnarGrid(source, width, complete, filler, writeColumns) {
+    const rows = Math.ceil(source.length / width) || 1;
+    const sizes = complete
+        ? new Array(width).fill(rows)
+        : transColumnSizes(source, width, false);
+    const grid = Array.from({length: rows}, () => new Array(width).fill(null));
+    if (writeColumns) {
+        let at = 0;
+        for (let c = 0; c < width; c++) {
+            for (let r = 0; r < sizes[c]; r++) grid[r][c] = source[at++];
+        }
+    } else {
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < width; c++) {
+                const at = r * width + c;
+                if (at < source.length) grid[r][c] = source[at];
+            }
+        }
+    }
+    return {grid, rows, sizes};
+}
+function transColumnarEncode(text, key, filler, complete, keepPunctuation, modeValue) {
     const width = key.length;
     if (!width) throw new Error("The key must have at least one character.");
-    const sizes = transColumnSizes(cipher, width, complete);
+    const {writeColumns, readRows} = columnarDirection(modeValue);
+    const plain = keepPunctuation === false ? cfLettersOnly(text) : String(text);
+    const source = complete ? cfPad(plain, width, filler) : plain;
+    const {grid, rows} = transColumnarGrid(source, width, complete, filler, writeColumns);
     const order = cfKeyOrder(key);
-    // Hand the ciphertext to the columns in the same order they were read out.
-    const columns = new Array(width).fill("");
-    let at = 0;
-    for (const col of order) {
-        columns[col] = String(cipher).slice(at, at + sizes[col]);
-        at += sizes[col];
-    }
-    const rows = Math.max(...sizes);
     let out = "";
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < width; c++) out += columns[c][r] == null ? "" : columns[c][r];
+    if (readRows) {
+        for (let r = 0; r < rows; r++) {
+            for (const c of order) if (grid[r][c] != null) out += grid[r][c];
+        }
+    } else {
+        for (const c of order) {
+            for (let r = 0; r < rows; r++) if (grid[r][c] != null) out += grid[r][c];
+        }
     }
-    // A padded rectangle carries filler at the end of the last row.
+    return out;
+}
+function transColumnarDecode(cipher, key, filler, complete, modeValue) {
+    const width = key.length;
+    if (!width) throw new Error("The key must have at least one character.");
+    const {writeColumns, readRows} = columnarDirection(modeValue);
+    const sizes = transColumnSizes(cipher, width, complete);
+    const rows = Math.max(...sizes);
+    const order = cfKeyOrder(key);
+    const grid = Array.from({length: rows}, () => new Array(width).fill(null));
+    let at = 0;
+    if (readRows) {
+        for (let r = 0; r < rows; r++) {
+            for (const c of order) {
+                if (r < sizes[c]) grid[r][c] = String(cipher)[at++];
+            }
+        }
+    } else {
+        for (const c of order) {
+            for (let r = 0; r < sizes[c]; r++) grid[r][c] = String(cipher)[at++];
+        }
+    }
+    let out = "";
+    if (writeColumns) {
+        for (let c = 0; c < width; c++) {
+            for (let r = 0; r < rows; r++) if (grid[r][c] != null) out += grid[r][c];
+        }
+    } else {
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < width; c++) if (grid[r][c] != null) out += grid[r][c];
+        }
+    }
+    // Padding is always at the end of the writing order, so trim it there.
     if (complete && filler) {
         while (out.length && out.endsWith(filler)) out = out.slice(0, -1);
     }
@@ -876,34 +1046,40 @@ function redefenceRails(text, rails) {
     }
     return buckets;
 }
-function redefenceEncode(text, key) {
+function redefenceEncode(text, key, keepPunctuation) {
     const letters = String(key).toUpperCase().split("");
     if (!letters.length) throw new Error("The key must have at least one letter.");
-    const buckets = redefenceRails(text, letters.length);
-    return cfKeyOrder(key).map(rail => buckets[rail]).join("");
+    const encode = source => {
+        const buckets = redefenceRails(source, letters.length);
+        return cfKeyOrder(key).map(rail => buckets[rail]).join("");
+    };
+    return keepPunctuation === false ? encode(cfLettersOnly(text)) : cfMapKeptChars(text, encode);
 }
-function redefenceDecode(cipher, key) {
+function redefenceDecode(cipher, key, keepPunctuation) {
     const letters = String(key).toUpperCase().split("");
     if (!letters.length) throw new Error("The key must have at least one letter.");
-    const railLengths = redefenceRails(cipher, letters.length).map(bucket => bucket.length);
-    const buckets = new Array(letters.length).fill("");
-    let at = 0;
-    for (const rail of cfKeyOrder(key)) {
-        buckets[rail] = String(cipher).slice(at, at + railLengths[rail]);
-        at += railLengths[rail];
-    }
-    const cursors = new Array(letters.length).fill(0);
-    let out = "";
-    let rail = 0;
-    let step = 1;
-    for (let i = 0; i < String(cipher).length; i++) {
-        out += buckets[rail][cursors[rail]++];
-        if (letters.length > 1) {
-            rail += step;
-            if (rail === letters.length - 1 || rail === 0) step = -step;
+    const decode = source => {
+        const railLengths = redefenceRails(source, letters.length).map(bucket => bucket.length);
+        const buckets = new Array(letters.length).fill("");
+        let at = 0;
+        for (const rail of cfKeyOrder(key)) {
+            buckets[rail] = String(source).slice(at, at + railLengths[rail]);
+            at += railLengths[rail];
         }
-    }
-    return out;
+        const cursors = new Array(letters.length).fill(0);
+        let out = "";
+        let rail = 0;
+        let step = 1;
+        for (let i = 0; i < String(source).length; i++) {
+            out += buckets[rail][cursors[rail]++];
+            if (letters.length > 1) {
+                rail += step;
+                if (rail === letters.length - 1 || rail === 0) step = -step;
+            }
+        }
+        return out;
+    };
+    return keepPunctuation === false ? decode(cfLettersOnly(cipher)) : cfMapKeptChars(cipher, decode);
 }
 
 /* ------------------------------------------------------------ Skip
@@ -927,42 +1103,56 @@ function skipOrder(length, skip, start) {
     }
     return order;
 }
-function skipEncode(text, skip, start) {
+function skipEncode(text, skip, start, ignorePunctuation) {
     if (skip < 1) throw new Error("The skip value must be at least 1.");
-    const order = skipOrder(String(text).length, skip, start);
-    return order.map(i => String(text)[i]).join("");
+    const encode = source => skipOrder(source.length, skip, start).map(i => source[i]).join("");
+    return ignorePunctuation === true ? cfMapKeptChars(text, encode) : encode(String(text));
 }
-function skipDecode(cipher, skip, start) {
+function skipDecode(cipher, skip, start, ignorePunctuation) {
     if (skip < 1) throw new Error("The skip value must be at least 1.");
-    const order = skipOrder(String(cipher).length, skip, start);
-    const out = new Array(String(cipher).length).fill("");
-    order.forEach((source, i) => { out[source] = String(cipher)[i]; });
-    return out.join("");
+    const decode = source => {
+        const order = skipOrder(source.length, skip, start);
+        const out = new Array(source.length).fill("");
+        order.forEach((at, i) => { out[at] = source[i]; });
+        return out.join("");
+    };
+    return ignorePunctuation === true ? cfMapKeptChars(cipher, decode) : decode(String(cipher));
 }
 
 /* ------------------------------------------------------------ Scytale
  * Write the message in rows of `turns` letters and read down the columns.
  */
-function scytaleEncode(text, turns, filler) {
-    if (turns < 1) throw new Error("The number of turns must be at least 1.");
-    const rows = cfFillRows(text, turns, filler);
+// The page can count either the band's turns (rows) or the letters per turn
+// (columns); both resolve to the width used by the grid.
+function scytaleWidth(text, size, modeValue) {
+    const value = Math.max(1, Math.round(cfNumber(size, 3)));
+    if (String(modeValue == null ? "" : modeValue).toLowerCase().indexOf("turns") >= 0) {
+        return Math.max(1, Math.ceil(String(text).length / value));
+    }
+    return value;
+}
+function scytaleEncode(text, size, filler, modeValue, keepPunctuation) {
+    const source = keepPunctuation === false ? cfLettersOnly(text) : String(text);
+    const width = scytaleWidth(source, size, modeValue);
+    const rows = cfFillRows(source, width, filler);
     let out = "";
-    for (let c = 0; c < turns; c++) for (const row of rows) if (row[c] != null) out += row[c];
+    for (let c = 0; c < width; c++) for (const row of rows) if (row[c] != null) out += row[c];
     return out;
 }
-function scytaleDecode(cipher, turns, filler) {
-    if (turns < 1) throw new Error("The number of turns must be at least 1.");
-    const len = String(cipher).length;
-    const rows = Math.ceil(len / turns) || 1;
+function scytaleDecode(cipher, size, filler, modeValue, keepPunctuation) {
+    const source = keepPunctuation === false ? cfLettersOnly(cipher) : String(cipher);
+    const width = scytaleWidth(source, size, modeValue);
+    const len = source.length;
+    const rows = Math.ceil(len / width) || 1;
     const columns = [];
     let at = 0;
-    for (let c = 0; c < turns; c++) {
-        const size = Math.min(rows, len - at);
-        columns.push(String(cipher).substr(at, size));
-        at += size;
+    for (let c = 0; c < width; c++) {
+        const sizeAt = Math.min(rows, len - at);
+        columns.push(source.substr(at, sizeAt));
+        at += sizeAt;
     }
     let out = "";
-    for (let r = 0; r < rows; r++) for (let c = 0; c < turns; c++) out += columns[c][r] == null ? "" : columns[c][r];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < width; c++) out += columns[c][r] == null ? "" : columns[c][r];
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
     return out;
 }
@@ -1000,10 +1190,61 @@ function spiralPath(size, direction, corner) {
     else if (corner === "Bottom left") path = path.map(([r, c]) => [size - 1 - c, r]);
     return path;
 }
-function spiralEncode(text, direction, corner, readOrder, filler) {
-    const source = String(text);
+const SPIRAL_MODES = [
+    "Inward from top-left, clockwise", "Inward from top-left, counterclockwise",
+    "Inward from top-right, clockwise", "Inward from top-right, counterclockwise",
+    "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise",
+    "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise",
+    "Outward, start by right, clockwise", "Outward, start by right, counterclockwise",
+    "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise",
+    "Outward, start by left, counterclockwise", "Outward, start by left, clockwise",
+    "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"
+];
+function spiralMode(value) {
+    const mode = cfOption(value, SPIRAL_MODES, SPIRAL_MODES[0]);
+    const outward = /^Outward/.test(mode);
+    if (!outward) {
+        const corner = mode.indexOf("top-right") >= 0 ? "Top right"
+            : mode.indexOf("bottom-right") >= 0 ? "Bottom right"
+            : mode.indexOf("bottom-left") >= 0 ? "Bottom left" : "Top left";
+        return {outward: false, corner, direction: mode.indexOf("counterclockwise") >= 0 ? "Counter-clockwise" : "Clockwise"};
+    }
+    const match = /^Outward, start by (right|bottom|left|up), (clockwise|counterclockwise)$/.exec(mode);
+    return {outward: true, start: match[1], rotation: match[2] === "clockwise" ? "Clockwise" : "Counter-clockwise"};
+}
+// The outward spiral is the inward one walked backwards: it starts in the middle and
+// grows outwards. dCode names the first move (right/bottom/left/up) and the rotation
+// sense; reflecting and rotating the base path gives every one of the eight modes.
+function spiralOutwardPath(size, start, rotation) {
+    let path = spiralPath(size, "Clockwise", "Top left").slice().reverse();
+    if (path.length < 3) return path;
+    const vector = (a, b) => [b[0] - a[0], b[1] - a[1]];
+    const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+    const baseCross = cross(vector(path[0], path[1]), vector(path[1], path[2]));
+    const baseRotation = baseCross > 0 ? "Counter-clockwise" : "Clockwise";
+    if (baseRotation !== rotation) {
+        path = path.map(([r, c]) => [r, size - 1 - c]);
+    }
+    const wanted = {right: [0, 1], bottom: [1, 0], left: [0, -1], up: [-1, 0]}[start];
+    const rotateCW = ([r, c]) => [c, size - 1 - r];
+    const rotateVectorCW = ([dr, dc]) => [dc, -dr];
+    let current = vector(path[0], path[1]);
+    for (let turn = 0; turn < 4; turn++) {
+        if (current[0] === wanted[0] && current[1] === wanted[1]) break;
+        path = path.map(rotateCW);
+        current = rotateVectorCW(current);
+    }
+    return path;
+}
+function spiralUsePath(size, modeValue) {
+    const mode = spiralMode(modeValue);
+    return mode.outward ? spiralOutwardPath(size, mode.start, mode.rotation) : spiralPath(size, mode.direction, mode.corner);
+}
+function spiralEncode(text, modeValue, readOrder, filler, punctuationValue) {
+    const lettersOnly = String(punctuationValue == null ? "" : punctuationValue).toLowerCase().indexOf("letter") >= 0;
+    const source = lettersOnly ? cfLettersOnly(text) : String(text);
     const size = Math.max(1, Math.ceil(Math.sqrt(source.length)));
-    const path = spiralPath(size, direction, corner);
+    const path = spiralUsePath(size, modeValue);
     const grid = Array.from({length: size}, () => new Array(size).fill(filler));
     path.forEach(([r, c], i) => { if (i < source.length && grid[r][c] != null) grid[r][c] = source[i]; });
     let out = "";
@@ -1014,7 +1255,7 @@ function spiralEncode(text, direction, corner, readOrder, filler) {
     }
     return out;
 }
-function spiralDecode(cipher, direction, corner, readOrder, filler) {
+function spiralDecode(cipher, modeValue, readOrder, filler) {
     const source = String(cipher);
     // Same square as the encoder, and never more cells than there are characters: a
     // ciphertext that is not a perfect square must not leave holes in the grid.
@@ -1027,7 +1268,7 @@ function spiralDecode(cipher, direction, corner, readOrder, filler) {
     } else {
         for (let c = 0; c < size; c++) for (let r = 0; r < size; r++) place(r, c);
     }
-    const path = spiralPath(size, direction, corner);
+    const path = spiralUsePath(size, modeValue);
     let out = "";
     for (const [r, c] of path) if (grid[r][c] != null) out += grid[r][c];
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
@@ -1070,14 +1311,16 @@ function grilleSize(mask) {
     const lines = String(mask || "").split(/[\s|/]+/).filter(Boolean);
     return lines.length;
 }
-function grilleEncode(text, mask, rotation, filler) {
+function grilleEncode(text, mask, rotation, filler, charsetValue) {
     const rotations = grilleMask(mask, rotation);
     const size = grilleSize(mask);
     const capacity = size * size;
-    if (String(text).length > capacity) {
-        throw new Error(`This ${size}x${size} grille holds ${capacity} characters, but the input has ${String(text).length}.`);
+    const digitsOnly = String(charsetValue == null ? "" : charsetValue).toLowerCase().indexOf("digits") >= 0;
+    const cleaned = digitsOnly ? String(text).replace(/[^A-Za-z0-9]/g, "") : String(text);
+    if (cleaned.length > capacity) {
+        throw new Error(`This ${size}x${size} grille holds ${capacity} characters, but the input has ${cleaned.length}.`);
     }
-    const source = String(text).padEnd(capacity, filler);
+    const source = cleaned.padEnd(capacity, filler);
     const grid = new Array(size * size).fill(filler);
     let at = 0;
     for (const holes of rotations) {
@@ -1086,16 +1329,22 @@ function grilleEncode(text, mask, rotation, filler) {
     }
     return grid.join("");
 }
-function grilleDecode(cipher, mask, rotation, filler) {
+function grilleDecode(cipher, mask, rotation, filler, charsetValue, stopValue) {
     const rotations = grilleMask(mask, rotation);
     const size = grilleSize(mask);
-    const source = String(cipher);
+    const digitsOnly = String(charsetValue == null ? "" : charsetValue).toLowerCase().indexOf("digits") >= 0;
+    const source = digitsOnly ? String(cipher).replace(/[^A-Za-z0-9]/g, "") : String(cipher);
+    const stopAfterLetters = String(stopValue == null ? "" : stopValue).toLowerCase().indexOf("all letters") >= 0;
     const grid = new Array(size * size).fill("");
     for (let i = 0; i < grid.length; i++) grid[i] = source[i] == null ? filler : source[i];
     let out = "";
     for (const holes of rotations) {
         const ordered = [...holes].sort((a, b) => a - b);
-        for (const idx of ordered) out += grid[idx];
+        for (const idx of ordered) {
+            if (stopAfterLetters && out.length >= source.length) break;
+            out += grid[idx];
+        }
+        if (stopAfterLetters && out.length >= source.length) break;
     }
     if (filler) while (out.endsWith(filler)) out = out.slice(0, -1);
     return out;
@@ -1258,24 +1507,38 @@ function pgUnpair(pairs) {
 }
 
 /* ------------------------------------------------------------ Playfair */
-function playfairShift(square, letter, rowStep, colStep) {
+var CF_PLAYFAIR_STEPS = {
+    "Cell on the right →": [0, 1],
+    "Cell on the left ←": [0, -1],
+    "Cell below ↓": [1, 0],
+    "Cell above ↑": [-1, 0]
+};
+function playfairShift(square, letter, step, decode) {
     const at = square.find(letter);
     if (!at) throw new Error(`${letter} is not in the square.`);
-    return square.at(at.row + rowStep, at.col + colStep);
+    const sign = decode ? -1 : 1;
+    return square.at(at.row + step[0] * sign, at.col + step[1] * sign);
 }
-function playfairRun(text, keyword, merge, filler, decode) {
+function playfairRun(text, keyword, merge, filler, rowShiftValue, colShiftValue, rectOrderValue, decode) {
     const square = pgSquare(keyword, merge);
     const pairs = pgPairs(text, filler, merge);
+    const rowStep = CF_PLAYFAIR_STEPS[String(rowShiftValue)] || [0, 1];
+    const colStep = CF_PLAYFAIR_STEPS[String(colShiftValue)] || [1, 0];
+    const columnFirst = String(rectOrderValue == null ? "" : rectOrderValue).toLowerCase().indexOf("same column") >= 0;
     const out = pairs.map(([a, b]) => {
         const pa = square.find(a);
         const pb = square.find(b);
-        if (pa.row === pb.row) {
-            return playfairShift(square, a, 0, decode ? -1 : 1) + playfairShift(square, b, 0, decode ? -1 : 1);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the Playfair square.`);
+        if (pa.row === pb.row) return playfairShift(square, a, rowStep, decode) + playfairShift(square, b, rowStep, decode);
+        if (pa.col === pb.col) return playfairShift(square, a, colStep, decode) + playfairShift(square, b, colStep, decode);
+        if (decode) {
+            return columnFirst
+                ? square.at(pb.row, pa.col) + square.at(pa.row, pb.col)
+                : square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
         }
-        if (pa.col === pb.col) {
-            return playfairShift(square, a, decode ? -1 : 1, 0) + playfairShift(square, b, decode ? -1 : 1, 0);
-        }
-        return square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
+        return columnFirst
+            ? square.at(pb.row, pa.col) + square.at(pa.row, pb.col)
+            : square.at(pa.row, pb.col) + square.at(pb.row, pa.col);
     });
     return pgUnpair(out);
 }
@@ -1285,25 +1548,32 @@ function playfairRun(text, keyword, merge, filler, decode) {
  * square and the second letter in the second square; each ciphertext letter sits
  * in the other's row.
  */
-function twoSquareRun(text, key1, key2, direction, merge, filler, decode) {
+function twoSquareRun(text, key1, key2, direction, merge, filler, bigramValue, decode) {
     const s1 = pgSquare(key1, merge);
     const s2 = pgSquare(key2, merge);
     const pairs = pgPairs(text, filler, merge);
+    const grid1First = String(bigramValue == null ? "" : bigramValue).toLowerCase().indexOf("grid1-grid2") >= 0;
     const out = pairs.map(([a, b]) => {
         if (decode) {
-            // C1 sits in square 2, C2 in square 1; each ciphertext letter carries
-            // one coordinate of each plaintext letter.
-            const c1 = s2.find(a);
-            const c2 = s1.find(b);
+            // C1 normally sits in square 2 and C2 in square 1; the variant swaps them.
+            const c1 = (grid1First ? s1 : s2).find(a);
+            const c2 = (grid1First ? s2 : s1).find(b);
+            if (!c1 || !c2) throw new Error(`“${!c1 ? a : b}” is not in the two-square grids.`);
+            if (!grid1First) {
+                return direction === "Vertical"
+                    ? s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col)
+                    : s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col);
+            }
             return direction === "Vertical"
-                ? s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col)
-                : s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col);
+                ? s1.at(c1.row, c2.col) + s2.at(c2.row, c1.col)
+                : s1.at(c2.row, c1.col) + s2.at(c1.row, c2.col);
         }
         const pa = s1.find(a);
         const pb = s2.find(b);
-        return direction === "Vertical"
-            ? s2.at(pb.row, pa.col) + s1.at(pa.row, pb.col)
-            : s2.at(pa.row, pb.col) + s1.at(pb.row, pa.col);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the two-square grids.`);
+        const first = direction === "Vertical" ? s2.at(pb.row, pa.col) : s2.at(pa.row, pb.col);
+        const second = direction === "Vertical" ? s1.at(pa.row, pb.col) : s1.at(pb.row, pa.col);
+        return grid1First ? second + first : first + second;
     });
     return pgUnpair(out);
 }
@@ -1312,21 +1582,27 @@ function twoSquareRun(text, key1, key2, direction, merge, filler, decode) {
  * Grids: top-left and bottom-right are the plain alphabets, top-right and
  * bottom-left are keyed. A digraph (a,b) maps to (TR[ra][cb], BL[rb][ca]).
  */
-function fourSquareRun(text, keyTL, keyTR, keyBL, keyBR, merge, filler, decode) {
+function fourSquareRun(text, keyTL, keyTR, keyBL, keyBR, merge, filler, reverseValue, decode) {
     const sTL = pgSquare(keyTL, merge);
     const sTR = pgSquare(keyTR, merge);
     const sBL = pgSquare(keyBL, merge);
     const sBR = pgSquare(keyBR, merge);
     const pairs = pgPairs(text, filler, merge);
+    const reverse = reverseValue === true;
     const out = pairs.map(([a, b]) => {
+        if (decode && reverse) { const first = a; a = b; b = first; }
         if (decode) {
             const ca = sTR.find(a);
             const cb = sBL.find(b);
+            if (!ca || !cb) throw new Error(`“${!ca ? a : b}” is not in the keyed squares.`);
             return sTL.at(ca.row, cb.col) + sBR.at(cb.row, ca.col);
         }
         const pa = sTL.find(a);
         const pb = sBR.find(b);
-        return sTR.at(pa.row, pb.col) + sBL.at(pb.row, pa.col);
+        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the plaintext squares.`);
+        const c1 = sTR.at(pa.row, pb.col);
+        const c2 = sBL.at(pb.row, pa.col);
+        return reverse ? c2 + c1 : c1 + c2;
     });
     return pgUnpair(out);
 }
@@ -1367,6 +1643,18 @@ function hillInverse(matrix, modulus) {
 function hillMultiply(matrix, vector, modulus) {
     return matrix.map(row => cfMod(row.reduce((sum, value, i) => sum + value * vector[i], 0), modulus));
 }
+var CF_HILL_ALPHABETS = [
+    ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+    ["Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "ZABCDEFGHIJKLMNOPQRSTUVWXY"],
+    ["Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ_"],
+    ["Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "_ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+];
+function hillAlphabet(optionValue, customValue) {
+    const label = String(optionValue == null ? "" : optionValue).toUpperCase();
+    for (const [name, alpha] of CF_HILL_ALPHABETS) if (label.indexOf(name.toUpperCase()) >= 0) return alpha;
+    const custom = String(customValue == null ? "" : customValue).toUpperCase();
+    return custom || CF_ALPHABET;
+}
 function hillRun(text, matrixText, size, alphabet, filler, decode) {
     const alpha = String(alphabet || CF_ALPHABET).toUpperCase();
     if (alpha.length < 2) throw new Error("The alphabet needs at least two characters.");
@@ -1386,15 +1674,16 @@ function hillRun(text, matrixText, size, alphabet, filler, decode) {
 /* ------------------------------------------------------------ ADFGX / ADFGVX
  * Substitution with coordinate letters, followed by a columnar transposition.
  */
-function adfgRun(text, keyword, alphabet, labels, decode) {
+function adfgRun(text, keyword, alphabet, labels, fillValue, decode) {
     const alpha = String(alphabet);
     const size = Math.round(Math.sqrt(alpha.length));
     if (size * size !== alpha.length) throw new Error("The alphabet length must be a perfect square (25 for ADFGX, 36 for ADFGVX).");
     const square = cfSquare(alpha, size);
     const key = cfKeyLetters(keyword).join("");
     if (!key) throw new Error("Provide a transposition keyword.");
+    const complete = fillValue !== false;
     if (decode) {
-        const decoded = transColumnarDecode(text, key, "X", true);
+        const decoded = transColumnarDecode(text, key, "X", complete);
         let out = "";
         for (let i = 0; i + 1 < decoded.length; i += 2) {
             const r = labels.indexOf(decoded[i]);
@@ -1410,7 +1699,7 @@ function adfgRun(text, keyword, alphabet, labels, decode) {
         if (!at) continue;
         coordinates += labels[at.row] + labels[at.col];
     }
-    return transColumnarEncode(coordinates, key, "X", true);
+    return transColumnarEncode(coordinates, key, "X", complete);
 }
 
 /* ------------------------------------------------------------ Fractionated Morse
@@ -1423,23 +1712,31 @@ function fracMorseTable() {
     for (const a of symbols) for (const b of symbols) for (const c of symbols) table.push(a + b + c);
     return table;
 }
-function fracMorseEncode(text, letterSep, wordSep, filler) {
+function fracMorseAlphabet(value) {
+    const alpha = String(value == null || value === "" ? CF_ALPHABET + "." : value).toUpperCase();
+    if (alpha.length !== 27) throw new Error("The fractionated Morse alphabet needs exactly 27 characters (A-Z plus the separator symbol).");
+    return alpha;
+}
+function fracMorseEncode(text, letterSep, wordSep, filler, alphabetValue) {
     const stream = cfToMorse(text, letterSep, wordSep);
     const padded = cfPad(stream, 3, filler);
     const table = fracMorseTable();
+    const alpha = fracMorseAlphabet(alphabetValue);
     let out = "";
     for (let i = 0; i < padded.length; i += 3) {
         const index = table.indexOf(padded.substr(i, 3));
-        out += index < 26 ? cfLetter(index) : ".";
+        out += alpha[index];
     }
     return out;
 }
-function fracMorseDecode(text, letterSep, wordSep, filler) {
+function fracMorseDecode(text, letterSep, wordSep, filler, alphabetValue) {
     const table = fracMorseTable();
+    const alpha = fracMorseAlphabet(alphabetValue);
     let stream = "";
     for (const ch of String(text).toUpperCase()) {
-        if (ch === ".") stream += filler;
-        else if (/[A-Z]/.test(ch)) stream += table[cfIndex(ch)];
+        const index = alpha.indexOf(ch);
+        if (index < 0) continue;
+        stream += index === 26 ? filler : table[index];
     }
     return cfFromMorse(stream, letterSep, wordSep);
 }
@@ -1453,8 +1750,9 @@ function tapGrid(alphabet) {
     if (!grid) throw new Error("The tap code alphabet must have 25 letters (one letter is merged away).");
     return grid;
 }
-function tapRun(text, alphabet, format, separator, decode) {
+function tapRun(text, alphabet, format, separator, orderValue, decode) {
     const grid = tapGrid(alphabet);
+    const columnFirst = String(orderValue == null ? "" : orderValue).trim().toLowerCase().indexOf("column") === 0;
     if (decode) {
         const source = String(text);
         let out = "";
@@ -1464,7 +1762,7 @@ function tapRun(text, alphabet, format, separator, decode) {
             for (const token of tokens) {
                 const runs = token.trim().split(/\s+/).map(run => run.replace(/[^.]/g, "").length).filter(Boolean);
                 for (let i = 0; i + 1 < runs.length; i += 2) {
-                    const letter = grid.at(runs[i] - 1, runs[i + 1] - 1);
+                    const letter = columnFirst ? grid.at(runs[i + 1] - 1, runs[i] - 1) : grid.at(runs[i] - 1, runs[i + 1] - 1);
                     if (letter) out += letter;
                 }
                 out += " ";
@@ -1474,7 +1772,9 @@ function tapRun(text, alphabet, format, separator, decode) {
         // Two digits per letter (row then column), whatever the separator.
         const digits = source.replace(/[^0-9]/g, "");
         for (let i = 0; i + 1 < digits.length; i += 2) {
-            const letter = grid.at(Number(digits[i]) - 1, Number(digits[i + 1]) - 1);
+            const letter = columnFirst
+                ? grid.at(Number(digits[i + 1]) - 1, Number(digits[i]) - 1)
+                : grid.at(Number(digits[i]) - 1, Number(digits[i + 1]) - 1);
             if (letter) out += letter;
         }
         return out;
@@ -1485,34 +1785,43 @@ function tapRun(text, alphabet, format, separator, decode) {
     for (const ch of String(text).toUpperCase()) {
         const at = grid.find(ch);
         if (!at) continue;
-        parts.push(format === "Dots" ? `${toDots(at.row + 1)} ${toDots(at.col + 1)}` : `${at.row + 1}${at.col + 1}`);
+        const row = columnFirst ? at.col + 1 : at.row + 1;
+        const col = columnFirst ? at.row + 1 : at.col + 1;
+        parts.push(format === "Dots" ? `${toDots(row)} ${toDots(col)}` : `${row}${col}`);
     }
     return parts.join(format === "Dots" ? sep : sep);
 }
 
 /* ------------------------------------------------------------ Polybius square */
-function polybiusRun(text, keyword, merge, separator, base, decode) {
+function polybiusRun(text, keyword, merge, separator, base, removeOthersValue, orderValue, decode) {
     const alphabet = cfMergeAlphabet(merge);
     const square = cfSquare(cfKeyedAlphabet(keyword || "", alphabet, null), 5);
     if (!square) throw new Error("Could not build the Polybius square.");
     const b = base === 0 ? 0 : 1;
     const sep = separator == null || separator === "" ? "," : separator;
+    const columnFirst = String(orderValue == null ? "" : orderValue).trim().toLowerCase().indexOf("column") === 0;
     if (decode) {
         // Coordinates are written two digits per letter ("14" = row 1, column 4),
         // so every digit is read in turn whatever the separator is.
         const digits = String(text).replace(/[^0-9]/g, "");
         let out = "";
         for (let i = 0; i + 1 < digits.length; i += 2) {
-            const letter = square.at(Number(digits[i]) - b, Number(digits[i + 1]) - b);
+            const letter = columnFirst
+                ? square.at(Number(digits[i + 1]) - b, Number(digits[i]) - b)
+                : square.at(Number(digits[i]) - b, Number(digits[i + 1]) - b);
             if (letter) out += letter;
         }
         return out;
     }
+    const keepOthers = removeOthersValue === false;
     const parts = [];
     for (const ch of String(text).toUpperCase()) {
         const at = square.find(ch);
-        if (!at) continue;
-        parts.push(`${at.row + b}${at.col + b}`);
+        if (!at) {
+            if (keepOthers) parts.push(ch);
+            continue;
+        }
+        parts.push(columnFirst ? `${at.col + b}${at.row + b}` : `${at.row + b}${at.col + b}`);
     }
     return parts.join(sep);
 }
@@ -1720,31 +2029,39 @@ function cfLettersOnly(text) {
  * dCode's Ragbaby: the keyed alphabet is fixed for the whole message, each word is
  * numbered from 1, and the letter at position j of word i is shifted by i + j.
  */
-function ragbabyRun(text, alphabet, size, decode) {
-    let alpha = String(alphabet == null ? "" : alphabet).toUpperCase().replace(/[^A-Z]/g, "");
-    if (!alpha) alpha = CF_ALPHABET;
-    let dropped = "";
-    if (String(size) === "24") {
-        // The original Ragbaby alphabet leaves out J and X.
-        dropped = "JX";
-        alpha = alpha.split("").filter(c => !dropped.includes(c)).join("");
+function ragbabyAlphabet(keyword, alphabetValue, modeValue, sizeValue) {
+    const size = String(sizeValue == null ? "" : sizeValue);
+    const width = size.indexOf("36") >= 0 ? 36 : size.indexOf("24") >= 0 ? 24 : 26;
+    const base = width === 36 ? CF_ALPHABET + "0123456789" : width === 24 ? CF_ALPHABET.replace(/[JX]/g, "") : CF_ALPHABET;
+    const keywordMode = String(modeValue == null ? "" : modeValue).toLowerCase().indexOf("keyword") >= 0;
+    if (keywordMode) {
+        const key = [...new Set(String(keyword == null ? "" : keyword).toUpperCase().replace(/[^A-Z0-9]/g, ""))].join("");
+        return {alpha: cfKeyedAlphabet(key, base, null), dropped: width === 24 ? "JX" : ""};
     }
-    if (alpha.length < 2) throw new Error("The alphabet needs at least two letters.");
-    const parts = String(text == null ? "" : text).match(/[A-Za-z]+|[^A-Za-z]+/g) || [];
-    let word = 0;
+    let alpha = String(alphabetValue == null ? "" : alphabetValue).toUpperCase().replace(width === 36 ? /[^A-Z0-9]/g : /[^A-Z]/g, "");
+    if (!alpha) alpha = base;
+    if (width === 24) alpha = alpha.split("").filter(ch => !"JX".includes(ch)).join("");
+    return {alpha: [...new Set(alpha.split(""))].join(""), dropped: width === 24 ? "JX" : ""};
+}
+function ragbabyRun(text, keyword, alphabetValue, wordOffset, letterOffset, modeValue, sizeValue, decode) {
+    const {alpha, dropped} = ragbabyAlphabet(keyword, alphabetValue, modeValue, sizeValue);
+    if (alpha.length < 2) throw new Error("The Ragbaby alphabet needs at least two characters.");
+    const wordShift = cfNumber(wordOffset, 1);
+    const letterShift = cfNumber(letterOffset, 1);
+    const parts = String(text == null ? "" : text).match(/[A-Za-z0-9]+|[^A-Za-z0-9]+/g) || [];
+    let word = -1;
     return parts.map(part => {
-        if (!/[A-Za-z]/.test(part[0])) return part;
+        if (!/[A-Za-z0-9]/.test(part[0])) return part;
         word++;
         let out = "";
         let pos = 0;
         for (const ch of part) {
             const up = ch.toUpperCase();
             if (dropped.includes(up)) continue;   // the 24-letter alphabet has no J or X
-            const idx = alpha.indexOf(up);
-            if (idx < 0) continue;
-            const shift = (word + pos) % alpha.length;
-            const next = alpha[decode ? cfMod(idx - shift, alpha.length) : cfMod(idx + shift, alpha.length)];
-            out += cfApplyCase(ch, next);
+            const at = alpha.indexOf(up);
+            if (at < 0) continue;
+            const shift = wordShift + word + letterShift * pos;
+            out += cfApplyCase(ch, alpha[decode ? cfMod(at - shift, alpha.length) : cfMod(at + shift, alpha.length)]);
             pos++;
         }
         return out;
@@ -1779,15 +2096,16 @@ function grandpreGrid(text) {
     }
     return rows;
 }
-function grandpreRun(text, gridText, separator, decode) {
+function grandpreRun(text, gridText, separator, orderValue, decode) {
     const rows = grandpreGrid(gridText);
     const labels = "1234567890";
+    const columnFirst = String(orderValue == null ? "" : orderValue).trim().toLowerCase().indexOf("column") === 0;
     if (decode) {
         const pairs = String(text == null ? "" : text).match(/[0-9]{2}/g);
         if (!pairs) throw new Error("The Grandpre decoder needs digit pairs, for example 73 09 78.");
         return pairs.map(pair => {
-            const row = labels.indexOf(pair[0]);
-            const col = labels.indexOf(pair[1]);
+            const row = labels.indexOf(columnFirst ? pair[1] : pair[0]);
+            const col = labels.indexOf(columnFirst ? pair[0] : pair[1]);
             if (row < 0 || col < 0) throw new Error(`“${pair}” is not a valid pair of grid labels.`);
             return rows[row][col];
         }).join("");
@@ -1801,7 +2119,7 @@ function grandpreRun(text, gridText, separator, decode) {
             if (col >= 0) found = [row, col];
         }
         if (!found) throw new Error(`“${ch}” is not in the Grandpre grid.`);
-        out.push(labels[found[0]] + labels[found[1]]);
+        out.push(columnFirst ? labels[found[1]] + labels[found[0]] : labels[found[0]] + labels[found[1]]);
     }
     return out.join(sep);
 }
@@ -1821,22 +2139,33 @@ function collonGrid(text) {
     }
     return rows;
 }
-function collonRun(text, gridText, n, decode) {
+function collonMode(modeValue) {
+    const label = String(modeValue == null ? "" : modeValue);
+    return {
+        rowLast: label.indexOf("Last letter of the row") >= 0,
+        colLast: label.indexOf("Last letter of the column") >= 0 || label.indexOf("Last letter of column") >= 0,
+        colEdgeFirst: label.trim().startsWith("↓") || label.trim().startsWith("↑")
+    };
+}
+function collonRun(text, gridText, n, modeValue, decode) {
     const rows = collonGrid(gridText);
     const size = Math.max(1, Math.round(cfNumber(n, 2)));
+    const mode = collonMode(modeValue);
+    const rowEdge = row => rows[row][mode.rowLast ? 4 : 0];
+    const colEdge = col => rows[mode.colLast ? 4 : 0][col];
     const letters = cfLettersOnly(text);
     if (decode) {
         const out = [];
         for (let i = 0; i < letters.length; i += size * 2) {
             const block = letters.slice(i, i + size * 2);
             const half = Math.floor(block.length / 2);
-            const rowEdges = block.slice(0, half);
-            const colEdges = block.slice(half);
+            const rowEdges = mode.colEdgeFirst ? block.slice(half) : block.slice(0, half);
+            const colEdges = mode.colEdgeFirst ? block.slice(0, half) : block.slice(half);
             for (let k = 0; k < rowEdges.length; k++) {
-                const row = rows.findIndex(letters => letters[0] === rowEdges[k]);
-                const col = rows[4].indexOf(colEdges[k]);
-                if (row < 0) throw new Error(`“${rowEdges[k]}” is not the first letter of any grid row.`);
-                if (col < 0) throw new Error(`“${colEdges[k]}” is not in the bottom row of the grid.`);
+                const row = rows.findIndex((_, r) => rowEdge(r) === rowEdges[k]);
+                const col = rows[0].split("").findIndex((_, c) => colEdge(c) === colEdges[k]);
+                if (row < 0) throw new Error(`“${rowEdges[k]}” is not an edge letter of any grid row.`);
+                if (col < 0) throw new Error(`“${colEdges[k]}” is not an edge letter of any grid column.`);
                 out.push(rows[row][col]);
             }
         }
@@ -1845,8 +2174,8 @@ function collonRun(text, gridText, n, decode) {
     let out = "";
     for (let i = 0; i < letters.length; i += size) {
         const block = letters.slice(i, i + size);
-        let top = "";
-        let bottom = "";
+        let rowGroup = "";
+        let colGroup = "";
         for (const ch of block) {
             let found = null;
             for (let row = 0; row < 5 && !found; row++) {
@@ -1854,10 +2183,10 @@ function collonRun(text, gridText, n, decode) {
                 if (col >= 0) found = [row, col];
             }
             if (!found) throw new Error(`“${ch}” is not in the Collon grid.`);
-            top += rows[found[0]][0];
-            bottom += rows[4][found[1]];
+            rowGroup += rowEdge(found[0]);
+            colGroup += colEdge(found[1]);
         }
-        out += top + bottom;
+        out += mode.colEdgeFirst ? colGroup + rowGroup : rowGroup + colGroup;
     }
     return out;
 }
@@ -1937,9 +2266,11 @@ function homoTable(text) {
     if (!table.size) throw new Error("The correspondence table is empty. Write it like A(45,96), B(37), C(05,88).");
     return table;
 }
-function homoRun(text, tableText, separator, decode) {
+function homoRun(text, tableText, separator, keepCaseValue, decode, orderValue) {
     const table = homoTable(tableText);
     const sep = separator == null ? "," : String(separator);
+    const keepCase = String(keepCaseValue == null ? "" : keepCaseValue).toLowerCase() === "yes";
+    const random = String(orderValue == null ? "" : orderValue).toLowerCase().indexOf("random") >= 0;
     if (decode) {
         const numbers = String(text == null ? "" : text).split(/[^0-9]+/).filter(Boolean);
         if (!numbers.length) throw new Error("The homophonic decoder needs numbers, for example 45,60,88.");
@@ -1952,30 +2283,112 @@ function homoRun(text, tableText, separator, decode) {
         }).join("");
     }
     const out = [];
-    for (const ch of String(text == null ? "" : text).toUpperCase()) {
-        if (!table.has(ch)) continue;
-        out.push(table.get(ch)[0]);
+    for (const ch of String(text == null ? "" : text)) {
+        const up = ch.toUpperCase();
+        if (!table.has(up)) {
+            if (keepCase) out.push(ch);
+            continue;
+        }
+        const subs = table.get(up);
+        out.push(random ? subs[Math.floor(Math.random() * subs.length)] : subs[0]);
     }
     return out.join(sep);
 }
 
 /* ------------------------------------------------------------ triliteral
  * Every symbol of the alphabet gets a three-symbol code in base 3 (A=0, B=1, C=2).
+ * Besides a custom alphabet, the six alphabets printed on dCode's page are built in:
+ * the two base-3 tables and the named Frederici, Cardan, Vigenere and Wilkins tables.
+ * Those named tables repeat a few trigrams (I/J, U/V, V/W), so decoding takes the first
+ * letter printed for a repeated code and says so in the operation description.
  */
-function triliteralRun(text, alphabet, separator, decode) {
-    const symbols = "ABC";
-    const alpha = String(alphabet == null || alphabet === "" ? CF_ALPHABET + " " : alphabet);
-    if (decode) {
-        const codes = String(text == null ? "" : text).toUpperCase().match(/[ABC]{3}/g);
-        if (!codes) throw new Error("The triliteral decoder needs groups of three A, B or C.");
-        return codes.map(code => {
-            const idx = symbols.indexOf(code[0]) * 9 + symbols.indexOf(code[1]) * 3 + symbols.indexOf(code[2]);
-            if (idx >= alpha.length) throw new Error(`“${code}” is outside the alphabet.`);
-            return alpha[idx];
-        }).join("");
+function cfTriliteralVariants() {
+    return {
+        "Base 3 (space=CCC)": "ABCDEFGHIJKLMNOPQRSTUVWXYZ ",
+        "Base 3 (space=AAA)": " ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        Frederici: "A AAB, B AAC, C ABA, D ABB, E ABC, F ACA, G ACB, H ACC, I BBA, J BBA, K BBC, L BAB, M BAA, N BAC, O BCB, P BCA, Q BCC, R CCA, S CCB, T CAC, U CAA, V CAA, W CAB, X CBC, Y CBA, Z CBB",
+        Cardan: "A AAC, B AAB, C ACA, D ACC, E ACB, F ABA, G ABC, H CAC, I ABB, J ABB, K CAB, L CAA, M CCA, N CCB, O CBA, P CBC, Q CBB, R BAA, S CCC, T BAC, U BAB, V BAB, W BAB, X BCA, Y BCC, Z BCB",
+        Vigenere: "A BBA, B BAA, C BAC, D AAA, E AAC, F AAB, G ACA, H ACC, I ACB, J ACB, K ABA, L ABC, M ABB, N CCC, O CCA, P CCB, Q CAA, R CAC, S CAB, T CBA, U CBC, V CBC, W CBC, X CBB, Y BBB, Z BCB",
+        Wilkins: "A AAA, B AAB, C AAC, D BAA, E BBA, F BBB, G BBC, H CAA, I CCA, J CCA, K CCB, L CCC, M ABA, N ABB, O ABC, P ACA, Q ACB, R ACC, S BCA, T BCB, U BCC, V BCC, W BAB, X CBA, Y CBB, Z CBC"
+    };
+}
+
+function cfTriliteralTable(variant) {
+    const raw = cfTriliteralVariants()[variant];
+    if (raw == null) return null;
+    if (variant === "Base 3 (space=CCC)" || variant === "Base 3 (space=AAA)") return {alphabet: raw};
+    const forward = new Map();
+    const reverse = new Map();
+    for (const part of raw.split(", ")) {
+        const [letter, code] = part.split(" ");
+        forward.set(letter, code);
+        if (!reverse.has(code)) reverse.set(code, letter);
     }
+    return {forward, reverse};
+}
+
+// dCode's decoder can test ABC, ACB, BAC and the other symbol assignments. Picking one
+// result means the host needs a score: common English pairs and a vowel ratio are enough
+// to separate the real order from the five wrong ones on ordinary text.
+function cfTriliteralReads(text) {
+    const s = String(text || "").toUpperCase();
+    if (!s) return -1e9;
+    let score = 0;
+    for (const pair of ["TH", "HE", "IN", "ER", "AN", "RE", "ON", "AT", "EN", "ND", "TI", "ES", "OR", "TE", "OF", "ED", "IS", "IT", "AL", "AR", "ST", "TO", "NT", "NG", "SE", "HA", "AS", "OU", "IO", "LE", "VE", "CO", "ME", "DE", "HI", "RI", "RO", "IC", "NE", "EA", "RA", "CE", "LI", "CH", "LL", "BE", "MA", "SI", "OM", "UR"]) {
+        let i = s.indexOf(pair);
+        while (i >= 0) { score += 2; i = s.indexOf(pair, i + 1); }
+    }
+    score += (s.match(/[AEIOU]/g) || []).length * 0.5;
+    score += (s.match(/ /g) || []).length * 1.5;
+    return score;
+}
+
+function cfTriliteralDecode(text, alphabet, variant, symbols, order) {
+    const table = cfTriliteralTable(variant);
+    const alpha = table?.alphabet ?? String(alphabet == null || alphabet === "" ? CF_ALPHABET + " " : alphabet);
+    const pattern = new RegExp(`[${symbols}]{3}`, "g");
+    const codes = String(text == null ? "" : text).toUpperCase().match(pattern);
+    if (!codes) throw new Error(`The triliteral decoder needs groups of three ${symbols.split("").join(", ")} characters.`);
+    return codes.map(code => {
+        const canonical = [...code].map(ch => "ABC"[order.indexOf("ABC"[symbols.indexOf(ch)])]).join("");
+        if (table?.reverse) return table.reverse.get(canonical) || "?";
+        const idx = [...canonical].reduce((n, ch) => n * 3 + "ABC".indexOf(ch), 0);
+        if (idx >= alpha.length) throw new Error(`“${code}” is outside the alphabet.`);
+        return alpha[idx];
+    }).join("");
+}
+
+function triliteralRun(text, alphabet, separator, decode, variant, charset, permutations) {
+    const symbols = charset === "1,2,3" ? "123" : charset === "0,1,2" ? "012" : "ABC";
+    const chosen = String(variant == null || variant === "" ? "Custom (Alphabet below)" : variant);
+    if (decode) {
+        const variants = chosen === "Automatic detection"
+            ? ["Base 3 (space=CCC)", "Base 3 (space=AAA)", "Frederici", "Cardan", "Vigenere", "Wilkins"]
+            : [chosen];
+        const orders = permutations || chosen === "Automatic detection"
+            ? ["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"]
+            : ["ABC"];
+        let best = null;
+        let bestScore = -1e9;
+        for (const v of variants) {
+            for (const order of orders) {
+                const out = cfTriliteralDecode(text, alphabet, v, symbols, order);
+                const score = cfTriliteralReads(out);
+                if (score > bestScore) { bestScore = score; best = out; }
+            }
+        }
+        return best == null ? "" : best;
+    }
+    const table = cfTriliteralTable(chosen);
+    const alpha = table?.alphabet ?? String(alphabet == null || alphabet === "" ? CF_ALPHABET + " " : alphabet);
     let out = [];
     for (const ch of String(text == null ? "" : text).toUpperCase()) {
+        if (table?.forward) {
+            const code = table.forward.get(ch);
+            if (!code) continue;
+            out.push([...code].map(c => symbols["ABC".indexOf(c)]).join(""));
+            continue;
+        }
         const idx = alpha.indexOf(ch);
         if (idx < 0) throw new Error(`“${ch}” is not in the triliteral alphabet.`);
         out.push(symbols[Math.floor(idx / 9)] + symbols[Math.floor(idx / 3) % 3] + symbols[idx % 3]);
@@ -2097,17 +2510,59 @@ function ubchiRun(text, key, nullCount, nullLetter, decode) {
     return transColumnarEncode(padded, keyText, "", false);
 }
 
-/* ------------------------------------------------------------ route (serpentine columns)
- * The text fills the rows of the grid and is then read down the columns, alternating
- * direction. Empty cells of the last row take the filler.
+/* ------------------------------------------------------------ route (grid writing/reading)
+ * The text fills the grid along horizontal or vertical lines from the top-left, then
+ * the ciphertext follows one of dCode's sixteen reading paths: horizontal/vertical,
+ * straight lines or a serpentine route, starting at any corner. The default keeps the
+ * original recreation's serpentine-column read.
  */
+const ROUTE_READING_MODES = [
+    "Horizontal Route from top-left", "Horizontal Lines from top-left",
+    "Vertical Route from top-left", "Vertical Lines from top-left",
+    "Horizontal Route from top-right", "Horizontal Lines from top-right",
+    "Vertical Route from top-right", "Vertical Lines from top-right",
+    "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right",
+    "Vertical Route from bottom-right", "Vertical Lines from bottom-right",
+    "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left",
+    "Vertical Route from bottom-left", "Vertical Lines from bottom-left"
+];
+function routeCellPath(width, height, mode) {
+    const match = /^(Horizontal|Vertical) (Route|Lines) from (top|bottom)-(left|right)$/.exec(String(mode == null ? "" : mode));
+    const horizontal = match ? match[1] === "Horizontal" : false;
+    const route = match ? match[2] === "Route" : true;
+    const fromBottom = match ? match[3] === "bottom" : false;
+    const fromRight = match ? match[4] === "right" : false;
+    const cells = [];
+    if (horizontal) {
+        for (let i = 0; i < height; i++) {
+            const row = fromBottom ? height - 1 - i : i;
+            const reverse = route ? fromRight !== (i % 2 === 1) : fromRight;
+            for (let j = 0; j < width; j++) cells.push([row, reverse ? width - 1 - j : j]);
+        }
+    } else {
+        for (let i = 0; i < width; i++) {
+            const col = fromRight ? width - 1 - i : i;
+            const reverse = route ? fromBottom !== (i % 2 === 1) : fromBottom;
+            for (let j = 0; j < height; j++) cells.push([reverse ? height - 1 - j : j, col]);
+        }
+    }
+    return cells;
+}
+function routeWritePath(width, height, mode) {
+    // The encoder offers two writing directions, both starting at the top-left.
+    const vertical = String(mode == null ? "" : mode).toLowerCase().indexOf("vertical") >= 0;
+    const cells = [];
+    if (vertical) for (let c = 0; c < width; c++) for (let r = 0; r < height; r++) cells.push([r, c]);
+    else for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) cells.push([r, c]);
+    return cells;
+}
 function routeGridSize(text, columns, rows) {
     const width = Math.max(1, Math.round(cfNumber(columns, 4)));
     const height = Math.round(cfNumber(rows, 0));
     const fit = Math.max(1, Math.ceil(String(text).length / width));
     return {width, height: height > 0 ? Math.max(height, fit) : fit};
 }
-function routeRun(text, columns, rows, filler, decode) {
+function routeRun(text, columns, rows, filler, writingValue, readingValue, decode) {
     const source = String(text == null ? "" : text);
     const fill = String(filler == null || filler === "" ? "." : filler);
     const {width, height} = routeGridSize(decode ? "" : source, columns, rows);
@@ -2116,54 +2571,52 @@ function routeRun(text, columns, rows, filler, decode) {
     if (decode && source.length !== cells) {
         throw new Error(`The ciphertext has ${source.length} characters but the ${width}x${height} grid holds ${cells}.`);
     }
+    const writePath = routeWritePath(width, height, writingValue);
+    const readPath = routeCellPath(width, height, readingValue);
+    const grid = Array.from({length: height}, () => new Array(width).fill(fill));
     if (decode) {
-        const grid = Array.from({length: height}, () => new Array(width).fill(fill));
-        let at = 0;
-        for (let col = 0; col < width; col++) {
-            const down = col % 2 === 0;
-            for (let step = 0; step < height; step++) {
-                const row = down ? step : height - 1 - step;
-                grid[row][col] = source[at++];
-            }
-        }
-        return grid.map(row => row.join("")).join("");
+        readPath.forEach(([r, c], i) => { grid[r][c] = source[i]; });
+        return writePath.map(([r, c]) => grid[r][c]).join("");
     }
     const padded = source + new Array(Math.max(0, cells - source.length)).fill(fill).join("");
-    const grid = cfChunks(padded, width);
-    let out = "";
-    for (let col = 0; col < width; col++) {
-        const down = col % 2 === 0;
-        for (let step = 0; step < height; step++) {
-            const row = down ? step : height - 1 - step;
-            out += grid[row][col];
-        }
-    }
-    return out;
+    writePath.forEach(([r, c], i) => { grid[r][c] = padded[i]; });
+    return readPath.map(([r, c]) => grid[r][c]).join("");
 }
 
 /* ------------------------------------------------------------ three-square
- * Two keyed squares for the plaintext and one in the middle: the first plaintext
- * letter gives a column of the first square, the second gives a row of the second,
- * and the middle square holds the ciphertext pairs.
+ * Two keyed squares for the plaintext and one in the middle. The bigram order says
+ * which square holds the first and second plaintext letters; the trigram order says
+ * in which positions of the three-letter output the grid 1, 2 and 3 letters go.
+ * Grid 1 contributes a letter from the first letter's column, grid 3 the intersection
+ * of the first letter's row and the second letter's column, and grid 2 a letter from
+ * the second letter's row. The page picks those two free letters at random; this
+ * recreation takes the first of each column/row so the output is reproducible.
  */
-function threeSquareRun(text, key1, key2, key3, merge, filler, decode) {
+function threeSquareRun(text, key1, key2, key3, merge, filler, decode, trigramOrderValue, bigramOrderValue) {
     const s1 = pgSquare(key1, merge);
     const s2 = pgSquare(key2, merge);
     const s3 = pgSquare(key3, merge);
     const fill = cfChar(filler, "X");
+    const trigramOrder = String(cfOption(trigramOrderValue, ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)")).replace(/[^0-9]/g, "");
+    const bigramOrder = String(cfOption(bigramOrderValue, ["1,2 (by default)", "2,1"], "1,2 (by default)")).replace(/[^0-9]/g, "");
+    const swapped = bigramOrder === "21";
     const letters = cfLettersOnly(text).split("").filter(ch => ch !== String(merge || "J>I").toUpperCase().split(">")[0]);
     if (decode) {
         let out = "";
         for (let i = 0; i + 2 < letters.length + 1; i += 3) {
-            const c1 = letters[i];
-            const c2 = letters[i + 1];
-            const c3 = letters[i + 2];
-            if (c2 == null || c3 == null) throw new Error("A three-square ciphertext comes in groups of three letters.");
-            const mid = s3.find(c2);
-            const first = s1.find(c1);
-            const last = s2.find(c3);
-            if (!first || !mid || !last) throw new Error(`“${c1}${c2}${c3}” contains a letter that is not in the squares.`);
-            out += s1.at(mid.row, first.col) + s2.at(last.row, mid.col);
+            const triple = [letters[i], letters[i + 1], letters[i + 2]];
+            if (triple[1] == null || triple[2] == null) throw new Error("A three-square ciphertext comes in groups of three letters.");
+            const byGrid = {};
+            trigramOrder.split("").forEach((grid, at) => { byGrid[Number(grid)] = triple[at]; });
+            const in1 = s1.find(byGrid[1]);
+            const in2 = s2.find(byGrid[2]);
+            const mid = s3.find(byGrid[3]);
+            if (!in1 || !in2 || !mid) throw new Error(`“${triple.join("")}” contains a letter that is not in the squares.`);
+            // Default 1-2: grid 1 holds the first letter and grid 2 the second.
+            // Swapped 2-1: grid 2 holds the first and grid 1 the second, so the
+            // intersection is built from the second letter's row and the first's column.
+            if (swapped) out += s2.at(in2.row, mid.col) + s1.at(mid.row, in1.col);
+            else out += s1.at(mid.row, in1.col) + s2.at(in2.row, mid.col);
         }
         return out;
     }
@@ -2174,14 +2627,16 @@ function threeSquareRun(text, key1, key2, key3, merge, filler, decode) {
     for (let i = 0; i < stream.length; i += 2) {
         const a = stream[i];
         const b = stream[i + 1];
-        const pa = s1.find(a);
-        const pb = s2.find(b);
-        if (!pa || !pb) throw new Error(`“${!pa ? a : b}” is not in the plaintext squares.`);
-        const middle = s3.at(pa.row, pb.col);
-        // The first ciphertext letter only has to share the column of the first
-        // plaintext letter and the third only the row of the second; the first
-        // letter of that column and of that row keep the output reproducible.
-        out.push(s1.at(0, pa.col) + middle + s2.at(pb.row, 0));
+        const in1 = swapped ? s2.find(a) : s1.find(a);
+        const in2 = swapped ? s1.find(b) : s2.find(b);
+        if (!in1 || !in2) throw new Error(`“${!in1 ? a : b}” is not in the plaintext squares.`);
+        const middle = swapped ? s3.at(in2.row, in1.col) : s3.at(in1.row, in2.col);
+        const byGrid = {
+            1: s1.at(0, swapped ? in2.col : in1.col),
+            2: s2.at(swapped ? in1.row : in2.row, 0),
+            3: middle
+        };
+        out.push(trigramOrder.split("").map(grid => byGrid[Number(grid)]).join(""));
     }
     return out.join("");
 }
@@ -2198,6 +2653,11 @@ function trifidCube(alphabet) {
     }
     return alpha;
 }
+function trifidAlphabet(methodValue, keyword, alphabetValue) {
+    const method = cfOption(methodValue, ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids");
+    if (method.indexOf("Keyword") >= 0) return cfKeyedAlphabet(keyword, CF_ALPHABET + "_");
+    return trifidCube(alphabetValue);
+}
 function trifidFromTriple(alpha, triple) {
     const idx = triple[0] * 9 + triple[1] * 3 + triple[2];
     return alpha[idx];
@@ -2207,12 +2667,13 @@ function trifidCoordinates(alpha, ch) {
     if (idx < 0) throw new Error(`“${ch}” is not in the trifid alphabet.`);
     return [Math.floor(idx / 9), Math.floor(idx / 3) % 3, idx % 3];
 }
-function trifidRun(text, period, alphabet, decode) {
-    const alpha = trifidCube(alphabet);
+function trifidRun(text, period, alphabet, decode, methodValue, keyword, showTrigrams) {
+    const alpha = trifidAlphabet(methodValue, keyword, alphabet);
     const size = Math.max(1, Math.round(cfNumber(period, 5)));
     const letters = String(text == null ? "" : text).toUpperCase().split("").filter(ch => alpha.includes(ch));
     if (!letters.length) return "";
     let out = "";
+    const numeric = [];
     for (let i = 0; i < letters.length; i += size) {
         const group = letters.slice(i, i + size);
         const n = group.length;
@@ -2234,9 +2695,10 @@ function trifidRun(text, period, alphabet, decode) {
             const flat = rows[0].concat(rows[1], rows[2]).join("");
             rebuilt = cfChunks(flat, 3).map(digits => String(digits).split("").map(Number));
         }
+        if (!decode) for (const triple of rebuilt) numeric.push(triple.map(digit => digit + 1).join(""));
         out += rebuilt.map(triple => trifidFromTriple(alpha, triple)).join("");
     }
-    return out;
+    return !decode && showTrigrams === true ? out + "\n" + numeric.join(" ") : out;
 }
 
 /* ------------------------------------------------------------ Pollux
@@ -2248,16 +2710,18 @@ var CF_POLLUX_POOLS = {
     "Alphanumeric pools": {dot: "0378AEFMOPQXYZ", dash: "145BCGJNRTW", space: "269DHIKLSUV"},
     "Numeric pools": {dot: "047", dash: "158", space: "2369"}
 };
-function polluxRun(text, poolName, decode) {
+function polluxRun(text, poolName, dashValue, dotValue, spaceValue, decode) {
     const pools = CF_POLLUX_POOLS[poolName] || CF_POLLUX_POOLS["Alphanumeric pools"];
+    const pick = (value, fallback) => String(value == null ? "" : value)[0] || fallback;
+    const dash = pick(dashValue, pools.dash[0]);
+    const dot = pick(dotValue, pools.dot[0]);
+    const space = pick(spaceValue, pools.space[0]);
     if (decode) {
         let morse = "";
         for (const ch of String(text == null ? "" : text)) {
-            const up = ch.toUpperCase();
-            if (pools.dot.includes(up)) morse += ".";
-            else if (pools.dash.includes(up)) morse += "-";
-            else if (pools.space.includes(up)) morse += " ";
-            else if (/\s/.test(ch)) morse += " ";
+            if (ch === dot) morse += ".";
+            else if (ch === dash) morse += "-";
+            else if (ch === space) morse += " ";
         }
         return cfFromMorse(morse, " ", "  ");
     }
@@ -2266,9 +2730,9 @@ function polluxRun(text, poolName, decode) {
     const morse = cfToMorse(source, " ", "  ");
     let out = "";
     for (const ch of morse) {
-        if (ch === ".") out += pools.dot[0];
-        else if (ch === "-") out += pools.dash[0];
-        else out += pools.space[0];
+        if (ch === ".") out += dot;
+        else if (ch === "-") out += dash;
+        else out += space;
     }
     return out;
 }
@@ -2277,14 +2741,65 @@ function polluxRun(text, poolName, decode) {
  * Codes 0-127 are shifted circularly; anything above the ASCII range is passed
  * through untouched so Unicode text survives an ASCII-only operation.
  */
-function asciiShiftRun(input, shift, decode) {
-    const n = Math.floor(shift) || 0;
+function asciiShiftText(text, shift) {
     let out = "";
-    for (const ch of String(input == null ? "" : input)) {
+    for (const ch of String(text == null ? "" : text)) {
         const code = ch.codePointAt(0);
-        out += code > 127 ? ch : String.fromCharCode(cfMod(code + (decode ? -n : n), 128));
+        out += code > 127 ? ch : String.fromCharCode(cfMod(code + shift, 128));
     }
     return out;
+}
+function asciiFormatCode(code, formatValue) {
+    if (formatValue.indexOf("hex") >= 0) return code.toString(16).toUpperCase().padStart(2, "0");
+    if (formatValue.indexOf("octal") >= 0) return code.toString(8).padStart(3, "0");
+    if (formatValue.indexOf("binary") >= 0) return code.toString(2).padStart(8, "0");
+    return String(code);
+}
+function asciiCodes(text, formatValue) {
+    const base = formatValue.indexOf("hex") >= 0 ? 16 : formatValue.indexOf("octal") >= 0 ? 8 : formatValue.indexOf("binary") >= 0 ? 2 : 10;
+    const pattern = base === 16 ? /[0-9A-Fa-f]+/g : base === 8 ? /[0-7]+/g : base === 2 ? /[01]+/g : /[0-9]+/g;
+    const tokens = String(text).match(pattern) || [];
+    if (!tokens.length) throw new Error("The chosen ASCII format produced no numbers to decode.");
+    return tokens.map(token => parseInt(token, base));
+}
+function asciiShiftRun(input, shift, modeValue, charKey, formatValue, decode) {
+    const text = String(input == null ? "" : input);
+    const mode = String(modeValue == null ? "" : modeValue).toLowerCase();
+    const format = String(formatValue == null ? "" : formatValue).toLowerCase();
+    if (mode.indexOf("try all") >= 0) {
+        const lines = [];
+        for (let n = 1; n < 128; n++) {
+            const candidate = asciiShiftText(text, decode ? -n : n);
+            const printable = [...candidate].every(ch => {
+                const code = ch.codePointAt(0);
+                return code >= 32 && code <= 126;
+            });
+            if (printable) lines.push(`Shift ${n}: ${candidate}`);
+        }
+        return lines.join("\n");
+    }
+    let n;
+    if (mode.indexOf("character") >= 0) {
+        const keyChar = String(charKey == null ? "" : charKey);
+        if (!keyChar.length) throw new Error("Give a character to use as the shift key.");
+        n = keyChar.codePointAt(0);
+    } else {
+        n = Math.floor(cfNumber(shift, 1)) || 0;
+    }
+    const formatted = ["hex", "decimal", "octal", "binary", "integer"].some(name => format.indexOf(name) >= 0);
+    if (formatted) {
+        if (decode) {
+            const codes = asciiCodes(text, format).map(code => cfMod(code - n, 128));
+            return codes.map(code => String.fromCharCode(code)).join("");
+        }
+        const codes = [...text].map(ch => {
+            const code = ch.codePointAt(0);
+            if (code > 127) throw new Error("Numeric ASCII formats only accept characters in the 0-127 range.");
+            return cfMod(code + n, 128);
+        });
+        return codes.map(code => asciiFormatCode(code, format)).join(" ");
+    }
+    return asciiShiftText(text, decode ? -n : n);
 }
 
 /* ------------------------------------------------------------ K6 / K7 codes
@@ -2343,10 +2858,54 @@ const AVE_MARIA_REVERSE = new Map();
 for (const letter of Object.keys(AVE_MARIA_WORDS)) {
     for (const word of AVE_MARIA_WORDS[letter]) AVE_MARIA_REVERSE.set(word, letter);
 }
-function aveMariaRun(input, separator, decode) {
+// The French variant printed on the same dCode page: one phrase per letter (J folds
+// to I and V/W to U, as in the Latin table).
+const AVE_MARIA_FRENCH = {
+    A: "dans les cieux", B: "à tout jamais", C: "dans un monde sans fin", D: "en une infinité",
+    E: "à perpétuité", F: "sempiternel", G: "durable", H: "sans cesse",
+    I: "irrévocablement", J: "irrévocablement", K: "éternellement", L: "dans la gloire",
+    M: "dans la lumière", N: "en paradis", O: "pour toujours", P: "dans la divinité",
+    Q: "dans la déité", R: "dans la félicité", S: "dans son règne", T: "dans son royaume",
+    U: "dans la béatitude", V: "dans la béatitude", W: "dans la béatitude",
+    X: "dans la magnificence", Y: "au trône", Z: "pour l'éternité"
+};
+const AVE_MARIA_FRENCH_ENTRIES = Object.entries(AVE_MARIA_FRENCH)
+    .map(([letter, phrase]) => ({letter, words: phrase.split(" ")}))
+    .sort((a, b) => b.words.length - a.words.length);
+function aveMariaFrenchDecode(text) {
+    const clean = String(text == null ? "" : text).toLowerCase()
+        .replace(/[’]/g, "'")
+        .replace(/[^a-z\u00C0-\u00FF' ]+/g, " ")
+        .replace(/\s+/g, " ").trim();
+    if (!clean) return "";
+    const tokens = clean.split(" ");
+    let out = "";
+    let at = 0;
+    while (at < tokens.length) {
+        let matched = null;
+        for (const entry of AVE_MARIA_FRENCH_ENTRIES) {
+            if (at + entry.words.length > tokens.length) continue;
+            if (entry.words.every((word, k) => tokens[at + k] === word)) { matched = entry; break; }
+        }
+        if (matched) { out += matched.letter; at += matched.words.length; }
+        else at++;
+    }
+    return out;
+}
+function aveMariaRun(input, separator, variantValue, decode) {
     const text = String(input == null ? "" : input);
+    const sep = String(separator == null ? " " : separator);
+    const variant = cfOption(variantValue, ["Latin (original)", "French"], "Latin (original)");
+    if (variant === "French") {
+        if (decode) return aveMariaFrenchDecode(text);
+        const phrases = [];
+        for (const raw of text.toUpperCase()) {
+            const letter = raw === "J" ? "I" : raw === "V" || raw === "W" ? "U" : raw;
+            if (AVE_MARIA_FRENCH[letter]) phrases.push(AVE_MARIA_FRENCH[letter]);
+        }
+        return phrases.join(sep);
+    }
     if (!decode) {
-        const sep = String(separator == null ? " " : separator);
         const words = [];
         for (const raw of text.toUpperCase()) {
             const letter = raw === "J" ? "I" : raw === "V" || raw === "W" ? "U" : raw;
@@ -2394,17 +2953,29 @@ function base100Run(input, decode) {
 const KEYBOARD_LAYOUTS = {
     QWERTY: "qwertyuiopasdfghjklzxcvbnm",
     QWERTZ: "qwertzuiopasdfghjklyxcvbnm",
-    AZERTY: "azertyuiopqsdfghjklmwxcvbn"
+    AZERTY: "azertyuiopqsdfghjklmwxcvbn",
+    DVORAK: "pyfgcrlaoeuidhtnsqjkxbmwvz",
+    BEPO: "bépovdljzwauiectsrnmçêàyxkqghf",
+    "ABC…XYZ (Alphabet)": "abcdefghijklmnopqrstuvwxyz"
 };
 const KEYBOARD_ROWS = {
     QWERTY: ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"],
     QWERTZ: ["1234567890", "qwertzuiop", "asdfghjkl", "yxcvbnm"],
-    AZERTY: ["1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn"]
+    AZERTY: ["1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn"],
+    DVORAK: ["1234567890", "pyfgcrl", "aoeuidhtns", "qjkxbmwvz"],
+    Colemak: ["1234567890", "qwfpgjluy", "arstdhneio", "zxcvbkm"]
 };
 function keyboardChangeRun(input, fromValue, toValue, decode) {
-    const names = Object.keys(KEYBOARD_LAYOUTS);
+    const names = Object.keys(KEYBOARD_LAYOUTS).concat(["Case change (abc⇆ABC)"]);
     const fromName = cfOption(fromValue, names, "QWERTY");
     const toName = cfOption(toValue, names, "AZERTY");
+    if (fromName.indexOf("Case change") >= 0 || toName.indexOf("Case change") >= 0) {
+        let swapped = "";
+        for (const ch of String(input == null ? "" : input)) {
+            swapped += ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase();
+        }
+        return swapped;
+    }
     const source = KEYBOARD_LAYOUTS[decode ? toName : fromName];
     const target = KEYBOARD_LAYOUTS[decode ? fromName : toName];
     let out = "";
@@ -2412,24 +2983,62 @@ function keyboardChangeRun(input, fromValue, toValue, decode) {
         const at = source.indexOf(ch.toLowerCase());
         if (at < 0) { out += ch; continue; }
         const mapped = target[at];
-        out += /[A-Z]/.test(ch) ? mapped.toUpperCase() : mapped;
+        if (mapped == null) { out += ch; continue; }
+        out += ch !== ch.toLowerCase() ? mapped.toUpperCase() : mapped;
     }
     return out;
 }
 
 /* ------------------------------------------------------------ Keyboard shift
- * Moves to the neighbouring key in the layout's physical rows. Left/right stay
- * in the row (wrapping when asked); up/down keep the character index in the row
- * above or below, and leave a character alone when that row is too short.
+ * Moves to the neighbouring key in the layout's physical rows. Left/right stay in
+ * the row (wrapping when asked); up/down keep the character index in the row above
+ * or below, and leave a character alone when that row is too short. Besides the four
+ * fixed directions, dCode offers alternating pairs, directions that rotate a quarter
+ * turn after every character, and a step of one to five keys.
  */
-function keyboardShiftRun(input, layoutValue, directionValue, wrapValue, decode) {
+const KEYBOARD_SHIFT_DIRECTIONS = [
+    "Right →", "Left ←", "Up ↑", "Bottom ↓",
+    "Alternately Right then Left →,←", "Alternately Left then Right ←,→",
+    "Alternately Up then Down ↑↓", "Alternately Down then Up ↓↑",
+    "Right + Clockwise rotation →↻", "Left + Clockwise rotation ←↻",
+    "Up + Clockwise rotation ↑↻", "Bottom + Clockwise rotation ↓↻",
+    "Right + Anti-Clockwise rotation →↺", "Left + Anti-Clockwise rotation ←↺",
+    "Up + Anti-Clockwise rotation ↑↺", "Bottom + Anti-Clockwise rotation ↓↺"
+];
+function keyboardShiftMode(value) {
+    const v = String(value == null ? "" : value);
+    // The first version of the node used the short names; keep saved graphs working.
+    const aliases = {Right: "Right →", Left: "Left ←", Up: "Up ↑", Down: "Bottom ↓"};
+    if (aliases[v]) return aliases[v];
+    return cfOption(v, KEYBOARD_SHIFT_DIRECTIONS, "Right →");
+}
+function keyboardShiftAt(mode, index) {
+    if (mode.indexOf("Alternately") === 0) {
+        const pair = mode.indexOf("Right then Left") >= 0 ? ["Right", "Left"]
+            : mode.indexOf("Left then Right") >= 0 ? ["Left", "Right"]
+            : mode.indexOf("Up then Down") >= 0 ? ["Up", "Down"] : ["Down", "Up"];
+        return pair[index % 2];
+    }
+    if (mode.indexOf("rotation") >= 0) {
+        const start = mode.indexOf("Left") === 0 ? "Left" : mode.indexOf("Up") === 0 ? "Up" : mode.indexOf("Bottom") === 0 ? "Down" : "Right";
+        const clockwise = mode.indexOf("Anti-Clockwise") < 0;
+        const order = clockwise ? ["Right", "Down", "Left", "Up"] : ["Right", "Up", "Left", "Down"];
+        return order[(order.indexOf(start) + index) % 4];
+    }
+    return mode.indexOf("Left") === 0 ? "Left" : mode.indexOf("Up") === 0 ? "Up" : mode.indexOf("Bottom") === 0 ? "Down" : "Right";
+}
+function keyboardShiftRun(input, layoutValue, directionValue, stepValue, wrapValue, alphanumValue, decode) {
     const names = Object.keys(KEYBOARD_ROWS);
     const rows = KEYBOARD_ROWS[cfOption(layoutValue, names, "QWERTY")];
-    const direction = cfOption(directionValue, ["Left", "Right", "Up", "Down"], "Right");
+    const mode = keyboardShiftMode(directionValue);
+    const step = Math.min(5, Math.max(1, Math.round(cfNumber(stepValue, 1))));
     const wrap = cfOption(wrapValue, ["Yes", "No"], "Yes") === "Yes";
-    const step = direction === "Left" ? -1 : direction === "Right" ? 1 : 0;
+    const alphanum = String(alphanumValue == null ? "" : alphanumValue).toLowerCase() === "yes";
     let out = "";
+    let index = 0;
     for (const ch of String(input == null ? "" : input)) {
+        const direction = keyboardShiftAt(mode, index++);
+        if (alphanum && !/[A-Za-z0-9]/.test(ch)) continue;
         const lower = ch.toLowerCase();
         let rowAt = -1;
         let colAt = -1;
@@ -2438,15 +3047,21 @@ function keyboardShiftRun(input, layoutValue, directionValue, wrapValue, decode)
             if (col >= 0) { rowAt = r; colAt = col; break; }
         }
         if (rowAt < 0) { out += ch; continue; }
+        const sign = decode ? -1 : 1;
         let mapped = null;
-        if (step !== 0) {
-            const col = colAt + (decode ? -step : step);
+        if (direction === "Left" || direction === "Right") {
+            const delta = (direction === "Right" ? 1 : -1) * step * sign;
+            const col = colAt + delta;
             if (col >= 0 && col < rows[rowAt].length) mapped = rows[rowAt][col];
             else if (wrap) mapped = rows[rowAt][cfMod(col, rows[rowAt].length)];
         } else {
-            const delta = direction === "Up" ? -1 : 1;
-            const row = rowAt + (decode ? -delta : delta);
-            if (row >= 0 && row < rows.length && colAt < rows[row].length) mapped = rows[row][colAt];
+            // Vertical shifts stay on the letter rows; the digit row is not a cipher
+            // letter, and skipping it keeps the wrap reversible and the case intact.
+            if (rowAt === 0) { out += ch; continue; }
+            const letterRows = rows.slice(1);
+            const delta = (direction === "Down" ? 1 : -1) * step * sign;
+            const row = wrap ? cfMod(rowAt - 1 + delta, letterRows.length) : rowAt - 1 + delta;
+            if (row >= 0 && row < letterRows.length && colAt < letterRows[row].length) mapped = letterRows[row][colAt];
         }
         if (mapped == null) { out += ch; continue; }
         out += /[A-Z]/.test(ch) ? mapped.toUpperCase() : mapped;
@@ -4889,100 +5504,100 @@ var CF_SPECS = [
     {
         name: "Beaufort Cipher Encode",
         group: "dCode · Poly-alphabetic",
-        description: "Beaufort cipher: each ciphertext letter is (key - plaintext) modulo 26. Reciprocal, so the decoder is the same operation.",
-        args: [{"name":"Key","type":"string","value":"KEY"}],
-        run: (input, args) => beaufortRun(input, args)
+        description: "Beaufort cipher: each ciphertext letter is (key - plaintext) modulo the alphabet length (the classic key-txt form); the German txt-key variant writes (plaintext - key) instead. The alphabet can be changed; characters outside it pass through and do not advance the key.",
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["Beaufort classic (key-txt)","German variant (txt-key)"]}],
+        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), false)
     },
     {
         name: "Beaufort Cipher Decode",
         group: "dCode · Poly-alphabetic",
-        description: "Beaufort decoder. Reciprocal: identical to the encoder.",
-        args: [{"name":"Key","type":"string","value":"KEY"}],
-        run: (input, args) => beaufortRun(input, args)
+        description: "Beaufort decoder: the classic form is reciprocal, while the German txt-key variant adds the key back to recover the plaintext. Use the same key, alphabet and variant as the encoder.",
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["Beaufort classic (key-txt)","German variant (txt-key)"]}],
+        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), true)
     },
     {
         name: "Variant Beaufort Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Variant Beaufort cipher: ciphertext = (plaintext - key) modulo 26.",
-        args: [{"name":"Key","type":"string","value":"KEY"}],
-        run: (input, args) => variantBeaufortRun(input, args, false)
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["German variant (txt-key)","Beaufort classic (key-txt)","Vigenere classic (txt+key)"]}],
+        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), false)
     },
     {
         name: "Variant Beaufort Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Variant Beaufort decoder: plaintext = (ciphertext + key) modulo 26.",
-        args: [{"name":"Key","type":"string","value":"KEY"}],
-        run: (input, args) => variantBeaufortRun(input, args, true)
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["German variant (txt-key)","Beaufort classic (key-txt)","Vigenere classic (txt+key)"]}],
+        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), true)
     },
     {
         name: "Gronsfeld Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Gronsfeld cipher: Vigenere with a numeric key. Each letter is shifted forward by the matching key digit, cycling the digits over the letters.",
-        args: [{"name":"Numeric key","type":"string","value":"1234"}],
-        run: (input, args) => gronsfeldRun(input, args, false)
+        args: [{"name":"Numeric key","type":"string","value":"1234"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => gronsfeldRun(input, args[0], args[1], false)
     },
     {
         name: "Gronsfeld Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Gronsfeld decoder: each letter is shifted back by the matching key digit.",
-        args: [{"name":"Numeric key","type":"string","value":"1234"}],
-        run: (input, args) => gronsfeldRun(input, args, true)
+        args: [{"name":"Numeric key","type":"string","value":"1234"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => gronsfeldRun(input, args[0], args[1], true)
     },
     {
         name: "Autoclave Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Autoclave (Vigenere autokey): the keystream is the initial key followed by the plaintext itself, so the key must be shorter than the message.",
-        args: [{"name":"Initial key","type":"string","value":"SECRET"}],
-        run: (input, args) => autoclaveRun(input, args, false)
+        args: [{"name":"Initial key","type":"string","value":"SECRET"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => autoclaveRun(input, args[0], args[1], false)
     },
     {
         name: "Autoclave Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Autoclave decoder: each recovered plaintext letter extends the keystream.",
-        args: [{"name":"Initial key","type":"string","value":"SECRET"}],
-        run: (input, args) => autoclaveRun(input, args, true)
+        args: [{"name":"Initial key","type":"string","value":"SECRET"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => autoclaveRun(input, args[0], args[1], true)
     },
     {
         name: "Trithemius Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Trithemius cipher: the first letter is shifted by 0, the next by 1, then 2, and so on, wrapping at 26.",
-        args: [],
-        run: (input, args) => progressiveRun(input, [1], false, false)
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Initial shift","type":"number","value":0},{"name":"Evolution of the Shift","type":"option","value":["Ascending ↗ (0,1,2,3,…)","Descending ↘ (0,-1,-2,-3,…)"]}],
+        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), false)
     },
     {
         name: "Trithemius Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Trithemius decoder: shifts of 0, 1, 2 ... are subtracted instead of added.",
-        args: [],
-        run: (input, args) => progressiveRun(input, [1], true, false)
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Initial shift","type":"number","value":0},{"name":"Evolution of the Shift","type":"option","value":["Ascending ↗ (0,1,2,3,…)","Descending ↘ (0,-1,-2,-3,…)"]}],
+        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), true)
     },
     {
         name: "Progressive Caesar Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Progressive Caesar: the shift grows by a fixed increment for every letter, starting from an initial shift.",
-        args: [{"name":"Increment","type":"number","value":1},{"name":"Initial shift","type":"number","value":3}],
-        run: (input, args) => progressiveRun(input, args, false, true)
+        args: [{"name":"Increment (ratio N)","type":"number","value":1},{"name":"Initial shift","type":"number","value":3},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Start at 0","type":"option","value":["No","Yes"]},{"name":"Step","type":"option","value":["Each character (/c)","Each word (/w)","Every N characters (/n)"]},{"name":"Step length (N)","type":"number","value":1}],
+        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], false)
     },
     {
         name: "Progressive Caesar Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Progressive Caesar decoder: the growing shift is subtracted.",
-        args: [{"name":"Increment","type":"number","value":1},{"name":"Initial shift","type":"number","value":3}],
-        run: (input, args) => progressiveRun(input, args, true, true)
+        args: [{"name":"Increment (ratio N)","type":"number","value":1},{"name":"Initial shift","type":"number","value":3},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Start at 0","type":"option","value":["No","Yes"]},{"name":"Step","type":"option","value":["Each character (/c)","Each word (/w)","Every N characters (/n)"]},{"name":"Step length (N)","type":"number","value":1}],
+        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], true)
     },
     {
         name: "Multiplicative Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Multiplicative cipher: each letter index is multiplied by the key modulo 26 (A = 0). Only keys coprime with 26 can be decoded.",
-        args: [{"name":"Key","type":"number","value":17}],
-        run: (input, args) => multiplicativeRun(input, args, false)
+        args: [{"name":"Key","type":"number","value":17},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => multiplicativeRun(input, args[0], args[1], false)
     },
     {
         name: "Multiplicative Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Multiplicative decoder: multiplies each letter index by the modular inverse of the key.",
-        args: [{"name":"Key","type":"number","value":17}],
-        run: (input, args) => multiplicativeRun(input, args, true)
+        args: [{"name":"Key","type":"number","value":17},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
+        run: (input, args) => multiplicativeRun(input, args[0], args[1], true)
     },
     {
         name: "Vigenere Multiplicative Cipher Encode",
@@ -5030,15 +5645,15 @@ var CF_SPECS = [
         name: "Solitaire Cipher Encode",
         group: "dCode · Poly-alphabetic",
         description: "Solitaire cipher (Bruce Schneier's deck cipher, used by the novel Cryptonomicon): a keystream is generated from a 54-card deck by moving the jokers, a triple cut, a count cut and an output card. The deck is listed by card value 1-52 plus jokers A and B.",
-        args: [{"name":"Deck","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}],
-        run: (input, args) => solitaireRun(input, args, false)
+        args: [{"name":"Card codes","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Card codes are","type":"option","value":["the deck of cards in initial position (from 1 to 52 + A + B)","the generated keystream (sequence of cards as numbers from 1 to 52)"]}],
+        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), false)
     },
     {
         name: "Solitaire Cipher Decode",
         group: "dCode · Poly-alphabetic",
         description: "Solitaire decoder: the same deck keystream is subtracted instead of added.",
-        args: [{"name":"Deck","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"}],
-        run: (input, args) => solitaireRun(input, args, true)
+        args: [{"name":"Card codes","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Card codes are","type":"option","value":["the deck of cards in initial position (from 1 to 52 + A + B)","the generated keystream (sequence of cards as numbers from 1 to 52)"]}],
+        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), true)
     },
     {
         name: "Quagmire I Cipher Encode",
@@ -5169,30 +5784,30 @@ var CF_SPECS = [
     {
         name: "Columnar Transposition Encode (padded)",
         group: "dCode · Transposition",
-        description: "Columnar transposition with filler padding: the message is written in rows under the keyword, the last row is padded with the filler character, and the columns are read out in alphabetical order of the keyword letters.",
-        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true)
+        description: "Columnar transposition with filler padding: the message is written in rows under the keyword, the last row is padded with the filler character, and the columns are read out in alphabetical order of the keyword letters. The Mode dropdown can also write by columns or read by rows.",
+        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Mode","type":"option","value":["Write by rows, read by columns (by default)","Write by rows, read by rows","Write by columns, read by rows","Write by columns, read by columns"]}],
+        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, args[2] !== false, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
     },
     {
         name: "Columnar Transposition Decode (padded)",
         group: "dCode · Transposition",
-        description: "Inverse of the padded columnar transposition: the ciphertext is dealt back into the columns in keyword order and the grid is read row-wise.",
-        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true)
+        description: "Inverse of the padded columnar transposition: the ciphertext is dealt back into the columns in keyword order and the grid is read in the writing direction. Use the same Mode as the encoder.",
+        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Mode","type":"option","value":["Write by rows, read by columns (by default)","Write by rows, read by rows","Write by columns, read by rows","Write by columns, read by columns"]}],
+        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
     },
     {
         name: "Columnar Transposition Encode (irregular)",
         group: "dCode · Transposition",
         description: "Columnar transposition without padding (dCode's \"Transposition Cipher\"): empty cells of the last row are skipped when the columns are read, so the ciphertext keeps the plaintext length.",
-        args: [{"name":"Key","type":"string","value":"CODE"}],
-        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", "", false)
+        args: [{"name":"Key","type":"string","value":"CODE"},{"name":"Keep punctuation","type":"boolean","value":true}],
+        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
     },
     {
         name: "Columnar Transposition Decode (irregular)",
         group: "dCode · Transposition",
         description: "Inverse of the unpadded columnar transposition.",
-        args: [{"name":"Key","type":"string","value":"CODE"}],
-        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", "", false)
+        args: [{"name":"Key","type":"string","value":"CODE"},{"name":"Keep punctuation","type":"boolean","value":true}],
+        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
     },
     {
         name: "AMSCO Cipher Encode",
@@ -5212,71 +5827,71 @@ var CF_SPECS = [
         name: "Redefence Cipher Encode",
         group: "dCode · Transposition",
         description: "Redefence (keyed rail fence): the message is written in a zig-zag across as many rails as the key has letters, then the rails are read out in alphabetical order of the key letters.",
-        args: [{"name":"Key","type":"string","value":"ZIG"}],
-        run: (input, args) => redefenceEncode(input, cfKeyLetters(args[0]).join("") || "A")
+        args: [{"name":"Key","type":"string","value":"ZIG"},{"name":"Keep punctuation","type":"boolean","value":true}],
+        run: (input, args) => redefenceEncode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
     },
     {
         name: "Redefence Cipher Decode",
         group: "dCode · Transposition",
         description: "Redefence decoder: the rails are refilled in key order and the zig-zag is walked again.",
-        args: [{"name":"Key","type":"string","value":"ZIG"}],
-        run: (input, args) => redefenceDecode(input, cfKeyLetters(args[0]).join("") || "A")
+        args: [{"name":"Key","type":"string","value":"ZIG"},{"name":"Keep punctuation","type":"boolean","value":true}],
+        run: (input, args) => redefenceDecode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
     },
     {
         name: "Skip Cipher Encode",
         group: "dCode · Transposition",
         description: "Skip / jump cipher: starting at the given index, every n-th character is taken, wrapping around the text. With a skip value coprime with the length this is a complete permutation; otherwise the walk steps on to the next free slot.",
-        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0}],
-        run: (input, args) => skipEncode(input, cfNumber(args[0], 3), cfNumber(args[1], 0))
+        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0},{"name":"Ignore punctuation","type":"boolean","value":false}],
+        run: (input, args) => skipEncode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
     },
     {
         name: "Skip Cipher Decode",
         group: "dCode · Transposition",
         description: "Skip decoder: the same walk rebuilds the original order.",
-        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0}],
-        run: (input, args) => skipDecode(input, cfNumber(args[0], 3), cfNumber(args[1], 0))
+        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0},{"name":"Ignore punctuation","type":"boolean","value":false}],
+        run: (input, args) => skipDecode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
     },
     {
         name: "Scytale Cipher Encode",
         group: "dCode · Transposition",
         description: "Scytale: the message is wrapped around a rod with the given number of letters per turn and then read down the columns.",
-        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"}],
-        run: (input, args) => scytaleEncode(input, cfNumber(args[0], 3), cfChar(args[1], "_"))
+        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Size mode","type":"option","value":["Number of letters per turn of band","Number of turns of the band"]}],
+        run: (input, args) => scytaleEncode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
     },
     {
         name: "Scytale Cipher Decode",
         group: "dCode · Transposition",
         description: "Scytale decoder: the columns are refilled and read row-wise, then trailing filler is removed.",
-        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"}],
-        run: (input, args) => scytaleDecode(input, cfNumber(args[0], 3), cfChar(args[1], "_"))
+        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Size mode","type":"option","value":["Number of letters per turn of band","Number of turns of the band"]}],
+        run: (input, args) => scytaleDecode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
     },
     {
         name: "Spiral Cipher Encode",
         group: "dCode · Transposition",
-        description: "Spiral cipher: dCode's worked example writes the message along an inward clockwise spiral from the top left and reads the grid by columns. Counter-clockwise spirals, the other three starting corners and a row-wise read are also available.",
-        args: [{"name":"Direction","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Start corner","type":"option","value":["Top left","Top right","Bottom right","Bottom left"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => spiralEncode(input, cfOption(args[0], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfOption(args[1], ["Top left", "Top right", "Bottom right", "Bottom left"], "Top left"), cfOption(args[2], ["Columns", "Rows"], "Columns"), cfChar(args[3], "X"))
+        description: "Spiral cipher: dCode's worked example writes the message along an inward clockwise spiral from the top left and reads the grid by columns. All eight inward modes and all eight outward modes (from the centre) are available, with a row-wise or column-wise read.",
+        args: [{"name":"Spiral","type":"option","value":["Inward from top-left, clockwise","Inward from top-left, counterclockwise","Inward from top-right, clockwise","Inward from top-right, counterclockwise","Inward from bottom-right, clockwise","Inward from bottom-right, counterclockwise","Inward from bottom-left, clockwise","Inward from bottom-left, counterclockwise","Outward, start by right, clockwise","Outward, start by right, counterclockwise","Outward, start by bottom, counterclockwise","Outward, start by bottom, clockwise","Outward, start by left, counterclockwise","Outward, start by left, clockwise","Outward, start by up, counterclockwise","Outward, start by up, clockwise"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"},{"name":"Punctuation","type":"option","value":["spaces and punctuation","letters only"]}],
+        run: (input, args) => spiralEncode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"), cfOption(args[3], ["spaces and punctuation", "letters only"], "spaces and punctuation"))
     },
     {
         name: "Spiral Cipher Decode",
         group: "dCode · Transposition",
-        description: "Spiral decoder: the ciphertext is written back in the read order and then collected along the spiral.",
-        args: [{"name":"Direction","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Start corner","type":"option","value":["Top left","Top right","Bottom right","Bottom left"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => spiralDecode(input, cfOption(args[0], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfOption(args[1], ["Top left", "Top right", "Bottom right", "Bottom left"], "Top left"), cfOption(args[2], ["Columns", "Rows"], "Columns"), cfChar(args[3], "X"))
+        description: "Spiral decoder: the ciphertext is written back in the read order and then collected along the chosen spiral, inward or outward. Use the same mode, read order and filler as the encoder.",
+        args: [{"name":"Spiral","type":"option","value":["Inward from top-left, clockwise","Inward from top-left, counterclockwise","Inward from top-right, clockwise","Inward from top-right, counterclockwise","Inward from bottom-right, clockwise","Inward from bottom-right, counterclockwise","Inward from bottom-left, clockwise","Inward from bottom-left, counterclockwise","Outward, start by right, clockwise","Outward, start by right, counterclockwise","Outward, start by bottom, counterclockwise","Outward, start by bottom, clockwise","Outward, start by left, counterclockwise","Outward, start by left, clockwise","Outward, start by up, counterclockwise","Outward, start by up, clockwise"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"},{"name":"Punctuation","type":"option","value":["spaces and punctuation","letters only"]}],
+        run: (input, args) => spiralDecode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"))
     },
     {
         name: "Turning Grille Encode",
         group: "dCode · Transposition",
         description: "Turning grille (Fleissner grille): a square mask with holes is rotated a quarter turn four times and the message fills the visible cells in reading order; the grid is then read row-wise. The mask must expose every cell exactly once across the four rotations, which is verified before use. Write holes as # and closed cells as .",
-        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => grilleEncode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"))
+        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"},{"name":"Charset","type":"option","value":["only letters and digits","all characters (but space)"]}],
+        run: (input, args) => grilleEncode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"))
     },
     {
         name: "Turning Grille Decode",
         group: "dCode · Transposition",
-        description: "Turning grille decoder: the grid is rebuilt from the ciphertext and the four grille orientations are read in order.",
-        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => grilleDecode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"))
+        description: "Turning grille decoder: the grid is rebuilt from the ciphertext and the four grille orientations are read in order. End can stop after the fourth rotation or as soon as all ciphertext letters have been read.",
+        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"},{"name":"Charset","type":"option","value":["only letters and digits","all characters (but space)"]},{"name":"End","type":"option","value":["After 4 rotations","After all letters are done"]}],
+        run: (input, args) => grilleDecode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"), cfOption(args[4], ["After 4 rotations", "After all letters are done"], "After 4 rotations"))
     },
     {
         name: "Cadenus Cipher Encode",
@@ -5310,127 +5925,127 @@ var CF_SPECS = [
         name: "Playfair Cipher Encode",
         group: "dCode · Polygrammic",
         description: "Playfair cipher on a 5x5 square built from the keyword (repeated letters and the merged letter removed). Digraphs are split, a repeated letter is separated with the filler, and each pair is encoded by shifting right, shifting down, or swapping columns. One letter of the alphabet has to be merged away.",
-        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), false)
+        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler (null letter)","type":"string","value":"X"},{"name":"Shift if same row","type":"option","value":["Cell on the right →","Cell on the left ←","Cell below ↓","Cell above ↑"]},{"name":"Shift if same column","type":"option","value":["Cell below ↓","Cell above ↑","Cell on the left ←","Cell on the right →"]},{"name":"Order of letter elsewhere","type":"option","value":["Same row as letter 1 first","Same column as letter 1 first"]}],
+        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), false)
     },
     {
         name: "Playfair Cipher Decode",
         group: "dCode · Polygrammic",
         description: "Playfair decoder: the same square with the shifts reversed.",
-        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), true)
+        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler (null letter)","type":"string","value":"X"},{"name":"Shift if same row","type":"option","value":["Cell on the right →","Cell on the left ←","Cell below ↓","Cell above ↑"]},{"name":"Shift if same column","type":"option","value":["Cell below ↓","Cell above ↑","Cell on the left ←","Cell on the right →"]},{"name":"Order of letter elsewhere","type":"option","value":["Same row as letter 1 first","Same column as letter 1 first"]}],
+        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), true)
     },
     {
         name: "Two-Square Cipher Encode",
         group: "dCode · Polygrammic",
         description: "Two-square cipher: two 5x5 squares, the first plaintext letter is looked up in the first square and the second in the second square, and the ciphertext letters sit in the other's row (horizontal) or column (vertical). Pairs are padded with the filler.",
-        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), false)
+        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Bigram order","type":"option","value":["Grid2-Grid1","Grid1-Grid2 (variant)"]}],
+        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), false)
     },
     {
         name: "Two-Square Cipher Decode",
         group: "dCode · Polygrammic",
         description: "Two-square decoder: each ciphertext letter is located in the square it came from and the plaintext pair is rebuilt.",
-        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), true)
+        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Bigram order","type":"option","value":["Grid2-Grid1","Grid1-Grid2 (variant)"]}],
+        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), true)
     },
     {
         name: "Four-Square Cipher Encode",
         group: "dCode · Polygrammic",
         description: "Four-square cipher: four 5x5 squares. The plaintext pair is read from the top-left and bottom-right squares and the ciphertext is taken from the top-right and bottom-left ones, so letter frequencies are flattened. Leave a keyword empty for a plain alphabet square. The keywords map to the squares in reading order (top-left, top-right, bottom-left, bottom-right).",
-        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), false)
+        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Reverse letters in bigrams","type":"boolean","value":false}],
+        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, false)
     },
     {
         name: "Four-Square Cipher Decode",
         group: "dCode · Polygrammic",
         description: "Four-square decoder: the ciphertext letters are located in the keyed squares and the plaintext pair is read from the two remaining squares.",
-        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), true)
+        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Reverse letters in bigrams","type":"boolean","value":false}],
+        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, true)
     },
     {
         name: "Hill Cipher Encode",
         group: "dCode · Polygrammic",
         description: "Hill cipher: each block of letters is multiplied by a square matrix modulo the alphabet length. Give the matrix row by row, for example 2,3,5,7 for a 2x2 key.",
-        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), args[2], cfChar(args[3], "Z"), false)
+        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"option","value":["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY","Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ","Custom alphanumeric alphabet"]},{"name":"Custom alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
+        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), false)
     },
     {
         name: "Hill Cipher Decode",
         group: "dCode · Polygrammic",
         description: "Hill decoder: multiplies by the inverse of the matrix modulo the alphabet length. The matrix must be invertible (its determinant coprime with the alphabet length).",
-        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), args[2], cfChar(args[3], "Z"), true)
+        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"option","value":["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY","Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ","Custom alphanumeric alphabet"]},{"name":"Custom alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
+        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), true)
     },
     {
         name: "ADFGX Cipher Encode",
         group: "dCode · Polygrammic",
         description: "ADFGX (German WWI field cipher): each letter is replaced by its row and column labels from a 5x5 square, then the coordinate stream is transposed with a keyword. The 5x5 square merges one letter away, so give the keyword that builds it.",
         args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]}],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", false)
+        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, false)
     },
     {
         name: "ADFGX Cipher Decode",
         group: "dCode · Polygrammic",
         description: "ADFGX decoder: undoes the transposition and maps the coordinate pairs back through the square.",
         args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]}],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true)
+        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, true)
     },
     {
         name: "ADFGVX Cipher Encode",
         group: "dCode · Polygrammic",
         description: "ADFGVX: the same coordinate substitution over a 6x6 square holding A-Z and 0-9, with the six labels A, D, F, G, V, X, followed by a keyword transposition. dCode's default square is the alphabet followed by the digits.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", false)
+        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},{"name":"Fill last row with X","type":"boolean","value":true}],
+        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, false)
     },
     {
         name: "ADFGVX Cipher Decode",
         group: "dCode · Polygrammic",
         description: "ADFGVX decoder: undoes the transposition and maps the coordinate pairs back through the 6x6 square.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", true)
+        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},{"name":"Fill last row with X","type":"boolean","value":true}],
+        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, true)
     },
     {
         name: "Fractionated Morse Encode",
         group: "dCode · Polygrammic",
         description: "Fractionated Morse: the message becomes Morse with | between letters and || between words, the symbol stream is cut into trigrams of dot, dash and separator, and each trigram indexes one letter of a 27-symbol table (A-Z plus the full separator trigram). A trailing partial trigram is padded with dots.",
-        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."}],
-        run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."))
+        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ."}],
+        run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
     },
     {
         name: "Fractionated Morse Decode",
         group: "dCode · Polygrammic",
         description: "Fractionated Morse decoder: each letter is turned back into a trigram and the reconstructed Morse stream is read as text.",
-        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."}],
-        run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."))
+        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ."}],
+        run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
     },
     {
         name: "Tap Code Encode",
         group: "dCode · Polygrammic",
         description: "Tap code (knock code): each letter is two counts, the row then the column in a 5x5 square, written either as digits or as runs of dots. The default square merges K away, as dCode's example does.",
-        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), false)
+        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row then Column (by default)","Column then Row"]}],
+        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), false)
     },
     {
         name: "Tap Code Decode",
         group: "dCode · Polygrammic",
         description: "Tap code decoder: runs of dots or pairs of digits are read as row and column through the same square.",
-        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), true)
+        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row then Column (by default)","Column then Row"]}],
+        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), true)
     },
     {
         name: "Polybius Square Encode",
         group: "dCode · Polygrammic",
         description: "Polybius square: each letter becomes its row and column numbers in a 5x5 square (1-based by default, as dCode's example uses). The square can be scrambled with a keyword and one letter is merged away.",
-        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]}],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, false)
+        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]},{"name":"Remove characters not in the grid","type":"boolean","value":true},{"name":"Order","type":"option","value":["Line, Column (usual)","Column, Line (unusual)"]}],
+        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), false)
     },
     {
         name: "Polybius Square Decode",
         group: "dCode · Polygrammic",
         description: "Polybius decoder: pairs of coordinates are read back through the square.",
-        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]}],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, true)
+        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]},{"name":"Remove characters not in the grid","type":"boolean","value":true},{"name":"Order","type":"option","value":["Line, Column (usual)","Column, Line (unusual)"]}],
+        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), true)
     },
     {
         name: "Digrafid Cipher Encode",
@@ -5491,44 +6106,44 @@ var CF_SPECS = [
     {
         name: "Ragbaby Cipher Encode",
         group: "dCode · Substitution",
-        description: "Ragbaby cipher (originally a 24-letter alphabet). Give the keyed alphabet, for example SECRTABDFGHIJKLMNOPQUVWXYZ for the key SECRET: the letter at position j of the i-th word is shifted forward by i + j places in that alphabet, so the same letter encodes differently in every word. Letters outside the alphabet are dropped.",
-        args: [{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Alphabet","type":"option","value":["26 letters","24 letters (J and X dropped)"]}],
-        run: (input, args) => ragbabyRun(input, args[0], cfOption(args[1], ["26 letters", "24 letters (J and X dropped)"], "26 letters") === "24 letters (J and X dropped)" ? "24" : "26", false)
+        description: "Ragbaby cipher: every word adds the word offset to the shift and every letter position adds the letter offset, so the same letter encodes differently in every word. The alphabet can be generated from the keyword (26 letters, the original 24 without J and X, or 36 alphanumeric) or used directly; characters outside it are dropped.",
+        args: [{"name":"Keyword","type":"string","value":"SECRET"},{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Word offset","type":"number","value":1},{"name":"Letter offset","type":"number","value":1},{"name":"Mode","type":"option","value":["Alphabet generated from a keyword","Use directly this alphabet"]},{"name":"Alphabet size","type":"option","value":["26 letters (A-Z)","24 letters (Original, without J and X)","36 alphanumeric characters (A-Z0-9)"]}],
+        run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), false)
     },
     {
         name: "Ragbaby Cipher Decode",
         group: "dCode · Substitution",
-        description: "Ragbaby decoder: the word number and the letter position are subtracted from each letter instead of added, which needs the same keyed alphabet and alphabet size as the encoder.",
-        args: [{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Alphabet","type":"option","value":["26 letters","24 letters (J and X dropped)"]}],
-        run: (input, args) => ragbabyRun(input, args[0], cfOption(args[1], ["26 letters", "24 letters (J and X dropped)"], "26 letters") === "24 letters (J and X dropped)" ? "24" : "26", true)
+        description: "Ragbaby decoder: the word offset, word number and letter position are subtracted from each letter instead of added. Use the same keyword or keyed alphabet, offsets and alphabet size as the encoder.",
+        args: [{"name":"Keyword","type":"string","value":"SECRET"},{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Word offset","type":"number","value":1},{"name":"Letter offset","type":"number","value":1},{"name":"Mode","type":"option","value":["Alphabet generated from a keyword","Use directly this alphabet"]},{"name":"Alphabet size","type":"option","value":["26 letters (A-Z)","24 letters (Original, without J and X)","36 alphanumeric characters (A-Z0-9)"]}],
+        run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), true)
     },
     {
         name: "Grandpre Cipher Encode",
         group: "dCode · Substitution",
         description: "Grandpre cipher: every letter is replaced by the two labels of its cell in a 10x10 grid (rows and columns labelled 1-9 then 0). A letter can appear in several cells, so this recreation always takes the first one, while dCode picks among the duplicates.",
-        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => grandpreRun(input, args[0], args[1], false)
+        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row-Column (by default)","Column-Row (rare)"]}],
+        run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), false)
     },
     {
         name: "Grandpre Cipher Decode",
         group: "dCode · Substitution",
         description: "Grandpre decoder: each pair of labels is looked up in the grid (row label first, then column label). Decoding is exact, so this is the direction dCode's worked example pins down.",
-        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => grandpreRun(input, args[0], args[1], true)
+        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row-Column (by default)","Column-Row (rare)"]}],
+        run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), true)
     },
     {
         name: "Collon Cipher Encode",
         group: "dCode · Substitution",
         description: "Collon cipher: the text is cut into blocks of N letters and each block is written as the first letter of every row it uses, followed by the last letter of every column it uses.",
-        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2}],
-        run: (input, args) => collonRun(input, args[0], args[1], false)
+        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2},{"name":"Coordinates in the grid","type":"option","value":["← First letter of the row - ↓ Last letter of column","→ Last letter of the row - ↓ Last letter of the column","← First letter of the row - ↑ First letter of column","→ Last letter of the row - ↑ First letter of column","↓ Last letter of the column - → Last letter of the row","↓ Last letter of column - ← First letter of the row","↑ First letter of column - → Last letter of the row","↑ First letter of column - ← First letter of the row"]}],
+        run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), false)
     },
     {
         name: "Collon Cipher Decode",
         group: "dCode · Substitution",
         description: "Collon decoder: every block of 2N ciphertext letters is halved, the first half gives the rows and the second half the columns of the grid.",
-        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2}],
-        run: (input, args) => collonRun(input, args[0], args[1], true)
+        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2},{"name":"Coordinates in the grid","type":"option","value":["← First letter of the row - ↓ Last letter of column","→ Last letter of the row - ↓ Last letter of the column","← First letter of the row - ↑ First letter of column","→ Last letter of the row - ↑ First letter of column","↓ Last letter of the column - → Last letter of the row","↓ Last letter of column - ← First letter of the row","↑ First letter of column - → Last letter of the row","↑ First letter of column - ← First letter of the row"]}],
+        run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), true)
     },
     {
         name: "Bazeries Cipher Encode",
@@ -5547,30 +6162,30 @@ var CF_SPECS = [
     {
         name: "Homophonic Substitution Encode",
         group: "dCode · Substitution",
-        description: "Homophonic substitution: every letter of a correspondence table can have several numbers and the encoder picks one, which flattens the frequencies. This recreation always writes the first number of the list so the result is reproducible.",
-        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","}],
-        run: (input, args) => homoRun(input, args[0], args[1], false)
+        description: "Homophonic substitution: every letter of a correspondence table can have several numbers and the encoder picks one, which flattens the frequencies. Order chooses between dCode's random pick and the reproducible first number of each list.",
+        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","},{"name":"Keep case and special characters","type":"boolean","value":false},{"name":"Order","type":"option","value":["Take a random item","Keep order (1st then 2nd, etc.)"]}],
+        run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", false, cfOption(args[3], ["Take a random item", "Keep order (1st then 2nd, etc.)"], "Keep order (1st then 2nd, etc.)"))
     },
     {
         name: "Homophonic Substitution Decode",
         group: "dCode · Substitution",
-        description: "Homophonic decoder: every number of the ciphertext is looked up in the correspondence table, which is exact because each number belongs to a single letter.",
-        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","}],
-        run: (input, args) => homoRun(input, args[0], args[1], true)
+        description: "Homophonic decoder: every number of the ciphertext is looked up in the correspondence table, which is exact because each number belongs to a single letter. The encoder's Order choice does not affect decoding.",
+        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","},{"name":"Keep case and special characters","type":"boolean","value":false}],
+        run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", true)
     },
     {
         name: "Triliteral Cipher Encode",
         group: "dCode · Fractionation",
-        description: "Triliteral cipher: every symbol of the alphabet is written as three letters of a three-symbol alphabet, counting in base 3 (A=0, B=1, C=2). dCode's example alphabet is the 26 letters followed by a space, so A is AAA and the space is CCC.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => triliteralRun(input, args[0], args[1], false)
+        description: "Triliteral cipher: every symbol of the alphabet is written as three symbols, counting in base 3. Pick one of dCode's six alphabets — Base 3 with the space at CCC or AAA, Frederici, Cardan, Vigenere or Wilkins — or Custom to use the Alphabet box; Characters used writes the triplets as A,B,C, 1,2,3 or 0,1,2. The named tables have no space, so characters outside their letters are skipped. dCode's example DCODE is ABA AAC BBC ABA ABB with Base 3 (space=CCC).",
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]}],
+        run: (input, args) => triliteralRun(input, args[0], args[1], false, args[2], args[3])
     },
     {
         name: "Triliteral Cipher Decode",
         group: "dCode · Fractionation",
-        description: "Triliteral decoder: every group of three symbols is read as a base 3 number and looked up in the alphabet.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => triliteralRun(input, args[0], args[1], true)
+        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Automatic detection","Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]},{"name":"Test characters permutation","type":"boolean","value":false}],
+        run: (input, args) => triliteralRun(input, args[0], args[1], true, args[2], args[3], args[4])
     },
     {
         name: "Slidefair Cipher Encode",
@@ -5617,72 +6232,72 @@ var CF_SPECS = [
     {
         name: "Route Cipher Encode",
         group: "dCode · Transposition",
-        description: "Route cipher: the text is written along the rows of the grid and read down the columns alternating direction (a serpentine path), with the filler completing the last row.",
-        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."}],
-        run: (input, args) => routeRun(input, args[0], args[1], args[2], false)
+        description: "Route cipher: the text fills the grid along horizontal or vertical lines from the top-left and the ciphertext follows one of dCode's sixteen reading paths (horizontal or vertical, straight lines or a serpentine route, from any corner). The default keeps the original serpentine-column read; the filler completes the last row.",
+        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."},{"name":"Writing mode","type":"option","value":["Horizontal Lines from top-left","Vertical Lines from top-left"]},{"name":"Reading mode","type":"option","value":["Horizontal Route from top-left","Horizontal Lines from top-left","Vertical Route from top-left","Vertical Lines from top-left","Horizontal Route from top-right","Horizontal Lines from top-right","Vertical Route from top-right","Vertical Lines from top-right","Horizontal Route from bottom-right","Horizontal Lines from bottom-right","Vertical Route from bottom-right","Vertical Lines from bottom-right","Horizontal Route from bottom-left","Horizontal Lines from bottom-left","Vertical Route from bottom-left","Vertical Lines from bottom-left"]}],
+        run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), false)
     },
     {
         name: "Route Cipher Decode",
         group: "dCode · Transposition",
-        description: "Route decoder: the ciphertext is laid along the same serpentine path and the plaintext is read row by row.",
-        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."}],
-        run: (input, args) => routeRun(input, args[0], args[1], args[2], true)
+        description: "Route decoder: the ciphertext is laid along the chosen reading path and the plaintext is read in the writing direction. Use the same grid size, writing mode and reading mode as the encoder.",
+        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."},{"name":"Writing mode","type":"option","value":["Horizontal Lines from top-left","Vertical Lines from top-left"]},{"name":"Reading mode","type":"option","value":["Horizontal Route from top-left","Horizontal Lines from top-left","Vertical Route from top-left","Vertical Lines from top-left","Horizontal Route from top-right","Horizontal Lines from top-right","Vertical Route from top-right","Vertical Lines from top-right","Horizontal Route from bottom-right","Horizontal Lines from bottom-right","Vertical Route from bottom-right","Vertical Lines from bottom-right","Horizontal Route from bottom-left","Horizontal Lines from bottom-left","Vertical Route from bottom-left","Vertical Lines from bottom-left"]}],
+        run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), true)
     },
     {
         name: "Three-Square Cipher Encode",
         group: "dCode · Polygrammic",
-        description: "Three-square cipher: the first plaintext letter selects a column of the first square and the second letter a row of the second square; the middle square returns the ciphertext pair. The letters written around that pair are free choices, so this recreation takes the first letter of the column and of the row, while dCode picks them at random.",
-        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], false)
+        description: "Three-square cipher: the first plaintext letter selects a column of the first square and the second letter a row of the second square; the middle square returns the ciphertext letter. The letters written around that pair are free choices, so this recreation takes the first letter of the column and of the row, while dCode picks them at random. The bigram order swaps the two lookup squares and the trigram order rearranges the three output letters.",
+        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Grid order for trigram","type":"option","value":["1,3,2 (by default)","1,2,3","2,1,3","2,3,1","3,1,2","3,2,1"]},{"name":"Letter order for bigram","type":"option","value":["1,2 (by default)","2,1"]}],
+        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], false, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
     },
     {
         name: "Three-Square Cipher Decode",
         group: "dCode · Polygrammic",
-        description: "Three-square decoder: the row of the middle letter and the column of the first give the first plaintext letter, while the row of the third and the column of the middle give the second. Decoding is exact, because only the row of the middle letter matters.",
-        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], true)
+        description: "Three-square decoder: the trigram order says which output letter comes from which square, and the bigram order says which square holds the first and second plaintext letters. Decoding is exact, because only the row and column of the middle letter matter.",
+        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Grid order for trigram","type":"option","value":["1,3,2 (by default)","1,2,3","2,1,3","2,3,1","3,1,2","3,2,1"]},{"name":"Letter order for bigram","type":"option","value":["1,2 (by default)","2,1"]}],
+        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], true, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
     },
     {
         name: "Trifid Cipher Encode",
         group: "dCode · Fractionation",
-        description: "Trifid cipher (Delastelle): a 27-character cube gives every letter three coordinates; the coordinates of a group of N letters are written as three rows, read back by columns and cut into new triplets, which name the ciphertext letters.",
-        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}],
-        run: (input, args) => trifidRun(input, args[0], args[1], false)
+        description: "Trifid cipher (Delastelle): a 27-character cube gives every letter three coordinates; the coordinates of a group of N letters are written as three rows, read back by columns and cut into new triplets, which name the ciphertext letters. The cube can be the 27-character alphabet or a keyed alphabet generated from a keyword; Show numeric trigrams appends the 1-based coordinate triplets on a second line.",
+        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"},{"name":"Method","type":"option","value":["Use a Keyword to generate Grids","Use the following grids"]},{"name":"Keyword","type":"string","value":"DELASTELLE"},{"name":"Show numeric trigrams","type":"boolean","value":false}],
+        run: (input, args) => trifidRun(input, args[0], args[1], false, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], args[4] === true)
     },
     {
         name: "Trifid Cipher Decode",
         group: "dCode · Fractionation",
-        description: "Trifid decoder: the coordinates of a ciphertext group are read back into the three rows and every triplet names a plaintext letter.",
-        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"}],
-        run: (input, args) => trifidRun(input, args[0], args[1], true)
+        description: "Trifid decoder: the coordinates of a ciphertext group are read back into the three rows and every triplet names a plaintext letter. Use the same cube: the 27-character alphabet or the same keyword-generated grids.",
+        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"},{"name":"Method","type":"option","value":["Use a Keyword to generate Grids","Use the following grids"]},{"name":"Keyword","type":"string","value":"DELASTELLE"}],
+        run: (input, args) => trifidRun(input, args[0], args[1], true, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], false)
     },
     {
         name: "Pollux Cipher Encode",
         group: "dCode · Fractionation",
         description: "Pollux cipher: the text is written in Morse, then every dot, dash and letter separator is replaced by a character of its own pool. dCode draws a random character from each pool, this recreation takes the first character of the pool so the output is reproducible.",
-        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]}],
-        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), false)
+        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]},{"name":"Dash replacement","type":"string","value":""},{"name":"Dot replacement","type":"string","value":""},{"name":"Space replacement","type":"string","value":""}],
+        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], false)
     },
     {
         name: "Pollux Cipher Decode",
         group: "dCode · Fractionation",
         description: "Pollux decoder: every ciphertext character is turned back into a dot, a dash or a separator by the pools, and the Morse stream is read as letters.",
-        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]}],
-        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), true)
+        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]},{"name":"Dash replacement","type":"string","value":""},{"name":"Dot replacement","type":"string","value":""},{"name":"Space replacement","type":"string","value":""}],
+        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], true)
     },
     {
         name: "ASCII Shift Encode",
         group: "dCode · Substitution",
         description: "ASCII shift: every ASCII character (codes 0-127) is moved by a fixed offset, circularly, so a code past 127 returns to 0 and a negative offset moves backwards. Characters above 127 pass through unchanged.",
-        args: [{"name":"Shift","type":"number","value":1}],
-        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), false)
+        args: [{"name":"Shift","type":"number","value":1},{"name":"Mode","type":"option","value":["Use a shift (number) of","Use the character (as key)","Try all possible shifts (from 1 to 127)"]},{"name":"Character key","type":"string","value":"A"},{"name":"ASCII format","type":"option","value":["String of Printable Characters (ASCII/Unicode)","Hexadecimal 00-7F-FF","Decimal 0-127-255","Octal 000-177-377","Binary 00000000-11111111","Integer number"]}],
+        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), false)
     },
     {
         name: "ASCII Shift Decode",
         group: "dCode · Substitution",
         description: "Inverse ASCII shift: the same circular shift is applied with the offset negated, so decoding uses the offset that produced the ciphertext.",
-        args: [{"name":"Shift","type":"number","value":1}],
-        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), true)
+        args: [{"name":"Shift","type":"number","value":1},{"name":"Mode","type":"option","value":["Use a shift (number) of","Use the character (as key)","Try all possible shifts (from 1 to 127)"]},{"name":"Character key","type":"string","value":"A"},{"name":"ASCII format","type":"option","value":["String of Printable Characters (ASCII/Unicode)","Hexadecimal 00-7F-FF","Decimal 0-127-255","Octal 000-177-377","Binary 00000000-11111111","Integer number"]}],
+        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), true)
     },
     {
         name: "K6 Code Encode",
@@ -5715,16 +6330,16 @@ var CF_SPECS = [
     {
         name: "Trithemius Ave Maria Encode",
         group: "dCode · Substitution",
-        description: "Trithemius Ave Maria: replaces each letter with one of two Latin words from the first page of the Polygraphia, alternating the two columns so the result reads as a litany. The page's Latin alphabet has no J, V or W; J folds to I and V/W to U. Non-letters are not encoded.",
-        args: [{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => aveMariaRun(input, args[0], false)
+        description: "Trithemius Ave Maria: replaces each letter with one of two Latin words from the first page of the Polygraphia, alternating the two columns so the result reads as a litany. The French variant uses the one-phrase-per-letter table printed on the same dCode page. The alphabet has no J, V or W; they fold to I and U. Non-letters are not encoded.",
+        args: [{"name":"Separator","type":"string","value":" "},{"name":"Variant","type":"option","value":["Latin (original)","French"]}],
+        run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), false)
     },
     {
         name: "Trithemius Ave Maria Decode",
         group: "dCode · Substitution",
-        description: "Inverse Trithemius Ave Maria: matches each Latin word case-insensitively against both columns of the first Polygraphia page and writes its letter. Punctuation is passed through and unrecognised words are ignored, as the page's decoder does.",
-        args: [{"name":"Separator","type":"string","value":" "}],
-        run: (input, args) => aveMariaRun(input, args[0], true)
+        description: "Inverse Trithemius Ave Maria: matches each Latin word case-insensitively against both columns of the first Polygraphia page, or each French phrase against the French table, and writes its letter. Punctuation is passed through and unrecognised words are ignored, as the page's decoder does.",
+        args: [{"name":"Separator","type":"string","value":" "},{"name":"Variant","type":"option","value":["Latin (original)","French"]}],
+        run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), true)
     },
     {
         name: "Base100 Encode",
@@ -5743,30 +6358,30 @@ var CF_SPECS = [
     {
         name: "Keyboard Change Encode",
         group: "dCode · Substitution",
-        description: "Keyboard layout change: maps each letter to the same position in another printed layout, as if the same physical key were pressed under a different layout. QWERTY, QWERTZ and AZERTY are supported; case is preserved and non-letters pass through.",
-        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]}],
+        description: "Keyboard layout change: maps each letter to the same position in another printed layout, as if the same physical key were pressed under a different layout. QWERTY, QWERTZ, AZERTY, DVORAK and BEPO are supported; case is preserved and non-letters pass through. BEPO's printed string includes its accented keys.",
+        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]}],
         run: (input, args) => keyboardChangeRun(input, args[0], args[1], false)
     },
     {
         name: "Keyboard Change Decode",
         group: "dCode · Substitution",
-        description: "Inverse keyboard layout change: applies the same positional substitution with the source and target layouts reversed; case is preserved and non-letters pass through.",
-        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]}],
+        description: "Inverse keyboard layout change: applies the same positional substitution with the source and target layouts reversed; case is preserved and non-letters pass through. BEPO's printed string includes its accented keys.",
+        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]}],
         run: (input, args) => keyboardChangeRun(input, args[0], args[1], true)
     },
     {
         name: "Keyboard Shift Encode",
         group: "dCode · Substitution",
-        description: "Keyboard shift: replaces each key with its neighbour left, right, up or down on the chosen physical layout (QWERTY, QWERTZ, AZERTY). Left/right can wrap within a row; up/down keep the character's index and leave it unchanged if the row above or below is too short. Case is preserved.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]},{"name":"Direction","type":"option","value":["Left","Right","Up","Down"]},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]}],
-        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], false)
+        description: "Keyboard shift: replaces each key with its neighbour on the chosen physical layout (QWERTY, QWERTZ, AZERTY, DVORAK, Colemak). Besides the four fixed directions, the shift can alternate left/right or up/down, rotate a quarter turn after every character, and move one to five keys per step. Left/right can wrap within a row; up/down wrap through the letter rows (skipping the digit row) and keep the character's index. Case is preserved.",
+        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","Colemak"]},{"name":"Direction","type":"option","value":["Right →","Left ←","Up ↑","Bottom ↓","Alternately Right then Left →,←","Alternately Left then Right ←,→","Alternately Up then Down ↑↓","Alternately Down then Up ↓↑","Right + Clockwise rotation →↻","Left + Clockwise rotation ←↻","Up + Clockwise rotation ↑↻","Bottom + Clockwise rotation ↓↻","Right + Anti-Clockwise rotation →↺","Left + Anti-Clockwise rotation ←↺","Up + Anti-Clockwise rotation ↑↺","Bottom + Anti-Clockwise rotation ↓↺"]},{"name":"Step","type":"number","value":1},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]},{"name":"Use only alphanumeric characters","type":"boolean","value":false}],
+        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", false)
     },
     {
         name: "Keyboard Shift Decode",
         group: "dCode · Substitution",
-        description: "Inverse keyboard shift: moves every key in the opposite direction (left for a right shift, up for a down shift) on the same layout, with the same wrap rule; case is preserved and non-letters pass through.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]},{"name":"Direction","type":"option","value":["Left","Right","Up","Down"]},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]}],
-        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], true)
+        description: "Inverse keyboard shift: applies the opposite movement on the same layout, keeping the same alternating/rotating direction pattern, step and wrap rule; case is preserved and non-letters pass through.",
+        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","Colemak"]},{"name":"Direction","type":"option","value":["Right →","Left ←","Up ↑","Bottom ↓","Alternately Right then Left →,←","Alternately Left then Right ←,→","Alternately Up then Down ↑↓","Alternately Down then Up ↓↑","Right + Clockwise rotation →↻","Left + Clockwise rotation ←↻","Up + Clockwise rotation ↑↻","Bottom + Clockwise rotation ↓↻","Right + Anti-Clockwise rotation →↺","Left + Anti-Clockwise rotation ←↺","Up + Anti-Clockwise rotation ↑↺","Bottom + Anti-Clockwise rotation ↓↺"]},{"name":"Step","type":"number","value":1},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]},{"name":"Use only alphanumeric characters","type":"boolean","value":false}],
+        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", true)
     },
     {
         name: "Albam Cipher",

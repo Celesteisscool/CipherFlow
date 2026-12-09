@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.0.6.4">
+<meta name="cipherflow-version" content="1.0.6.5">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -4768,7 +4768,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.4">CipherFlow · v1.0.6.4</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.5">CipherFlow · v1.0.6.5</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="Simple/" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -5067,7 +5067,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.6.4">CipherFlow v1.0.6.4</span>
+            <span class="settings-version" title="CipherFlow version 1.0.6.5">CipherFlow v1.0.6.5</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -9116,7 +9116,7 @@ textarea.note-text {
 /* CipherFlow share-link encoder ------------------------------------------------
  * A graph can travel in a URL fragment: `#g=<version><codec><base64url>`. A fragment is
  * never sent to the server, so a link works on Pages, on a local server or from a downloaded
- * copy without uploading anything. The editor and CipherFlow Simple both build links with
+ * copy without uploading anything. The editor and Simple CipherFlow both build links with
  * this file, so the format has one encoder; the editor keeps its own validating parser.
  *
  * The JSON is compressed with deflate when that makes it smaller and the browser has
@@ -9852,7 +9852,7 @@ function opAccent(op) {
 
 /* ================================================================ engine */
 // The engine lives in the shared Magic core (dev/magic-core.js), which both this page and
-// CipherFlow Simple load. The editor keeps the same singleton and the same status hooks.
+// Simple CipherFlow load. The editor keeps the same singleton and the same status hooks.
 const ChefEngine = CipherFlowMagic.ChefEngine;
 const UNPACK_SHARE = CipherFlowMagic.UNPACK_SHARE;
 const engine = CipherFlowMagic.createEngine();
@@ -16006,7 +16006,7 @@ function base64ToArrayBuffer(b64) {
 
 /* ================================================================ Magic
  * Scoring, planning and ranking live in the shared core (dev/magic-core.js), which
- * CipherFlow Simple also loads. The card, the node runner and the lab stay here.
+ * Simple CipherFlow also loads. The card, the node runner and the lab stay here.
  */
 const {
     MAGIC_PREVIEW_CHARS,

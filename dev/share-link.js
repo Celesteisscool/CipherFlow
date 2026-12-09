@@ -1,7 +1,7 @@
 /* CipherFlow share-link encoder ------------------------------------------------
  * A graph can travel in a URL fragment: `#g=<version><codec><base64url>`. A fragment is
  * never sent to the server, so a link works on Pages, on a local server or from a downloaded
- * copy without uploading anything. The editor and CipherFlow Simple both build links with
+ * copy without uploading anything. The editor and Simple CipherFlow both build links with
  * this file, so the format has one encoder; the editor keeps its own validating parser.
  *
  * The JSON is compressed with deflate when that makes it smaller and the browser has

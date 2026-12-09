@@ -1,4 +1,4 @@
-/* CipherFlow Simple — one centred column on top of the editor's tokens and buttons. The
+/* Simple CipherFlow — one centred column on top of the editor's tokens and buttons. The
  * stylesheet is concatenated after dev/styles.css in the build, so every colour, palette,
  * focus ring and button base comes from there; only the page layout and its own components
  * live here. */

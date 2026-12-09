@@ -1,4 +1,4 @@
-/* CipherFlow Simple — page shell, decode and encode ------------------------------
+/* Simple CipherFlow — page shell, decode and encode ------------------------------
  * The page is a single centred column: text or files in, Magic's answer out. The
  * catalogue, engine and Magic scoring come from the shared magic-core; this file
  * owns the DOM, the run token, the per-input results, the file queue, the encoder

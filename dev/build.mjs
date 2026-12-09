@@ -732,7 +732,7 @@ ${app}
 fs.writeFileSync(OUT, html);
 console.log("wrote", OUT, (html.length / 1024 / 1024).toFixed(2), "MB");
 
-// CipherFlow Simple ---------------------------------------------------------
+// Simple CipherFlow ---------------------------------------------------------
 // One centred column beside the editor: the same shared scripts, a smaller stylesheet, and
 // no analytics. Every asset it needs is fetched from ../assets/ so the page works from
 // /Simple/ on Pages and on the local server.
@@ -757,7 +757,7 @@ const simpleHtml = `<!doctype html>
     } catch (e) { /* storage unavailable; keep the default */ }
 })();
 </script>
-<title>CipherFlow Simple</title>
+<title>Simple CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
 <meta name="cipherflow-version" content="${APP_VERSION}">
 <link rel="stylesheet" href="../assets/simple.css">
@@ -766,7 +766,7 @@ const simpleHtml = `<!doctype html>
 <body>
 <noscript>
     <div class="simple-noscript card">
-        <h1>CipherFlow Simple needs JavaScript</h1>
+        <h1>Simple CipherFlow needs JavaScript</h1>
         <p>The page runs entirely in your browser. Enable JavaScript and reload to use it.</p>
     </div>
 </noscript>
@@ -775,7 +775,7 @@ const simpleHtml = `<!doctype html>
         <div class="simple-brand">
             <span class="simple-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="3.2" r="1.55"/><circle cx="12" cy="8" r="1.55"/><circle cx="4" cy="12.8" r="1.55"/><path d="M5.5 3.9 10.4 7.1M5.5 12.1 10.4 8.9"/></svg></span>
             <div>
-                <h1>CipherFlow Simple</h1>
+                <h1>Simple CipherFlow</h1>
                 <p id="simpleSubtitle">Paste text or drop a file — Magic finds what it is.</p>
             </div>
         </div>
@@ -884,7 +884,7 @@ const simpleHtml = `<!doctype html>
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. CipherFlow Simple · v<span id="simpleVersion">${APP_VERSION}</span></p>
+            <p>Nothing leaves this page. Simple CipherFlow · v<span id="simpleVersion">${APP_VERSION}</span></p>
             <p><a href="../index.html">Open the full editor</a></p>
         </footer>
     </main>

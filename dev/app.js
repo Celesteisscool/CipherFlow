@@ -669,7 +669,7 @@ function opAccent(op) {
 
 /* ================================================================ engine */
 // The engine lives in the shared Magic core (dev/magic-core.js), which both this page and
-// CipherFlow Simple load. The editor keeps the same singleton and the same status hooks.
+// Simple CipherFlow load. The editor keeps the same singleton and the same status hooks.
 const ChefEngine = CipherFlowMagic.ChefEngine;
 const UNPACK_SHARE = CipherFlowMagic.UNPACK_SHARE;
 const engine = CipherFlowMagic.createEngine();
@@ -6823,7 +6823,7 @@ function base64ToArrayBuffer(b64) {
 
 /* ================================================================ Magic
  * Scoring, planning and ranking live in the shared core (dev/magic-core.js), which
- * CipherFlow Simple also loads. The card, the node runner and the lab stay here.
+ * Simple CipherFlow also loads. The card, the node runner and the lab stay here.
  */
 const {
     MAGIC_PREVIEW_CHARS,

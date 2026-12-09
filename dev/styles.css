@@ -1173,6 +1173,20 @@ button svg { flex: 0 0 auto; }
     text-overflow: ellipsis;
     max-width: 100%;
 }
+/* A wired argument whose control cannot show text (a slider, number field, dropdown or
+   switch) is replaced by this read-only field, so the incoming value takes the control's
+   place rather than sitting on a line underneath it. */
+.wire-value {
+    display: flex;
+    align-items: center;
+    color: var(--faint);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: not-allowed;
+}
 /* The main-input box sits straight in the node body, not in an .arg-row, so it carries the
  * positioning the connected overlay needs — otherwise that overlay would cover the node. */
 .op-input { position: relative; }
@@ -2289,6 +2303,122 @@ a.icon-button:hover { color: var(--ink); }
 .run-status.running .status-dot { background: var(--accent); animation: pulse 1s ease infinite; }
 .run-status.error .status-dot { background: var(--danger); }
 @keyframes pulse { 50% { opacity: .3; } }
+
+/* ------------------------------------------------------------------ map */
+/* The whole-graph preview sits in the free top-right corner of the stage. It is drawn on
+ * a canvas so a large graph never becomes a large DOM tree, and folds to a pill so it can
+ * get out of the way without a Settings entry. */
+.minimap {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 20;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--panel) 25%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-sm);
+    user-select: none;
+    overflow: hidden;
+}
+.minimap-head {
+    height: 22px;
+    padding: 0 5px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    transition: opacity 120ms ease, visibility 0s;
+}
+.minimap-title {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+}
+.minimap-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.minimap-body { position: relative; height: 118px; transition: opacity 120ms ease, visibility 0s; }
+#minimapCanvas { display: block; width: 100%; height: 100%; cursor: pointer; outline: none; }
+#minimapCanvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.minimap-tip {
+    position: absolute;
+    z-index: 2;
+    left: 6px;
+    right: 6px;
+    top: 6px;
+    padding: 4px 7px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-size: 10.5px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+.minimap-tip[hidden] { display: none; }
+.minimap-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--muted);
+    pointer-events: none;
+}
+.minimap-empty[hidden] { display: none; }
+.minimap-pill {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 9.5px;
+    font-weight: 600;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+.minimap-pill:hover { color: var(--ink); }
+.minimap-pill-icon svg { width: 12px; height: 12px; display: block; }
+.minimap-pill-chev svg { width: 9px; height: 9px; display: block; }
+.minimap[data-open="false"] { border-radius: 999px; width: 70px; height: 29px; }
+/* The card is clipped to the pill size, so the head and body can keep their layout while
+   they fade; `visibility` takes them out of the tab order once the fade is done. */
+.minimap[data-open="false"] .minimap-head,
+.minimap[data-open="false"] .minimap-body {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+.minimap[data-open="false"] .minimap-pill {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 120ms ease 40ms, visibility 0s;
+}
+/* Only an open/fold transition animates the card; graph-driven resizes still snap. */
+.minimap.minimap-anim {
+    transition: width 180ms cubic-bezier(.2, .75, .25, 1),
+                height 180ms cubic-bezier(.2, .75, .25, 1),
+                border-radius 180ms ease;
+}
+/* Desktop only: below the drawer breakpoint the corner belongs to the canvas. */
+@media (max-width: 900px) { .minimap { display: none; } }
 
 /* ------------------------------------------------------------------- lab */
 .modal {

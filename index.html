@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.0.6.0">
+<meta name="cipherflow-version" content="1.0.6.1">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -1237,6 +1237,20 @@ button svg { flex: 0 0 auto; }
     text-overflow: ellipsis;
     max-width: 100%;
 }
+/* A wired argument whose control cannot show text (a slider, number field, dropdown or
+   switch) is replaced by this read-only field, so the incoming value takes the control's
+   place rather than sitting on a line underneath it. */
+.wire-value {
+    display: flex;
+    align-items: center;
+    color: var(--faint);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: not-allowed;
+}
 /* The main-input box sits straight in the node body, not in an .arg-row, so it carries the
  * positioning the connected overlay needs — otherwise that overlay would cover the node. */
 .op-input { position: relative; }
@@ -2353,6 +2367,122 @@ a.icon-button:hover { color: var(--ink); }
 .run-status.running .status-dot { background: var(--accent); animation: pulse 1s ease infinite; }
 .run-status.error .status-dot { background: var(--danger); }
 @keyframes pulse { 50% { opacity: .3; } }
+
+/* ------------------------------------------------------------------ map */
+/* The whole-graph preview sits in the free top-right corner of the stage. It is drawn on
+ * a canvas so a large graph never becomes a large DOM tree, and folds to a pill so it can
+ * get out of the way without a Settings entry. */
+.minimap {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 20;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--panel) 25%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-sm);
+    user-select: none;
+    overflow: hidden;
+}
+.minimap-head {
+    height: 22px;
+    padding: 0 5px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-bottom: 1px solid var(--line);
+    transition: opacity 120ms ease, visibility 0s;
+}
+.minimap-title {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+}
+.minimap-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.minimap-body { position: relative; height: 118px; transition: opacity 120ms ease, visibility 0s; }
+#minimapCanvas { display: block; width: 100%; height: 100%; cursor: pointer; outline: none; }
+#minimapCanvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.minimap-tip {
+    position: absolute;
+    z-index: 2;
+    left: 6px;
+    right: 6px;
+    top: 6px;
+    padding: 4px 7px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font-size: 10.5px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+.minimap-tip[hidden] { display: none; }
+.minimap-empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--muted);
+    pointer-events: none;
+}
+.minimap-empty[hidden] { display: none; }
+.minimap-pill {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 9.5px;
+    font-weight: 600;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+.minimap-pill:hover { color: var(--ink); }
+.minimap-pill-icon svg { width: 12px; height: 12px; display: block; }
+.minimap-pill-chev svg { width: 9px; height: 9px; display: block; }
+.minimap[data-open="false"] { border-radius: 999px; width: 70px; height: 29px; }
+/* The card is clipped to the pill size, so the head and body can keep their layout while
+   they fade; `visibility` takes them out of the tab order once the fade is done. */
+.minimap[data-open="false"] .minimap-head,
+.minimap[data-open="false"] .minimap-body {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+.minimap[data-open="false"] .minimap-pill {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 120ms ease 40ms, visibility 0s;
+}
+/* Only an open/fold transition animates the card; graph-driven resizes still snap. */
+.minimap.minimap-anim {
+    transition: width 180ms cubic-bezier(.2, .75, .25, 1),
+                height 180ms cubic-bezier(.2, .75, .25, 1),
+                border-radius 180ms ease;
+}
+/* Desktop only: below the drawer breakpoint the corner belongs to the canvas. */
+@media (max-width: 900px) { .minimap { display: none; } }
 
 /* ------------------------------------------------------------------- lab */
 .modal {
@@ -4611,11 +4741,25 @@ textarea.note-text {
             <button class="zoom-btn fit-btn" id="orderBtn" title="Order nodes: lay the graph out left to right"><span id="orderBtnIcon"></span>Order</button>
         </div>
         <div class="run-status" id="runStatus" title="Last run summary"><span class="status-dot"></span><span id="runStatusText">Loading engine…</span></div>
+        <div class="minimap" id="minimap" data-open="false">
+            <div class="minimap-head">
+                <span class="minimap-title">Map</span>
+            </div>
+            <div class="minimap-body" id="minimapBody">
+                <canvas id="minimapCanvas" tabindex="0"
+                        aria-label="Mini map of the graph. Drag the outlined box to move the view, click to jump, or use the arrow keys, plus and minus to zoom, Enter, or Escape to fold it."></canvas>
+                <div class="minimap-tip" id="minimapTip" role="tooltip" hidden></div>
+                <div class="minimap-empty" id="minimapEmpty" hidden>Nothing on the canvas yet</div>
+            </div>
+            <button class="minimap-pill" id="minimapPill" type="button"
+                    aria-expanded="false" aria-controls="minimapBody" aria-keyshortcuts="M"
+                    title="Show the mini map (M)"></button>
+        </div>
     </main>
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.0">CipherFlow · v1.0.6.0</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.1">CipherFlow · v1.0.6.1</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -4790,6 +4934,7 @@ textarea.note-text {
                 <summary><h3>Canvas, wires and view</h3></summary>
                 <ul>
                     <li>Drag a node by its title bar to move it; drag the dotted canvas to pan, or scroll to zoom. <b>Fit</b>, in the bottom-left controls, frames the whole graph.</li>
+                    <li>The <b>Map</b> in the top-right corner previews the whole graph: hover the pill to peek, press <kbd>M</kbd> to open and focus it, and it folds itself when the pointer leaves (or on <kbd>Escape</kbd>). Drag the outlined box to move the view, click elsewhere on the map to jump there, and hover a block for its title. While the map has focus the arrow keys move the view (<kbd>Shift</kbd> for a bigger step), <kbd>Enter</kbd> recentres on the selection, and <kbd>+</kbd>/<kbd>−</kbd> zoom the canvas. It is hidden below 900px.</li>
                     <li>Drop an operation from the list <b>onto a wire</b> and it <b>splices</b> in where it landed: the wire splits and both halves reattach to the new node, so a step can be added to the middle of a chain without cutting the wire by hand. It is one undo step, and a node with no main input and output (a Note, a flow-control step, a two-sided tool) is refused and lands beside the wire instead.</li>
                     <li>The <b>chevron</b> in a node's header collapses it. Wires stay connected while collapsed.</li>
                     <li>A <b>Note</b>, from the Graph list, is a sticky note on the canvas: no ports and nothing to run, just somewhere to explain the graph. Click one of the six dots along its bottom edge to tint it; the words and the tint are saved with the graph, and a resized note gives the extra room to its text. Dragging the note card onto a node and <b>dropping</b> it there <b>sticks</b> the note under that node: the card under the pointer is outlined, and letting go turns the note into a caption hanging off that node's bottom edge. The node takes the note's tint, and the caption travels with it through drags, resizes, Snap and Order, is edited right there, and saves as part of the graph. Letting go anywhere else just moves the note. A node wears one caption; the <b>×</b> on it lets the note go and puts it back on the canvas as a card.</li>
@@ -4912,7 +5057,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.6.0">CipherFlow v1.0.6.0</span>
+            <span class="settings-version" title="CipherFlow version 1.0.6.1">CipherFlow v1.0.6.1</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -5914,6 +6059,7 @@ const STORAGE_KEY = "cipherflow.graph.v1";
 const THEME_KEY = "cipherflow.theme.v1";
 const PALETTE_KEY = "cipherflow.palette.v1";
 const SNAP_KEY = "cipherflow.snap.v1";
+const MINIMAP_KEY = "cipherflow.minimap.v2";
 const ENGINE_LABEL = "CyberChef 11.5.0";
 // The release number dev/build.mjs writes into the page; the sidebar footer names this
 // build with it, while ENGINE_LABEL stays the engine version the lab report records.
@@ -7873,6 +8019,13 @@ const edgeHandlesLayer = $("#edgeHandlesLayer");
 const zoomLabel = $("#zoomLabel");
 const runStatus = $("#runStatus");
 const runStatusText = $("#runStatusText");
+const minimapEl = $("#minimap");
+const minimapBody = $("#minimapBody");
+const minimapCanvas = $("#minimapCanvas");
+const minimapPill = $("#minimapPill");
+const minimapEmpty = $("#minimapEmpty");
+const minimapTip = $("#minimapTip");
+const minimap = {open: false, preview: false, width: 200, height: 118, dpr: 1, frame: 0, animTimer: 0, transform: null, blocks: [], frozen: null, drag: null, glide: 0, lastFocus: null};
 let runButton = null;
 let autoSwitch = null;
 // The node list normally lives in the sidebar, but a function's editor window covers the
@@ -7888,6 +8041,713 @@ const sidebarBackdrop = $("#sidebarBackdrop");
 function setPaletteTarget(body, search) {
     paletteBody = body;
     paletteSearch = search;
+}
+
+/* ================================================================ minimap */
+// The panel is desktop-only. The stylesheet hides it below 900px; this guard also keeps
+// the canvas from being sized against a stage that is still zero-width during boot.
+function minimapAllowed() {
+    return window.innerWidth > 900 && Boolean(stage) && stage.clientWidth > 0;
+}
+// The resting state is the pill. Only an explicit open is saved, so a hover preview never
+// turns into the default on the next load.
+function minimapReadOpen() {
+    try { return localStorage.getItem(MINIMAP_KEY) === "open"; } catch { return false; }
+}
+function minimapWriteOpen() {
+    try { localStorage.setItem(MINIMAP_KEY, minimap.open ? "open" : "closed"); } catch {}
+}
+function minimapResizeCanvas(targetWidth, targetHeight) {
+    if (!minimapEl || !minimapBody || !minimapCanvas || !minimapAllowed()) return;
+    if (!minimapEl.style.width) minimapEl.style.width = "200px";
+    if (!minimapBody.style.height) minimapBody.style.height = "118px";
+    // The target size is passed while the card is animating open, so the backing store is
+    // already at its final resolution instead of chasing the intermediate CSS width.
+    const width = Math.max(1, Math.round(targetWidth ?? (minimapBody.clientWidth || 200)));
+    const height = Math.max(1, Math.round(targetHeight ?? (minimapBody.clientHeight || 118)));
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    minimap.width = width;
+    minimap.height = height;
+    minimap.dpr = dpr;
+    const backingW = Math.max(1, Math.round(width * dpr));
+    const backingH = Math.max(1, Math.round(height * dpr));
+    if (minimapCanvas.width !== backingW) minimapCanvas.width = backingW;
+    if (minimapCanvas.height !== backingH) minimapCanvas.height = backingH;
+    const ctx = minimapCanvas.getContext("2d");
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function minimapExpanded() {
+    return minimap.open || minimap.preview;
+}
+// The pill's own width decides the collapsed card, so no stale panel width is left behind.
+function minimapPillSize() {
+    const width = Math.ceil((minimapPill?.offsetWidth || 68) + 2);
+    const height = Math.ceil((minimapPill?.offsetHeight || 27) + 2);
+    return {width: Math.max(48, width), height: Math.max(24, height)};
+}
+// Width, height and radius are transitioned only while opening or folding; a card resize
+// caused by the graph itself still snaps to its new size.
+function minimapAnimate() {
+    if (!minimapEl) return;
+    minimapEl.classList.add("minimap-anim");
+    clearTimeout(minimap.animTimer);
+    minimap.animTimer = setTimeout(() => {
+        minimapEl.classList.remove("minimap-anim");
+        if (minimapExpanded()) {
+            minimapApplyPanelSize();
+            scheduleMinimap();
+        }
+    }, 210);
+}
+function minimapSetVisible(visible, keepGlide = false) {
+    if (!minimapEl) return;
+    minimapEl.dataset.open = visible ? "true" : "false";
+    if (minimapPill) minimapPill.setAttribute("aria-expanded", String(visible));
+    if (visible) {
+        if (!minimapAllowed()) return;
+        minimapAnimate();
+        minimapApplyPanelSize();
+        scheduleMinimap();
+        return;
+    }
+    // A folded map has nowhere to show the glide, so it stops rather than moving the
+    // camera behind a panel the user just put away. An auto-minimize keeps the glide,
+    // because the click already chose where the camera should land.
+    if (!keepGlide) minimapCancelGlide();
+    if (minimapTip) minimapTip.hidden = true;
+    minimapAnimate();
+    const pill = minimapPillSize();
+    minimapEl.style.width = `${pill.width}px`;
+    minimapEl.style.height = `${pill.height}px`;
+}
+function setMinimapOpen(open) {
+    minimap.open = Boolean(open);
+    minimap.preview = false;
+    minimapWriteOpen();
+    minimapSetVisible(minimapExpanded());
+}
+// Hover is a preview, and every leave folds the map again. A click or drag does not turn
+// the preview into a permanently open panel.
+function minimapAutoMinimize() {
+    const wasOpen = minimap.open;
+    minimap.preview = false;
+    minimap.open = false;
+    if (wasOpen) minimapWriteOpen();
+    minimapSetVisible(false, true);
+}
+function minimapPointerOutside(clientX, clientY) {
+    if (!minimapEl) return true;
+    const r = minimapEl.getBoundingClientRect();
+    return clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom;
+}
+function initMinimap() {
+    if (!minimapEl || !minimapPill) return;
+    minimapPill.innerHTML = `<span class="minimap-pill-icon">${iconFill("nodes")}</span><span>Map</span><span class="minimap-pill-chev">${iconFill("chevron")}</span>`;
+    minimapPill.addEventListener("click", () => setMinimapOpen(true));
+    // Hovering the pill is a preview, not a decision: it does not save the open state.
+    // Every leave folds it again, whether the user only looked or dragged the view first.
+    minimapEl.addEventListener("pointerenter", () => {
+        if (minimap.open || minimap.preview || !minimapAllowed()) return;
+        minimap.preview = true;
+        minimapSetVisible(true);
+    });
+    minimapEl.addEventListener("pointerleave", () => {
+        // Mid-drag the pointer must be able to leave the panel; the release decides.
+        if (minimap.drag) return;
+        minimapAutoMinimize();
+    });
+    minimapCanvas.addEventListener("pointerdown", minimapPointerDown);
+    minimapCanvas.addEventListener("pointermove", minimapPointerMove);
+    minimapCanvas.addEventListener("pointerup", ev => minimapPointerEnd(ev, false));
+    minimapCanvas.addEventListener("pointercancel", ev => minimapPointerEnd(ev, true));
+    minimapCanvas.addEventListener("wheel", minimapWheel, {passive: false});
+    minimapCanvas.addEventListener("keydown", minimapKeyDown);
+    minimapCanvas.addEventListener("pointerleave", () => {
+        if (!minimap.drag) minimapCanvas.style.cursor = "";
+        if (minimapTip) minimapTip.hidden = true;
+    });
+    // One-line pill that hugs its text; the stylesheet's left/right insets would otherwise
+    // stretch it across the whole map.
+    if (minimapTip) {
+        minimapTip.style.right = "auto";
+        minimapTip.style.width = "max-content";
+        minimapTip.style.maxWidth = "180px";
+    }
+    // The stage is borrowed by the function editor and changes width when that editor's node
+    // list is toggled, so the panel and its backing store follow its real size. A folded pill
+    // keeps its size, and the observer does not watch the map itself, so no resize loops.
+    if (typeof ResizeObserver === "function" && stage) {
+        const observer = new ResizeObserver(() => {
+            if (!minimapExpanded() || !minimapAllowed()) return;
+            minimapApplyPanelSize();
+            scheduleMinimap();
+        });
+        observer.observe(stage);
+    }
+    // The stylesheet hides the map at 900px and below. Fold it on the way down, so no hidden
+    // canvas keeps the keyboard focus, and let it come back as the resting pill on the way up.
+    let wide = window.innerWidth > 900;
+    window.addEventListener("resize", () => {
+        const nextWide = window.innerWidth > 900;
+        if (nextWide === wide) return;
+        wide = nextWide;
+        if (!nextWide) {
+            if (minimapExpanded()) minimapFold();
+        } else if (minimapExpanded()) {
+            minimapApplyPanelSize();
+            scheduleMinimap();
+        }
+    });
+    setMinimapOpen(minimapReadOpen());
+}
+
+// The union of every visible card's true footprint, plus the blocks themselves. A note
+// pinned under a node is drawn inside that node's card, so it must not become a second
+// block on the map. A card that has not been laid out yet uses the same fallback as fitView.
+function minimapNodeBounds() {
+    if (!state || !state.nodes.length) return null;
+    const blocks = [];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const node of state.nodes) {
+        if (stuckTarget(node)) continue;
+        const el = nodeEl(node.id);
+        const w = el?.offsetWidth || 310;
+        const h = el?.offsetHeight || 180;
+        const x = Number(node.x) || 0;
+        const y = Number(node.y) || 0;
+        blocks.push({node, x, y, w, h});
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+    }
+    if (!blocks.length) return null;
+    return {x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY), blocks};
+}
+
+// Spec 4.2: the panel follows the graph's shape, never the camera. Height is the outer
+// height; the body leaves the 22px head and 1px borders to the card.
+function minimapPanelSize() {
+    const bounds = minimapNodeBounds();
+    if (!bounds) return {width: 200, height: 140};
+    const maxW = Math.max(150, Math.min(stage.clientWidth * 0.28, 420));
+    const maxH = Math.max(110, Math.min(stage.clientHeight * 0.30, 320));
+    const aspect = clamp(bounds.w / bounds.h, 0.85, 2.6);
+    let width = maxW;
+    let height = width / aspect;
+    if (height > maxH) { height = maxH; width = height * aspect; }
+    if (height < 110) { height = 110; width = height * aspect; }
+    if (width < 150) { width = 150; height = width / aspect; }
+    if (width > maxW) { width = maxW; height = width / aspect; }
+    return {width, height};
+}
+function minimapApplyPanelSize() {
+    if (!minimapEl || !minimapBody) return;
+    const size = minimapPanelSize();
+    const bodyHeight = Math.max(1, Math.round(size.height) - 24);
+    minimapEl.style.width = `${Math.round(size.width)}px`;
+    minimapEl.style.height = `${Math.round(size.height)}px`;
+    minimapBody.style.height = `${bodyHeight}px`;
+    // The panel's 1px borders sit outside the body; the canvas fills the body only.
+    minimapResizeCanvas(Math.round(size.width) - 2, bodyHeight);
+}
+// The camera's rectangle in world pixels. The map always includes it in its content,
+// so the viewport box can never leave the panel; a camera that wanders away simply
+// makes the map zoom out (spec 4.3).
+function minimapViewRect() {
+    if (!state || !stage) return null;
+    const zoom = Number(state.view.zoom) || 1;
+    const w = stage.clientWidth / zoom;
+    const h = stage.clientHeight / zoom;
+    if (!(w > 0) || !(h > 0)) return null;
+    return {x: -state.view.x / zoom, y: -state.view.y / zoom, w, h};
+}
+function minimapUnion(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return {
+        x, y,
+        w: Math.max(a.x + a.w, b.x + b.w) - x,
+        h: Math.max(a.y + a.h, b.y + b.h) - y
+    };
+}
+function minimapTransform(bounds = minimapNodeBounds()) {
+    const mapW = minimap.width;
+    const mapH = minimap.height;
+    const view = minimapViewRect();
+    const content = minimapUnion(bounds, view);
+    if (!content || !mapW || !mapH) {
+        const offsetX = mapW / 2;
+        const offsetY = mapH / 2;
+        return {
+            scale: 1, offsetX, offsetY, content: null, view,
+            viewMap: null,
+            mapX: x => x + offsetX, mapY: y => y + offsetY,
+            mapToWorld: (x, y) => ({x: x - offsetX, y: y - offsetY})
+        };
+    }
+    const pad = Math.max(24, Math.min(content.w, content.h) * 0.06);
+    const contentW = content.w + pad * 2;
+    const contentH = content.h + pad * 2;
+    const inner = 6;
+    const scale = Math.min(
+        (mapW - inner * 2) / Math.max(1, contentW),
+        (mapH - inner * 2) / Math.max(1, contentH)
+    );
+    const offsetX = (mapW - contentW * scale) / 2 - (content.x - pad) * scale;
+    const offsetY = (mapH - contentH * scale) / 2 - (content.y - pad) * scale;
+    const mapX = x => x * scale + offsetX;
+    const mapY = y => y * scale + offsetY;
+    return {
+        scale, offsetX, offsetY, content, view,
+        viewMap: view ? {
+            left: mapX(view.x),
+            top: mapY(view.y),
+            right: mapX(view.x + view.w),
+            bottom: mapY(view.y + view.h)
+        } : null,
+        mapX, mapY,
+        mapToWorld: (x, y) => ({x: (x - offsetX) / scale, y: (y - offsetY) / scale})
+    };
+}
+function minimapRoundRect(ctx, x, y, w, h, radius) {
+    const r = Math.max(0, Math.min(radius, Math.abs(w) / 2, Math.abs(h) / 2));
+    if (typeof ctx.roundRect === "function") {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+}
+function minimapPaint() {
+    if (!state || !minimapEl || !minimapCanvas || !minimapExpanded() || !minimapAllowed()) return;
+    minimapApplyPanelSize();
+    const ctx = minimapCanvas.getContext("2d");
+    if (!ctx) return;
+    const mapW = minimap.width;
+    const mapH = minimap.height;
+    const dpr = minimap.dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, mapW, mapH);
+
+    const bounds = minimapNodeBounds();
+    // A drag or glide freezes the world-to-map transform: recomputing it while the camera
+    // moves would rescale the map under the pointer. The box still has to follow the
+    // camera, so its map rect is derived fresh from the frozen scale and offset.
+    const transform = minimap.frozen || minimapTransform(bounds);
+    const view = minimapViewRect();
+    transform.view = view;
+    transform.viewMap = view ? {
+        left: transform.mapX(view.x),
+        top: transform.mapY(view.y),
+        right: transform.mapX(view.x + view.w),
+        bottom: transform.mapY(view.y + view.h)
+    } : null;
+    minimap.transform = transform;
+    const blocks = bounds ? bounds.blocks : [];
+    const byId = new Map(blocks.map(b => [b.node.id, b]));
+    const root = getComputedStyle(document.documentElement);
+    const ink = root.getPropertyValue("--ink").trim() || "#17181a";
+    const danger = root.getPropertyValue("--danger").trim() || "#d7443e";
+
+    // Wires first, so blocks cover their ends cleanly.
+    ctx.lineWidth = 1;
+    for (const edge of state.edges) {
+        const from = byId.get(edge.from);
+        const to = byId.get(edge.to);
+        if (!from || !to) continue;
+        ctx.globalAlpha = 0.4;
+        ctx.strokeStyle = nodeAccent(from.node);
+        ctx.beginPath();
+        ctx.moveTo(transform.mapX(from.x + from.w), transform.mapY(from.y + from.h / 2));
+        ctx.lineTo(transform.mapX(to.x), transform.mapY(to.y + to.h / 2));
+        ctx.stroke();
+    }
+
+    // The cards themselves, with selection rings and error dots.
+    minimap.blocks = blocks.map(b => {
+        const accent = nodeAccent(b.node);
+        const x = transform.mapX(b.x);
+        const y = transform.mapY(b.y);
+        const w = b.w * transform.scale;
+        const h = b.h * transform.scale;
+        if (w < 1 || h < 1) {
+            ctx.globalAlpha = 0.55;
+            ctx.fillStyle = accent;
+            ctx.fillRect(x, y, Math.max(1, w), Math.max(1, h));
+        } else {
+            ctx.globalAlpha = 0.55;
+            ctx.fillStyle = accent;
+            minimapRoundRect(ctx, x, y, w, h, 2);
+            ctx.fill();
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+        if (selection.has(b.node.id)) {
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = ink;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x + 0.75, y + 0.75, Math.max(0, w - 1.5), Math.max(0, h - 1.5));
+        }
+        if (b.node._error) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = danger;
+            ctx.beginPath();
+            ctx.arc(x + Math.max(1, w) - 1, y + 1, 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        return {
+            node: b.node,
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h
+        };
+    });
+    ctx.globalAlpha = 1;
+
+    // Viewport box and outside dim (spec 4.4). The camera rectangle is part of the
+    // transform's content, so the box is always inside the canvas.
+    const viewMap = transform.viewMap;
+    if (viewMap) {
+        const vx = clamp(viewMap.left, 0, mapW);
+        const vy = clamp(viewMap.top, 0, mapH);
+        const vr = clamp(viewMap.right, 0, mapW);
+        const vb = clamp(viewMap.bottom, 0, mapH);
+        const vw = Math.max(0, vr - vx);
+        const vh = Math.max(0, vb - vy);
+        // "The whole graph fits": when the box already contains the content, the dim
+        // would have nothing to cover, so only the outline is drawn. Compare in map px.
+        let full = false;
+        if (transform.content) {
+            const c = transform.content;
+            const left = transform.mapX(c.x);
+            const top = transform.mapY(c.y);
+            const right = transform.mapX(c.x + c.w);
+            const bottom = transform.mapY(c.y + c.h);
+            full = viewMap.left <= left + 2 && viewMap.top <= top + 2 &&
+                viewMap.right >= right - 2 && viewMap.bottom >= bottom - 2;
+        }
+        if (!full) {
+            ctx.globalAlpha = 0.62;
+            ctx.fillStyle = root.getPropertyValue("--stage").trim() || "#f6f6f2";
+            // Four regions around the box, never over it.
+            ctx.fillRect(0, 0, mapW, vy);
+            ctx.fillRect(0, vb, mapW, mapH - vb);
+            ctx.fillRect(0, vy, vx, vh);
+            ctx.fillRect(vr, vy, mapW - vr, vh);
+        }
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = root.getPropertyValue("--accent").trim() || "#3b6ef6";
+        ctx.lineWidth = 1.5;
+        // Inset by half the stroke so a box at the map edge is not clipped.
+        if (vw > 1.5 && vh > 1.5) ctx.strokeRect(vx + 0.75, vy + 0.75, vw - 1.5, vh - 1.5);
+    }
+    ctx.globalAlpha = 1;
+
+    if (minimapEmpty) minimapEmpty.hidden = blocks.length > 0;
+    if (minimapTip) minimapTip.hidden = true;
+}
+function scheduleMinimap() {
+    if (!minimapExpanded() || !minimapAllowed()) return;
+    if (minimap.frame) return;
+    minimap.frame = requestAnimationFrame(() => {
+        minimap.frame = 0;
+        if (minimapExpanded() && minimapAllowed()) minimapPaint();
+    });
+}
+function minimapCanvasPoint(clientX, clientY) {
+    if (!minimapCanvas) return null;
+    const r = minimapCanvas.getBoundingClientRect();
+    return {x: clientX - r.left, y: clientY - r.top};
+}
+// The viewport box is the only draggable part of the map; the rest of the canvas is a
+// click target that glides the camera.
+function minimapBoxAt(clientX, clientY) {
+    const t = minimap.transform;
+    const p = minimapCanvasPoint(clientX, clientY);
+    if (!t || !t.viewMap || !p) return false;
+    const v = t.viewMap;
+    const pad = 3;
+    return p.x >= v.left - pad && p.x <= v.right + pad &&
+        p.y >= v.top - pad && p.y <= v.bottom + pad;
+}
+function minimapHitTest(clientX, clientY) {
+    const p = minimapCanvasPoint(clientX, clientY);
+    if (!p) return null;
+    for (let i = minimap.blocks.length - 1; i >= 0; i--) {
+        const b = minimap.blocks[i];
+        if (p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom) return b;
+    }
+    return null;
+}
+function minimapCancelGlide() {
+    if (!minimap.glide) return;
+    cancelAnimationFrame(minimap.glide);
+    minimap.glide = 0;
+    minimap.frozen = null;
+    scheduleMinimap();
+}
+// Glide the camera so the given world point ends up under the stage centre. The map
+// transform is frozen for the duration, so the box slides across a still map instead of
+// the bounds chasing the camera and rescaling under the pointer (spec 4.3).
+function glideViewTo(centreX, centreY) {
+    if (!state || !minimapAllowed()) return;
+    minimapCancelGlide();
+    const zoom = state.view.zoom;
+    const fromX = state.view.x;
+    const fromY = state.view.y;
+    const toX = stage.clientWidth / 2 - centreX * zoom;
+    const toY = stage.clientHeight / 2 - centreY * zoom;
+    const reduce = typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || Math.abs(toX - fromX) + Math.abs(toY - fromY) < 1) {
+        state.view.x = toX;
+        state.view.y = toY;
+        applyView();
+        minimap.frozen = null;
+        scheduleMinimap();
+        saveLocalSoon();
+        return;
+    }
+    minimap.frozen = minimap.transform || minimapTransform();
+    const started = performance.now();
+    const duration = 160;
+    const step = now => {
+        const t = Math.min(1, (now - started) / duration);
+        const ease = 1 - Math.pow(1 - t, 3);
+        state.view.x = fromX + (toX - fromX) * ease;
+        state.view.y = fromY + (toY - fromY) * ease;
+        applyView();
+        if (t < 1) {
+            minimap.glide = requestAnimationFrame(step);
+            return;
+        }
+        minimap.glide = 0;
+        minimap.frozen = null;
+        scheduleMinimap();
+        saveLocalSoon();
+    };
+    minimap.glide = requestAnimationFrame(step);
+}
+// The centre of the selected cards, or of the whole graph when nothing is selected. The
+// keyboard's focus rectangle follows the cards' true footprints, never the camera.
+function minimapCentreBounds() {
+    if (!state || !state.nodes.length) return null;
+    const selected = state.nodes.filter(node => selection.has(node.id));
+    const nodes = selected.length ? selected : state.nodes;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const node of nodes) {
+        const el = nodeEl(node.id);
+        const w = el?.offsetWidth || 310;
+        const h = el?.offsetHeight || 180;
+        const x = Number(node.x) || 0;
+        const y = Number(node.y) || 0;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + w);
+        maxY = Math.max(maxY, y + h);
+    }
+    if (!Number.isFinite(minX)) return null;
+    return {x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY)};
+}
+// Arrow keys pan the camera under the map's focus, + and - zoom about the same centre the
+// wheel uses, Enter glides to the selection (or the whole graph), and Escape folds the
+// panel. The document's card-navigation handler is held off by kbNavBlocked().
+function minimapKeyDown(ev) {
+    if (!state || !minimapExpanded() || minimap.drag || ev.defaultPrevented) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        minimapFold();
+        return;
+    }
+    if (ev.key === "+" || ev.key === "=" || ev.key === "-" || ev.key === "_") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const r = stage.getBoundingClientRect();
+        const factor = ev.key === "+" || ev.key === "=" ? 1.2 : 1 / 1.2;
+        zoomAt(r.left + stage.clientWidth / 2, r.top + stage.clientHeight / 2, factor);
+        scheduleMinimap();
+        return;
+    }
+    if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const bounds = minimapCentreBounds();
+        if (bounds) glideViewTo(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+        return;
+    }
+    const stepX = stage.clientWidth * (ev.shiftKey ? 0.5 : 0.1);
+    const stepY = stage.clientHeight * (ev.shiftKey ? 0.5 : 0.1);
+    const dx = ev.key === "ArrowLeft" ? stepX : ev.key === "ArrowRight" ? -stepX : 0;
+    const dy = ev.key === "ArrowUp" ? stepY : ev.key === "ArrowDown" ? -stepY : 0;
+    if (!dx && !dy) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    minimapCancelGlide();
+    state.view.x += dx;
+    state.view.y += dy;
+    applyView();
+    scheduleMinimap();
+    saveLocalSoon();
+}
+// M is the map's door from anywhere: it opens the panel and puts focus on the canvas,
+// where the arrows and Enter already work, and pressed again inside the map it folds the
+// panel and hands focus back to whatever had it before. Bound after the card handler, so
+// an opt-in card command bound to M (the default is "Fold the card") has already claimed
+// the press against a card and marked it defaultPrevented.
+// Folding by M or Escape puts the panel away and hands focus back to whatever had it when
+// the map was opened, so the page continues where the user left it.
+function minimapFold() {
+    setMinimapOpen(false);
+    const back = minimap.lastFocus;
+    minimap.lastFocus = null;
+    if (minimapCanvas && document.activeElement === minimapCanvas) minimapCanvas.blur();
+    if (back && back !== document.body && back.isConnected) back.focus({preventScroll: true});
+}
+function minimapHotkey(ev) {
+    if (!state || ev.defaultPrevented || ev.repeat || ev.shiftKey) return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (kbKeyId(ev) !== "m") return;
+    const active = document.activeElement;
+    const inside = active && active.closest ? active.closest(".minimap") : null;
+    // Typing, and every open overlay, keeps its letters to itself; only the map's own
+    // controls skip that guard, because M there is how the map is opened again or folded.
+    if (!inside && kbNavBlocked()) return;
+    if (!minimapAllowed()) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (inside && minimapExpanded()) {
+        minimapFold();
+        return;
+    }
+    minimap.lastFocus = active && active !== document.body ? active : null;
+    setMinimapOpen(true);
+    if (minimapCanvas) minimapCanvas.focus({preventScroll: true});
+}
+function minimapPointerDown(ev) {
+    if (ev.button !== 0 || !minimapAllowed() || minimap.drag) return;
+    // The map owns this press even though it sits inside the stage, so the stage's own
+    // pan and node handlers cannot start from a click on the preview.
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (minimapTip) minimapTip.hidden = true;
+    minimapCancelGlide();
+    const p = minimapCanvasPoint(ev.clientX, ev.clientY);
+    if (!p || !minimap.transform) return;
+    try { minimapCanvas.setPointerCapture(ev.pointerId); } catch {}
+    if (minimapBoxAt(ev.clientX, ev.clientY)) {
+        minimap.drag = {
+            mode: "box",
+            pointerId: ev.pointerId,
+            startX: p.x,
+            startY: p.y,
+            viewX: state.view.x,
+            viewY: state.view.y,
+            zoom: state.view.zoom,
+            scale: minimap.transform.scale || 1
+        };
+        minimap.frozen = minimap.transform;
+        minimapCanvas.style.cursor = "grabbing";
+    } else {
+        minimap.drag = {mode: "click", pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, moved: false};
+    }
+}
+function minimapPointerMove(ev) {
+    const d = minimap.drag;
+    if (!d) {
+        minimapCanvas.style.cursor = minimapBoxAt(ev.clientX, ev.clientY) ? "grab" : "pointer";
+        const hit = minimapHitTest(ev.clientX, ev.clientY);
+        if (hit) minimapShowTip(hit);
+        else if (minimapTip) minimapTip.hidden = true;
+        return;
+    }
+    if (ev.pointerId !== d.pointerId) return;
+    if (d.mode === "click") {
+        // Only a press that stays put glides; a drag outside the box does nothing.
+        if (Math.abs(ev.clientX - d.startX) + Math.abs(ev.clientY - d.startY) > 4) d.moved = true;
+        return;
+    }
+    const p = minimapCanvasPoint(ev.clientX, ev.clientY);
+    if (!p) return;
+    // 1:1 in map pixels: the frozen transform turns the pointer delta into world pixels.
+    const dx = (p.x - d.startX) / d.scale;
+    const dy = (p.y - d.startY) / d.scale;
+    state.view.x = d.viewX - dx * d.zoom;
+    state.view.y = d.viewY - dy * d.zoom;
+    applyView();
+}
+function minimapShowTip(block) {
+    if (!minimapTip || !minimapBody || !block) return;
+    minimapTip.textContent = sourceTitle(block.node);
+    minimapTip.hidden = false;
+    const bodyW = minimapBody.clientWidth;
+    const bodyH = minimapBody.clientHeight;
+    const w = minimapTip.offsetWidth;
+    const h = minimapTip.offsetHeight;
+    const left = clamp((block.left + block.right) / 2 - w / 2, 2, Math.max(2, bodyW - w - 2));
+    // Above the block by default; drop below when the card sits against the map's top edge.
+    let top = block.top - h - 4;
+    if (top < 2) top = block.bottom + 4;
+    top = clamp(top, 2, Math.max(2, bodyH - h - 2));
+    minimapTip.style.left = `${left}px`;
+    minimapTip.style.top = `${top}px`;
+}
+// The wheel is the map's own zoom: it uses the camera centre, not the pointer, and the
+// event stops here so the stage cannot zoom a second time (spec 4.6).
+function minimapWheel(ev) {
+    if (!minimapAllowed()) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (minimap.drag) return;
+    const r = stage.getBoundingClientRect();
+    zoomAt(r.left + stage.clientWidth / 2, r.top + stage.clientHeight / 2,
+        Math.exp(-ev.deltaY * 0.0014));
+}
+function minimapPointerEnd(ev, cancelled) {
+    const d = minimap.drag;
+    if (!d || ev.pointerId !== d.pointerId) return;
+    minimap.drag = null;
+    if (minimapCanvas.hasPointerCapture?.(ev.pointerId)) minimapCanvas.releasePointerCapture(ev.pointerId);
+    minimapCanvas.style.cursor = minimapBoxAt(ev.clientX, ev.clientY) ? "grab" : "pointer";
+    const transform = minimap.transform;
+    minimap.frozen = null;
+    // A drag that ends outside the panel folds it immediately; a release inside waits for
+    // the usual pointerleave. Keeping the map open here would undo the auto-minimize.
+    const outside = minimapPointerOutside(ev.clientX, ev.clientY);
+    if (!cancelled && d.mode === "box") {
+        scheduleMinimap();
+        saveLocalSoon();
+        if (outside) minimapAutoMinimize();
+        return;
+    }
+    if (!cancelled && d.mode === "click" && !d.moved && transform && state) {
+        const p = minimapCanvasPoint(ev.clientX, ev.clientY);
+        if (p) {
+            const world = transform.mapToWorld(p.x, p.y);
+            glideViewTo(world.x, world.y);
+            if (outside) minimapAutoMinimize();
+            return;
+        }
+    }
+    scheduleMinimap();
+    if (outside) minimapAutoMinimize();
 }
 function bindPaletteSearch(input, clear) {
     const handler = debounce(() => {
@@ -7986,6 +8846,8 @@ function ensureNodeVisible(node, pad = 28) {
     }
 }
 function zoomAt(clientX, clientY, factor) {
+    // Any wheel or zoom button ends a glide; the two must not fight over the camera.
+    minimapCancelGlide();
     const old = state.view.zoom;
     const next = clamp(old * factor, 0.22, 2.2);
     if (next === old) return;
@@ -8414,11 +9276,12 @@ function wireHintFor(node, port) {
 
 // Give a wired control the same look as the operation's own input box: dimmed, with the
 // incoming value where its placeholder would be. The typed value stays underneath.
-// One dimmed line explaining what a port is being fed, for the rows whose control cannot
-// hold a placeholder.
-function wireHintLine(node, port) {
+// A control with no text of its own to overwrite (a slider, a number field, a dropdown or
+// a switch) is replaced by this read-only box, so the incoming value always takes the
+// control's place rather than appearing on a line beneath it.
+function wireValueBox(node, port) {
     const div = document.createElement("div");
-    div.className = "wire-hint";
+    div.className = "control wire-value";
     div.dataset.hintPort = port;
     div.title = "What this input is carrying";
     div.textContent = wireHintFor(node, port);
@@ -9737,7 +10600,6 @@ function buildFnInputNode(node) {
                     <input type="file" hidden data-sample-input>
                 </div>
             </div>
-            ${fed ? `<div class="wire-hint" data-hint-port="sample:${i}" title="What the sample is being fed">${esc(wireHintFor(node, "sample:" + i))}</div>` : ""}
         `;
         $("[data-sample-text]", sample).hidden = kind !== "text";
         $("[data-sample-file]", sample).hidden = kind !== "file";
@@ -9779,6 +10641,10 @@ function buildFnInputNode(node) {
             stage.classList.remove("file-drag");
             readFileToSample(node, port, file);
         });
+        // A wire on the sample takes over from both the text and the file controls, so the
+        // body shows what is arriving in their place rather than leaving an unused box
+        // under a hint line.
+        if (fed) $("[data-sample-body]", sample).replaceChildren(wireValueBox(node, "sample:" + i));
         wrap.appendChild(sample);
     });
     const add = document.createElement("button");
@@ -9853,11 +10719,12 @@ function renderArgs(node) {
         const value = node.values[i];
         control.appendChild(makeArgControl(node, i, arg, value));
         // A wired argument reads exactly like the operation's own input box: dimmed, with
-        // what is arriving on the wire where its placeholder would be — or, when the
-        // control has no text of its own to overwrite, on a line just below it.
+        // what is arriving on the wire where its placeholder would be. A control with no
+        // text of its own is replaced by that value, so every piped argument reads the
+        // same way instead of some carrying a hint line underneath.
         if (connected) {
-            if (!argPreviewField(control)) row.appendChild(wireHintLine(node, portName));
-            applyWireHint(control, node, portName);
+            if (argPreviewField(control)) applyWireHint(control, node, portName);
+            else control.replaceChildren(wireValueBox(node, portName));
         }
         if (canWire) bindInputPort($(".port.in", row), node.id, portName);
         wrap.appendChild(row);
@@ -10299,6 +11166,9 @@ function buildError(node) {
 }
 
 function refreshNodePreview(node) {
+    // Errors and values change here; the map reads both, and may reach this before any
+    // preview element, so ask it to repaint before the early return below.
+    scheduleMinimap();
     const el = nodeEl(node.id);
     if (!el) return;
     // A gate reports what is waiting on it, which only the latest run knows.
@@ -10396,6 +11266,9 @@ function beginTitleEdit(node, titleEl) {
 let edgeFrame = 0;
 let edgeTimer = 0;
 function scheduleEdges() {
+    // Keep the overview in step with the wires: pan, zoom, node drags and resizes all
+    // come through here. The map coalesces its own paints, so this costs one rAF.
+    scheduleMinimap();
     // A frame can be dropped when the page is not being painted — a background tab, or a
     // reload where the first frame is requested before the document is shown. The timer
     // guarantees the wires are drawn anyway, instead of staying missing until the next edit.
@@ -10680,6 +11553,8 @@ function kbNavBlocked() {
     const active = document.activeElement;
     if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" ||
                    active.tagName === "SELECT" || active.isContentEditable)) return true;
+    // The map owns the arrows and Enter while either of its controls has focus.
+    if (active && active.closest && active.closest(".minimap")) return true;
     if (tour.open) return true;
     if (cmdkEl && !cmdkEl.hidden) return true;
     if (fileMenu && fileMenu.panel && !fileMenu.panel.hidden) return true;
@@ -11352,6 +12227,9 @@ function kbHandleKey(ev) {
 // rest of the editor's shortcuts do.
 function bindKeyboardNodeNav() {
     document.addEventListener("keydown", kbHandleKey, true);
+    // Registered after the card handler on purpose: the same target runs listeners in
+    // registration order, so a key the card handler used is already defaultPrevented.
+    document.addEventListener("keydown", minimapHotkey, true);
     // Let go of a pan key and the camera coasts to a stop; losing focus must not leave a
     // direction stuck down and the graph drifting.
     document.addEventListener("keyup", ev => {
@@ -12000,9 +12878,11 @@ function startPan(ev) {
     // A finger on the canvas belongs to bindTouchGestures: one finger pans, two pinch, and
     // both suppress the page's own gesture so the two paths never fight over the same touch.
     if (ev.pointerType === "touch") return;
+    minimapCancelGlide();
     const el = ev.target;
     if (el.closest(".node") || el.closest(".port") || el.closest(".toolbar") || el.closest(".marquee") ||
-        el.closest(".selection-bar") || el.closest(".stage-controls") || el.closest(".run-status") || el.closest(".edge-group")) return;
+        el.closest(".selection-bar") || el.closest(".stage-controls") || el.closest(".run-status") ||
+        el.closest(".minimap") || el.closest(".edge-group")) return;
     // Shift on empty canvas is the marquee gesture, not a pan.
     if (ev.shiftKey) { startMarquee(ev); return; }
     ev.preventDefault();
@@ -19318,6 +20198,7 @@ function setPalette(id, save = true) {
     if (save) localStorage.setItem(PALETTE_KEY, palette.id);
     syncPaletteButtons();
     syncThemeColor();
+    scheduleMinimap();
 }
 
 function renderPalettes() {
@@ -19354,6 +20235,7 @@ function setTheme(theme) {
         btn.title = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
     }
     syncThemeColor();
+    scheduleMinimap();
 }
 function initTheme() {
     let saved = localStorage.getItem(THEME_KEY);
@@ -22430,7 +23312,7 @@ function bindTouchGestures(stageEl) {
     let base = null;        // where the world sits under the fingers when this frame began
     let moved = false;
     const onCanvas = target => !target.closest(
-        ".node, .port, .toolbar, .marquee, .selection-bar, .stage-controls, .run-status, .edge-group"
+        ".node, .port, .toolbar, .marquee, .selection-bar, .stage-controls, .run-status, .minimap, .edge-group"
     );
     const centre = touches => {
         let x = 0, y = 0;
@@ -22561,13 +23443,32 @@ function bindGlobalEvents() {
     stage.addEventListener("drop", ev => {
         const op = ev.dataTransfer?.getData("application/x-cipherflow-op");
         const type = ev.dataTransfer?.getData("application/x-cipherflow-type");
-        const file = ev.dataTransfer?.files?.[0];
+        const files = [...(ev.dataTransfer?.files || [])];
+        const file = files[0];
         if (op || type) {
             ev.preventDefault();
             const p = screenToWorld(ev.clientX, ev.clientY);
             if (op && !OPS[op]?.flowControl) addOperationNode(op, p.x - 150, p.y - 40);
             else if (type) addGraphNode(type, p.x - 140, p.y - 40);
             stage.classList.remove("file-drag");
+        } else if (files.length > 1) {
+            // A multi-file drop is a bulk import: every file gets its own node instead of
+            // only the first one being read. They land in rows under the pointer. Only a
+            // single dropped file can be a graph load, because one canvas cannot open two
+            // graphs at once, so JSON in a batch imports as file data too.
+            ev.preventDefault();
+            const p = screenToWorld(ev.clientX, ev.clientY);
+            const cols = 3;
+            const placed = files.map((f, i) => {
+                const node = makeNode("file", {
+                    x: p.x - 140 + (i % cols) * 334,
+                    y: p.y - 50 + Math.floor(i / cols) * 220
+                });
+                state.nodes.push(node);
+                return {node, file: f};
+            });
+            renderAllNodes();
+            for (const entry of placed) readFileToNode(entry.node, entry.file);
         } else if (file) {
             ev.preventDefault();
             // A dropped graph file loads as a graph; anything else becomes a file node.
@@ -23704,6 +24605,7 @@ async function init() {
     $("#snapBtnIcon").innerHTML = svg("snap");
     $("#orderBtnIcon").innerHTML = svg("order");
     initSnap();
+    initMinimap();
     $("#themeBtn").innerHTML = iconFill(document.documentElement.dataset.theme === "dark" ? "sun" : "moon");
     $("#githubBtn").innerHTML = iconFill("github");
     $("#labOpenBtn").innerHTML = iconFill("flask");

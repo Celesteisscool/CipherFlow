@@ -367,6 +367,20 @@ ${css}
             <button class="zoom-btn fit-btn" id="orderBtn" title="Order nodes: lay the graph out left to right"><span id="orderBtnIcon"></span>Order</button>
         </div>
         <div class="run-status" id="runStatus" title="Last run summary"><span class="status-dot"></span><span id="runStatusText">Loading engine…</span></div>
+        <div class="minimap" id="minimap" data-open="false">
+            <div class="minimap-head">
+                <span class="minimap-title">Map</span>
+            </div>
+            <div class="minimap-body" id="minimapBody">
+                <canvas id="minimapCanvas" tabindex="0"
+                        aria-label="Mini map of the graph. Drag the outlined box to move the view, click to jump, or use the arrow keys, plus and minus to zoom, Enter, or Escape to fold it."></canvas>
+                <div class="minimap-tip" id="minimapTip" role="tooltip" hidden></div>
+                <div class="minimap-empty" id="minimapEmpty" hidden>Nothing on the canvas yet</div>
+            </div>
+            <button class="minimap-pill" id="minimapPill" type="button"
+                    aria-expanded="false" aria-controls="minimapBody" aria-keyshortcuts="M"
+                    title="Show the mini map (M)"></button>
+        </div>
     </main>
 
     <aside class="sidebar" id="sidebar">
@@ -546,6 +560,7 @@ ${css}
                 <summary><h3>Canvas, wires and view</h3></summary>
                 <ul>
                     <li>Drag a node by its title bar to move it; drag the dotted canvas to pan, or scroll to zoom. <b>Fit</b>, in the bottom-left controls, frames the whole graph.</li>
+                    <li>The <b>Map</b> in the top-right corner previews the whole graph: hover the pill to peek, press <kbd>M</kbd> to open and focus it, and it folds itself when the pointer leaves (or on <kbd>Escape</kbd>). Drag the outlined box to move the view, click elsewhere on the map to jump there, and hover a block for its title. While the map has focus the arrow keys move the view (<kbd>Shift</kbd> for a bigger step), <kbd>Enter</kbd> recentres on the selection, and <kbd>+</kbd>/<kbd>−</kbd> zoom the canvas. It is hidden below 900px.</li>
                     <li>Drop an operation from the list <b>onto a wire</b> and it <b>splices</b> in where it landed: the wire splits and both halves reattach to the new node, so a step can be added to the middle of a chain without cutting the wire by hand. It is one undo step, and a node with no main input and output (a Note, a flow-control step, a two-sided tool) is refused and lands beside the wire instead.</li>
                     <li>The <b>chevron</b> in a node's header collapses it. Wires stay connected while collapsed.</li>
                     <li>A <b>Note</b>, from the Graph list, is a sticky note on the canvas: no ports and nothing to run, just somewhere to explain the graph. Click one of the six dots along its bottom edge to tint it; the words and the tint are saved with the graph, and a resized note gives the extra room to its text. Dragging the note card onto a node and <b>dropping</b> it there <b>sticks</b> the note under that node: the card under the pointer is outlined, and letting go turns the note into a caption hanging off that node's bottom edge. The node takes the note's tint, and the caption travels with it through drags, resizes, Snap and Order, is edited right there, and saves as part of the graph. Letting go anywhere else just moves the note. A node wears one caption; the <b>×</b> on it lets the note go and puts it back on the canvas as a card.</li>

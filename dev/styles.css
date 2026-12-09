@@ -1927,6 +1927,20 @@ select.control { padding-right: 4px; }
     justify-content: center;
 }
 .brand-mark svg { width: 12px; height: 12px; stroke: currentColor; fill: none; }
+/* Simple mode leaves the icon row so the lab flask stays on screen: it gets its own
+ * full-width button above the node-list actions. */
+.sidebar-simple.btn-secondary {
+    width: 100%;
+    height: 34px;
+    margin: 0 0 12px;
+    justify-content: center;
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 11.5px;
+    text-decoration: none;
+}
+.sidebar-simple.btn-secondary:hover { color: var(--accent); border-color: var(--accent); }
+.sidebar-simple svg { width: 14px; height: 14px; }
 .sidebar-title-row { display: flex; align-items: center; gap: 8px; }
 /* The GitHub link sits in that row as an anchor, so it borrows the icon button's square and
  * drops the link colour and underline a bare anchor would otherwise bring. */
@@ -3672,10 +3686,10 @@ kbd {
 body { --sym-drawer-w: 309px; }
 .sym-rail {
     position: fixed;
-    /* Inset to the canvas card's inner edge (its 1px border) so the rail stops at the
-       border instead of running past it to the window edge. */
-    left: 1px; top: 1px; bottom: 1px;
-    width: 30px;
+    /* Flush to the window edge and under the stage border, so the symbols rail has no
+       frame of its own. */
+    left: 0; top: 0; bottom: 0;
+    width: 31px;
     z-index: 56;
     pointer-events: none;
     /* Rides the drawer's leading edge. The panel starts at the card's inner edge exactly
@@ -3688,14 +3702,13 @@ body.sym-drawer-open .sym-rail { transform: translateX(var(--sym-drawer-w)); }
     pointer-events: auto;
     position: absolute;
     left: 0; top: 0; bottom: 0;
-    width: 30px;
+    width: 31px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 9px;
     padding: 11px 0;
     border: none;
-    border-right: 1px solid var(--line);
     background: var(--panel);
     color: var(--muted);
     cursor: pointer;
@@ -3722,14 +3735,14 @@ body.sym-drawer-open .sym-rail { transform: translateX(var(--sym-drawer-w)); }
 }
 /* The rail covers the card's left edge, so the stage controls that hang off it step right. */
 body.has-sym-rail .stage-controls { left: 32px; }
-body.has-sym-rail .toolbar { left: 31px; }
+body.has-sym-rail .toolbar { left: 43px; }
 
 .sym-drawer {
     position: fixed;
-    /* Starts at the card's inner edge, with the bar ahead of it. -100% (not -105%) parks
-       it exactly one panel-width away, so its right edge and the bar's left edge stay
+    /* Flush to the window edges so the open panel has no gap around it. -100% (not -105%)
+       parks it exactly one panel-width away, so its right edge and the bar's left edge stay
        flush for the whole slide instead of the panel passing underneath the bar. */
-    left: 13px; top: 13px; bottom: 13px;
+    left: 0; top: 0; bottom: 0;
     /* Sized to the sample grid: five 50px cells plus four 3px gaps, the row's 9px padding
        and border, the list's 8px padding and its 10px thin scrollbar. Measured in headless
        Chrome: row content 262px, cell 50.0px, grid flush with the row's right edge.
@@ -3740,8 +3753,6 @@ body.has-sym-rail .toolbar { left: 31px; }
     flex-direction: column;
     min-height: 0;
     background: var(--panel);
-    border-right: 1px solid var(--line);
-    box-shadow: var(--shadow);
     transform: translateX(-100%);
     visibility: hidden;
     transition: transform 180ms ease, visibility 0s linear 180ms;

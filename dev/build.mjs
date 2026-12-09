@@ -203,10 +203,20 @@ const modules = moduleFiles.map(file => ({
 const meta = fs.readFileSync(path.join(ROOT, "dev/meta.json"), "utf8");
 const tests = JSON.parse(fs.readFileSync(path.join(ROOT, "dev/testplan.json"), "utf8"));
 const css = fs.readFileSync(path.join(ROOT, "dev/styles.css"), "utf8");
+// Simple reuses the editor's tokens and components, then its own layout. The two files are
+// concatenated into one stylesheet so the subpage makes a single CSS request.
+const simpleJs = fs.readFileSync(path.join(ROOT, "dev/simple.js"), "utf8");
+const simpleCss = css + "\n" + fs.readFileSync(path.join(ROOT, "dev/simple.css"), "utf8");
 // The toy nodes play from files beside the page: the Bad Apple PV and the DOOM engine, each
 // fetched only when its card is first used, so dev/app.js just names the paths and no copy is
 // inlined here.
 const app = fs.readFileSync(path.join(ROOT, "dev/app.js"), "utf8");
+// The engine and the Magic machinery live in one shared script: the editor inlines it, and
+// the Simple subpage loads the same file from assets/. One source, two pages.
+const magicCore = fs.readFileSync(path.join(ROOT, "dev/magic-core.js"), "utf8");
+// The graph-link encoder is shared the same way: the editor inlines it, and Simple loads it
+// from assets/ so both pages write the same `#g=` format.
+const shareLink = fs.readFileSync(path.join(ROOT, "dev/share-link.js"), "utf8");
 // The symbol tag vocabulary and its measurements, shared with the build scripts: the app
 // runs this exact file over a picture, dev/symbols/tags.mjs runs it over the shipped art.
 const tagMath = fs.readFileSync(path.join(ROOT, "dev/symbols/tagmath.js"), "utf8");
@@ -240,6 +250,12 @@ const MODULE_OUT = path.join(ASSET_DIR, "modules");
 fs.rmSync(MODULE_OUT, {recursive: true, force: true});
 fs.mkdirSync(MODULE_OUT, {recursive: true});
 fs.writeFileSync(path.join(ASSET_DIR, "chefworker.js"), worker);
+fs.writeFileSync(path.join(ASSET_DIR, "magic-core.js"), magicCore);
+fs.writeFileSync(path.join(ASSET_DIR, "share-link.js"), shareLink);
+// Simple fetches the catalogue from here instead of carrying a second copy of the metadata.
+fs.writeFileSync(path.join(ASSET_DIR, "meta.json"), meta);
+fs.writeFileSync(path.join(ASSET_DIR, "simple.js"), simpleJs);
+fs.writeFileSync(path.join(ASSET_DIR, "simple.css"), simpleCss);
 for (const m of modules) fs.writeFileSync(path.join(MODULE_OUT, m.name + ".js"), m.source);
 fs.writeFileSync(path.join(ASSET_DIR, "glyphs.json"), JSON.stringify(glyphs));
 /* Verification-lab carriers are too big to ride inside the plan: the lab fetches a
@@ -265,7 +281,7 @@ fs.writeFileSync(path.join(ASSET_DIR, "testplan.json"), JSON.stringify(tests));
 fs.copyFileSync(path.join(ROOT, "dev/badapple.webm"), path.join(ASSET_DIR, "badapple.webm"));
 // The DOOM node boots this module: linuxdoom-1.10 built to WebAssembly, shareware WAD inside.
 fs.copyFileSync(path.join(ROOT, "dev/doom.wasm"), path.join(ASSET_DIR, "doom.wasm"));
-const fixedAssets = ["chefworker.js", "glyphs.json", "testplan.json", "badapple.webm", "doom.wasm"]
+const fixedAssets = ["chefworker.js", "magic-core.js", "share-link.js", "meta.json", "simple.js", "simple.css", "glyphs.json", "testplan.json", "badapple.webm", "doom.wasm"]
     .reduce((n, name) => n + fs.statSync(path.join(ASSET_DIR, name)).size, 0);
 const assetBytes = fixedAssets + testplanFixtureBytes + modules.reduce((n, m) => n + Buffer.byteLength(m.source), 0);
 console.log("assets:", (assetBytes / 1024 / 1024).toFixed(1), "MB in", modules.length, "modules");
@@ -386,6 +402,7 @@ ${css}
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
             <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version ${APP_VERSION}">CipherFlow · v${APP_VERSION}</span></div>
+            <a class="btn-secondary sidebar-simple" id="simpleBtn" href="Simple/" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -698,6 +715,14 @@ ${chessJs}
 </script>
 
 <script>
+${magicCore}
+</script>
+
+<script>
+${shareLink}
+</script>
+
+<script>
 ${app}
 </script>
 </body>
@@ -706,4 +731,171 @@ ${app}
 
 fs.writeFileSync(OUT, html);
 console.log("wrote", OUT, (html.length / 1024 / 1024).toFixed(2), "MB");
+
+// CipherFlow Simple ---------------------------------------------------------
+// One centred column beside the editor: the same shared scripts, a smaller stylesheet, and
+// no analytics. Every asset it needs is fetched from ../assets/ so the page works from
+// /Simple/ on Pages and on the local server.
+const simpleHtml = `<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ecece8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="${faviconHref("#17181a", "#f8f8f5")}">
+<link rel="icon" type="image/svg+xml" href="${faviconHref("#eef0f4", "#14171c")}" media="(prefers-color-scheme: dark)">
+<script>
+// Match the editor: apply the saved theme and palette before the first paint.
+(function () {
+    try {
+        var t = localStorage.getItem("cipherflow.theme.v1") ||
+            (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t;
+        var p = localStorage.getItem("cipherflow.palette.v1");
+        if (p && p !== "default") document.documentElement.dataset.palette = p;
+    } catch (e) { /* storage unavailable; keep the default */ }
+})();
+</script>
+<title>CipherFlow Simple</title>
+<meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
+<meta name="cipherflow-version" content="${APP_VERSION}">
+<link rel="stylesheet" href="../assets/simple.css">
+<noscript><style>.simple-shell{display:none !important}</style></noscript>
+</head>
+<body>
+<noscript>
+    <div class="simple-noscript card">
+        <h1>CipherFlow Simple needs JavaScript</h1>
+        <p>The page runs entirely in your browser. Enable JavaScript and reload to use it.</p>
+    </div>
+</noscript>
+<div class="simple-shell">
+    <header class="simple-head">
+        <div class="simple-brand">
+            <span class="simple-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="3.2" r="1.55"/><circle cx="12" cy="8" r="1.55"/><circle cx="4" cy="12.8" r="1.55"/><path d="M5.5 3.9 10.4 7.1M5.5 12.1 10.4 8.9"/></svg></span>
+            <div>
+                <h1>CipherFlow Simple</h1>
+                <p id="simpleSubtitle">Paste text or drop a file — Magic finds what it is.</p>
+            </div>
+        </div>
+        <div class="simple-controls">
+            <div class="seg" role="group" aria-label="Mode">
+                <button type="button" class="on" data-direction="decode" aria-pressed="true">Decode</button>
+                <button type="button" data-direction="encode" aria-pressed="false">Encode</button>
+            </div>
+            <button class="icon-button" id="simpleTheme" type="button" title="Switch to dark mode" aria-label="Switch to dark mode"></button>
+            <a class="icon-button" href="../index.html" title="Open the full editor" aria-label="Open the full editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+        </div>
+    </header>
+
+    <main>
+        <section class="card simple-card" aria-labelledby="inputTitle">
+            <h2 id="inputTitle" class="sr-only">Input</h2>
+            <div class="tabs" role="tablist" aria-label="Input">
+                <button type="button" role="tab" id="tabText" aria-controls="panelText" aria-selected="true" tabindex="0" data-tab="text">Text</button>
+                <button type="button" role="tab" id="tabFiles" aria-controls="panelFiles" aria-selected="false" tabindex="-1" data-tab="files">Files</button>
+            </div>
+
+            <div class="tab-panel" id="panelText" role="tabpanel" aria-labelledby="tabText">
+                <label class="sr-only" for="simpleText">Text to explain</label>
+                <textarea id="simpleText" rows="8" spellcheck="false" placeholder="Paste ciphertext, encoded text, or anything you want Magic to explain…"></textarea>
+                <div class="simple-meta"><span id="byteCount">0 bytes</span><span id="byteWarn" class="warn" hidden>Only the first 4,000 bytes are swept.</span></div>
+                <div class="field">
+                    <label for="textKey">Key (optional)</label>
+                    <input id="textKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                </div>
+                <div class="field" id="depthField">
+                    <span class="label" id="depthLabel">Search depth</span>
+                    <div class="seg simple-depth" role="group" aria-labelledby="depthLabel">
+                        <button type="button" class="on" data-depth="quick" aria-pressed="true">Quick</button>
+                        <button type="button" data-depth="thorough" aria-pressed="false">Thorough</button>
+                    </div>
+                    <p class="hint" id="depthHint">Sweeps the base library and the deep families.</p>
+                </div>
+                <div class="simple-actions">
+                    <button class="btn-primary" id="runBtn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run Magic</button>
+                </div>
+                <div class="encode-tools" id="encodePanel" hidden>
+                    <label class="sr-only" for="encoderSearch">Search encoders</label>
+                    <input id="encoderSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search encoders — base64, hex, morse…">
+                    <div class="encode-head"><span>Encoders</span><span id="encoderCount"></span></div>
+                    <ul class="result-list encode-list" id="encoderList" aria-label="Encoders"></ul>
+                    <p class="encode-empty" id="encoderEmpty" role="status" hidden></p>
+                </div>
+            </div>
+
+            <div class="tab-panel" id="panelFiles" role="tabpanel" aria-labelledby="tabFiles" hidden>
+                <input id="fileInput" type="file" multiple hidden>
+                <button class="drop-zone" id="dropZone" type="button"><span class="drop-full">Drop files here, or <b>choose files</b></span><span class="drop-short">Choose files</span></button>
+                <p class="simple-error" id="fileError" role="status" hidden></p>
+                <ul class="file-list" id="fileList"></ul>
+                <p class="empty-files" id="emptyFiles">No files yet. Drop one above.</p>
+                <div class="field">
+                    <label for="filesKey">Key for these files (optional)</label>
+                    <input id="filesKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                </div>
+                <div class="simple-actions">
+                    <button class="btn-primary" id="runSelectedBtn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run selected</button>
+                    <button class="btn-secondary" id="runAllFilesBtn" type="button" disabled>Run all (0)</button>
+                </div>
+            </div>
+            <p class="library-status" id="libraryStatus" role="status">Loading the library…</p>
+        </section>
+
+        <div class="run-progress" id="runProgress" role="status" aria-live="polite" aria-atomic="false" hidden>
+            <span class="run-bar" aria-hidden="true"></span>
+            <p id="runProgressText"></p>
+        </div>
+
+        <section class="card simple-answer" id="answerCard" hidden aria-labelledby="answerTitle">
+            <h2 class="sr-only" id="answerTitle" tabindex="-1">Answer</h2>
+            <div id="answerBody" hidden>
+                <div class="answer-head">
+                    <div class="answer-title"><span class="answer-op" id="answerOp"></span><span class="answer-args" id="answerArgs"></span></div>
+                    <div class="answer-side"><span class="answer-pill" id="answerPill" hidden></span><span class="answer-track" aria-hidden="true"><span class="answer-bar" id="answerBar"></span></span><span class="answer-score" id="answerScore"></span></div>
+                </div>
+                <div class="answer-media" id="answerMedia" hidden></div>
+                <pre class="answer-text" id="answerText" tabindex="0"></pre>
+                <div class="answer-binary" id="answerBinary" hidden>
+                    <span class="file-icon answer-binary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+                    <span class="binary-copy"><span class="binary-name" id="answerBinaryName"></span><span class="binary-size" id="answerBinarySize"></span></span>
+                </div>
+                <p class="answer-note" id="answerNote" hidden></p>
+                <div class="answer-actions">
+                    <button class="btn-secondary" id="copyAnswer" type="button" disabled>Copy</button>
+                    <button class="btn-secondary" id="downloadAnswer" type="button" disabled>Download</button>
+                    <a class="btn-secondary" id="openInEditor" href="../index.html" hidden>Open in editor</a>
+                </div>
+            </div>
+            <p class="answer-error" id="answerError" role="alert" hidden></p>
+            <button class="btn-secondary answer-retry" id="retryBtn" type="button" hidden>Retry</button>
+            <div class="answer-warning" id="answerWarning" role="status" hidden></div>
+            <div class="results-head" id="resultsHead"><span>Results</span><span id="resultCount"></span></div>
+            <ol class="result-list" id="resultList"></ol>
+            <p class="results-pending" id="resultsPending" role="status" hidden>Testing the library — rankings appear here as results arrive…</p>
+            <div class="results-empty" id="resultsEmpty" role="status" hidden>
+                <p>Nothing in the library produced usable output for this input.</p>
+                <p class="results-hint">Try a longer input, add a key, or open the editor.</p>
+            </div>
+            <button class="btn-secondary show-more" id="showMore" type="button" hidden>Show 30 more</button>
+        </section>
+
+        <footer class="simple-foot">
+            <p>Nothing leaves this page. CipherFlow Simple · v<span id="simpleVersion">${APP_VERSION}</span></p>
+            <p><a href="../index.html">Open the full editor</a></p>
+        </footer>
+    </main>
+</div>
+<script src="../assets/magic-core.js"></script>
+<script src="../assets/share-link.js"></script>
+<script src="../assets/simple.js"></script>
+</body>
+</html>
+`;
+fs.mkdirSync(path.join(ROOT, "Simple"), {recursive: true});
+fs.writeFileSync(path.join(ROOT, "Simple", "index.html"), simpleHtml);
+console.log("wrote Simple/index.html", (simpleHtml.length / 1024).toFixed(1), "KB");
 console.log("worker", worker.length, "modules", modules.length);

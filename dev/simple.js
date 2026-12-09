@@ -1,0 +1,1645 @@
+/* CipherFlow Simple — page shell, decode and encode ------------------------------
+ * The page is a single centred column: text or files in, Magic's answer out. The
+ * catalogue, engine and Magic scoring come from the shared magic-core; this file
+ * owns the DOM, the run token, the per-input results, the file queue, the encoder
+ * list and the answer.
+ */
+(() => {
+"use strict";
+
+const MAX_FILE = 64 * 1024 * 1024;
+const LARGE_FILE = 24 * 1024 * 1024;
+const SWEEP_BYTES = 4000;
+const RENDER_CHARS = 64 * 1024;
+const SHOW_FIRST = 10;
+const SHOW_MAX = 40;
+const ENCODER_COMMON = CipherFlowMagic.MAGIC_COMMON_ENCODERS;
+const ENCODER_MATCH_MAX = 20;
+const THEME_KEY = "cipherflow.theme.v1";
+const STORAGE_KEY = "cipherflow.simple.v1";
+const BRIDGE_DB = "cipherflow.simple.v1";
+const BRIDGE_STORE = "carriers";
+const BRIDGE_AGE = 15 * 60 * 1000;
+const VERSION = document.querySelector('meta[name="cipherflow-version"]')?.content || "dev";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8");
+const strictDecoder = new TextDecoder("utf-8", {fatal: true});
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.1 5.1l1.4 1.4M17.5 17.5l1.4 1.4M18.9 5.1l-1.4 1.4M6.5 17.5l-1.4 1.4"/></svg>`;
+const MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.2A8.4 8.4 0 1 1 8.8 4a6.6 6.6 0 0 0 11.2 11.2z"/></svg>`;
+const FILE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>`;
+
+const EXT_MIME = {
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+    bmp: "image/bmp", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff",
+    ico: "image/x-icon", tga: "image/x-tga",
+    wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg",
+    flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", opus: "audio/opus",
+    txt: "text/plain", csv: "text/csv", json: "application/json", xml: "application/xml",
+    pdf: "application/pdf", zip: "application/zip", gz: "application/gzip", tar: "application/x-tar"
+};
+
+let files = [];
+let fileSeq = 0;
+let selectedFile = null;
+let direction = "decode";
+let activeTab = "text";
+let depth = "quick";
+let meta = null;
+let libraryReady = false;
+let engine = null;
+let running = false;
+let runToken = 0;
+let textResult = null;
+let queue = null;
+let current = null;
+let encodeResult = null;
+let encodeSearch = "";
+let encodeFiltered = [];
+let encoderAll = null;
+let decodeTab = "text";
+let saveTimer = 0;
+let hydrating = true;
+let keyboardRun = false;
+let copyText = "";
+let copyTimer = 0;
+let downloadData = null;
+
+function formatSize(n) {
+    const size = Number(n) || 0;
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`;
+    return `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function setLibraryStatus(message, state = "") {
+    const status = $("#libraryStatus");
+    status.textContent = message;
+    status.dataset.state = state;
+}
+
+function applyTheme() {
+    const dark = document.documentElement.dataset.theme === "dark";
+    const button = $("#simpleTheme");
+    button.innerHTML = dark ? SUN : MOON;
+    const label = dark ? "Switch to light mode" : "Switch to dark mode";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+}
+
+function toggleTheme() {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
+    applyTheme();
+}
+
+function updateTextMeta() {
+    const text = $("#simpleText").value;
+    const count = encoder.encode(text).length;
+    $("#byteCount").textContent = `${count.toLocaleString("en-US")} ${count === 1 ? "byte" : "bytes"}`;
+    $("#byteWarn").hidden = count <= SWEEP_BYTES;
+}
+
+function growText() {
+    const area = $("#simpleText");
+    const line = 22;
+    area.style.height = "auto";
+    area.style.height = `${Math.min(Math.max(area.scrollHeight, 8 * line), 20 * line)}px`;
+}
+
+function updateRunState() {
+    const button = $("#runBtn");
+    if (!button) return;
+    if (running) {
+        button.disabled = false;
+        button.classList.add("stop");
+        button.innerHTML = `<span class="stop-square" aria-hidden="true"></span>Stop`;
+        return;
+    }
+    button.classList.remove("stop");
+    button.textContent = direction === "encode" ? "Encode" : "Run Magic";
+    button.disabled = !libraryReady || !$("#simpleText").value.trim();
+}
+
+function setRunningChrome(on) {
+    running = on;
+    $("#simpleText").disabled = on;
+    $("#textKey").disabled = on;
+    $("#filesKey").disabled = on;
+    $("#fileInput").disabled = on;
+    $("#dropZone").disabled = on;
+    $("#encoderSearch").disabled = on;
+    for (const button of $$("[data-depth], [data-direction], [data-tab]")) button.disabled = on;
+    renderFiles();
+    updateRunState();
+    updateTabMarks();
+}
+
+function setProgress(message) {
+    const box = $("#runProgress");
+    box.hidden = false;
+    $("#runProgressText").textContent = message;
+}
+
+function hideProgress() {
+    $("#runProgress").hidden = true;
+    $("#runProgressText").textContent = "";
+}
+
+function visibleTabs() {
+    return $$("[data-tab]").filter(tab => !tab.hidden);
+}
+
+function applyTab(name) {
+    activeTab = name;
+    for (const tab of $$("[data-tab]")) {
+        const on = tab.dataset.tab === name;
+        tab.classList.toggle("on", on);
+        tab.setAttribute("aria-selected", String(on));
+        tab.tabIndex = on ? 0 : -1;
+    }
+    $("#panelText").hidden = name !== "text";
+    $("#panelFiles").hidden = name !== "files";
+    updateTabMarks();
+}
+
+function setTab(name) {
+    if (running) return;
+    if (name === "files" && (direction === "encode" || $("#tabFiles").hidden)) name = "text";
+    applyTab(name);
+    syncCurrent();
+    renderResult();
+}
+
+function selectedEntry() {
+    return files.find(entry => entry.id === selectedFile) || null;
+}
+
+function activeResult() {
+    if (direction === "encode") return encodeResult;
+    if (activeTab === "text") return textResult;
+    return selectedEntry()?.result || null;
+}
+
+function syncCurrent() {
+    current = activeResult();
+}
+
+function setDirection(next) {
+    if (running) return;
+    const was = direction;
+    direction = next === "encode" ? "encode" : "decode";
+    const encode = direction === "encode";
+    for (const button of $$("[data-direction]")) {
+        const on = button.dataset.direction === direction;
+        button.classList.toggle("on", on);
+        button.setAttribute("aria-pressed", String(on));
+    }
+    $("#simpleSubtitle").textContent = encode
+        ? "See what your text turns into."
+        : "Paste text or drop a file — Magic finds what it is.";
+    $("#tabFiles").hidden = encode;
+    $("#depthField").hidden = encode;
+    $("#encodePanel").hidden = !encode;
+    if (encode) {
+        if (was !== "encode") decodeTab = activeTab;
+        applyTab("text");
+    } else if (was === "encode") {
+        applyTab(decodeTab === "files" && files.length ? "files" : "text");
+    }
+    syncCurrent();
+    updateRunState();
+    updateFileChrome();
+    renderResult();
+    scheduleSave();
+}
+
+function setDepth(next) {
+    if (running) return;
+    depth = next === "thorough" ? "thorough" : "quick";
+    for (const button of $$("[data-depth]")) {
+        const on = button.dataset.depth === depth;
+        button.classList.toggle("on", on);
+        button.setAttribute("aria-pressed", String(on));
+    }
+    $("#depthHint").textContent = depth === "thorough"
+        ? "Sweeps every operation configuration; can take minutes."
+        : "Sweeps the base library and the deep families.";
+    markDepthStale();
+    scheduleSave();
+}
+
+function showFileError(message) {
+    const error = $("#fileError");
+    error.textContent = message;
+    error.hidden = !message;
+}
+
+function updateTabMarks() {
+    const textBusy = running && queue?.current?.type === "text";
+    const fileBusy = running && files.some(entry => entry.sweeping);
+    const textMarks = direction === "encode" ? encodeResult : textResult;
+    $("#tabText").dataset.state = textBusy ? "busy" : textMarks ? "done" : "";
+    $("#tabFiles").dataset.state = fileBusy ? "busy" : files.some(entry => entry.result) ? "done" : "";
+}
+
+function updateFileChrome() {
+    const tab = $("#tabFiles");
+    tab.textContent = files.length ? `Files (${files.length})` : "Files";
+    $("#emptyFiles").hidden = files.length > 0;
+    const entry = selectedEntry();
+    const runSelected = $("#runSelectedBtn");
+    const runAll = $("#runAllFilesBtn");
+    if (running) {
+        runSelected.disabled = false;
+        runSelected.classList.add("stop");
+        runSelected.innerHTML = `<span class="stop-square" aria-hidden="true"></span>Stop`;
+        runAll.disabled = true;
+    } else {
+        runSelected.classList.remove("stop");
+        runSelected.textContent = "Run selected";
+        runSelected.disabled = !libraryReady || !entry || !entry.bytes;
+        runAll.textContent = `Run all (${files.length})`;
+        runAll.disabled = !libraryReady || !files.length;
+    }
+    updateTabMarks();
+}
+
+function renderFiles() {
+    const list = $("#fileList");
+    list.innerHTML = "";
+    for (const entry of files) {
+        const selected = entry.id === selectedFile;
+        const state = entry.sweeping ? "busy" : entry.result ? "done" : "";
+        const row = document.createElement("li");
+        row.className = `file-row${selected ? " on" : ""}`;
+        row.dataset.fileId = String(entry.id);
+        row.innerHTML = `
+            <button type="button" class="file-pick" data-pick-id="${entry.id}" aria-pressed="${selected}" title="Use ${escapeHtml(entry.name)}">
+                <span class="file-icon">${FILE_ICON}</span>
+                <span class="file-copy"><span class="file-name">${escapeHtml(entry.name)}</span><span class="file-size">${formatSize(entry.size)}</span></span>
+            </button>
+            ${state ? `<span class="file-state ${state}" aria-hidden="true"></span>` : ""}
+            <button type="button" class="file-remove" data-remove-id="${entry.id}" aria-label="Remove ${escapeHtml(entry.name)}" title="Remove">×</button>`;
+        for (const button of row.querySelectorAll("button")) button.disabled = running;
+        list.append(row);
+    }
+    updateFileChrome();
+}
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[ch]));
+}
+
+function selectFile(id) {
+    if (running) return;
+    selectedFile = id;
+    syncCurrent();
+    renderFiles();
+    renderResult();
+}
+
+async function addFiles(list) {
+    if (running) return;
+    const incoming = [...(list || [])];
+    const refused = [];
+    let added = 0;
+    for (const file of incoming) {
+        if (!file) continue;
+        if (file.size > MAX_FILE) {
+            refused.push(`Files up to 64 MB. This one is ${formatSize(file.size)}.`);
+            continue;
+        }
+        try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const entry = {
+                id: ++fileSeq,
+                name: file.name || `file ${fileSeq}`,
+                size: bytes.length,
+                mime: file.type || mimeForBytes(bytes) || mimeForName(file.name || ""),
+                bytes,
+                result: null,
+                sweeping: false
+            };
+            files.push(entry);
+            selectedFile = entry.id;
+            added++;
+        } catch {
+            refused.push(`${file.name || "This file"} could not be read.`);
+        }
+    }
+    showFileError(refused[0] || "");
+    if (added) {
+        applyTab("files");
+        syncCurrent();
+        renderFiles();
+        renderResult();
+    }
+}
+
+function removeFile(id) {
+    if (running) return;
+    const index = files.findIndex(entry => entry.id === id);
+    if (index < 0) return;
+    const [entry] = files.splice(index, 1);
+    revokeAnswer(entry.result);
+    if (selectedFile === id) {
+        const next = files[index] || files[index - 1] || null;
+        selectedFile = next ? next.id : null;
+    }
+    syncCurrent();
+    renderFiles();
+    renderResult();
+}
+
+/* ---------------------------------------------------------------- result model */
+function rowKey(row) {
+    return `${row.op}\u0000${JSON.stringify(row.args || [])}`;
+}
+
+function newResult(bytes, inputText, options = {}) {
+    return {
+        bytes,
+        inputText,
+        fileInput: Boolean(options.fileInput),
+        sourceType: options.sourceType || "text",
+        label: options.label || "",
+        depth: depth === "thorough" ? 10 : 5,
+        rows: [],
+        selectedKey: null,
+        selectedCache: null,
+        userSelected: false,
+        warning: "",
+        stopped: false,
+        ran: 0,
+        probed: 0,
+        showMore: false,
+        stale: false,
+        settled: false,
+        includedText: Boolean(options.includedText),
+        error: "",
+        bakeError: "",
+        answer: null,
+        baking: false,
+        bakeSeq: 0,
+        memo: new Map(),
+        rawText: new Map()
+    };
+}
+
+function revokeAnswer(result) {
+    if (!result) return;
+    if (result.answer?.url) {
+        try { URL.revokeObjectURL(result.answer.url); } catch { /* already gone */ }
+    }
+    result.answer = null;
+}
+
+function attachRawText(result, rows) {
+    for (const row of rows || []) {
+        if (!row || !row.op) continue;
+        const text = typeof row.text === "string" ? row.text : "";
+        result.rawText.set(rowKey(row), text.slice(0, 8192));
+    }
+}
+
+function probeText(result, row) {
+    const raw = result.rawText.get(rowKey(row));
+    return raw != null ? raw : String(row.preview || "");
+}
+
+function selectedRow(result = current) {
+    if (!result || !result.rows.length) return null;
+    if (result.selectedKey) {
+        const found = result.rows.find(row => rowKey(row) === result.selectedKey);
+        if (found) {
+            result.selectedCache = found;
+            return found;
+        }
+        if (result.selectedCache && rowKey(result.selectedCache) === result.selectedKey) {
+            return result.selectedCache;
+        }
+    }
+    result.selectedCache = result.rows[0];
+    return result.selectedCache;
+}
+
+function rankRows(rows, result) {
+    return CipherFlowMagic.rankMagicResults(rows, result.inputText, SHOW_MAX, result.memo);
+}
+
+function argSummary(row) {
+    const info = meta?.ops?.[row.op];
+    if (!info) return "";
+    const defaults = info.defaults || [];
+    const values = Array.isArray(row.args) ? row.args : defaults;
+    const parts = [];
+    for (let i = 0; i < values.length && parts.length < 3; i++) {
+        const value = values[i];
+        const fallback = defaults[i];
+        if (JSON.stringify(value) === JSON.stringify(fallback)) continue;
+        const name = info.args?.[i]?.name || `Argument ${i + 1}`;
+        if (/^(key|passphrase|password)$/i.test(name)) continue;
+        if (value === true) parts.push(name);
+        else if (value === false) parts.push(`${name}: off`);
+        else if (typeof value === "string") parts.push(`${name}: ${value.length > 28 ? `${value.slice(0, 27)}…` : value}`);
+        else if (typeof value === "number") parts.push(`${name}: ${value}`);
+    }
+    return parts.join(" · ");
+}
+
+function oneLine(value, max = 120) {
+    return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function ascii(bytes, offset, text) {
+    if (!bytes || bytes.length < offset + text.length) return false;
+    for (let i = 0; i < text.length; i++) {
+        if (bytes[offset + i] !== text.charCodeAt(i)) return false;
+    }
+    return true;
+}
+
+function mimeForBytes(bytes) {
+    if (!bytes || !bytes.length) return "";
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+    if (ascii(bytes, 0, "GIF8")) return "image/gif";
+    if (bytes[0] === 0x42 && bytes[1] === 0x4d) return "image/bmp";
+    if (ascii(bytes, 0, "RIFF") && ascii(bytes, 8, "WEBP")) return "image/webp";
+    if (ascii(bytes, 0, "RIFF") && ascii(bytes, 8, "WAVE")) return "audio/wav";
+    if (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) return "image/tiff";
+    if (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a) return "image/tiff";
+    if (ascii(bytes, 0, "OggS")) return "audio/ogg";
+    if (ascii(bytes, 0, "fLaC")) return "audio/flac";
+    if (ascii(bytes, 0, "ID3")) return "audio/mpeg";
+    if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
+    if (ascii(bytes, 4, "ftyp")) return "audio/mp4";
+    if (ascii(bytes, 0, "%PDF")) return "application/pdf";
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) return "application/zip";
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
+    return "";
+}
+
+function mimeForName(name) {
+    const match = /\.([a-z0-9]+)$/i.exec(String(name || ""));
+    return match ? EXT_MIME[match[1].toLowerCase()] || "" : "";
+}
+
+function sniffMime(bytes, name) {
+    return mimeForBytes(bytes) || mimeForName(name) || "application/octet-stream";
+}
+
+function extensionForMime(mime) {
+    const map = {
+        "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/bmp": "bmp",
+        "image/webp": "webp", "image/tiff": "tiff", "audio/wav": "wav", "audio/mpeg": "mp3",
+        "audio/ogg": "ogg", "audio/flac": "flac", "audio/mp4": "m4a", "application/pdf": "pdf",
+        "application/zip": "zip", "application/gzip": "gz"
+    };
+    return map[mime] || "bin";
+}
+
+function describeAnswer(bytes, outputFiles) {
+    let data = bytes;
+    let name = "";
+    if (outputFiles && outputFiles.length) {
+        data = outputFiles[0].bytes;
+        name = outputFiles[0].name || "";
+    }
+    const size = data?.length || 0;
+    if (!size) return {text: "", size, mime: "text/plain", name: name || "cipherflow-answer.txt"};
+    try {
+        const text = strictDecoder.decode(data);
+        const controls = (text.match(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g) || []).length;
+        if (controls <= Math.max(2, text.length * 0.01)) {
+            return {text, size, mime: "text/plain", name: name || "cipherflow-answer.txt"};
+        }
+    } catch { /* not text */ }
+    const mime = sniffMime(data, name);
+    const kind = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") ? "audio" : "file";
+    const answer = {
+        binary: true,
+        bytes: data,
+        size,
+        mime,
+        name: name || `cipherflow-answer.${extensionForMime(mime)}`,
+        kind
+    };
+    if (kind === "image" || kind === "audio") {
+        answer.url = URL.createObjectURL(new Blob([data], {type: mime}));
+    }
+    return answer;
+}
+
+function resultRowHtml(row, index, selected, best) {
+    const score = Math.max(0, Number(row.score) || 0);
+    const width = Math.min(100, Math.max(3, Math.round(100 * score / Math.max(1, best))));
+    const args = argSummary(row);
+    return `<li>
+        <button type="button" class="result-row${selected ? " on" : ""}" data-row-index="${index}" aria-pressed="${selected}">
+            <span class="result-rank">${index + 1}</span>
+            <span class="result-main">
+                <span class="result-op">${escapeHtml(row.label || row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span>
+                <span class="result-preview">${escapeHtml(oneLine(row.preview))}</span>
+            </span>
+            <span class="result-score"><span class="result-track"><span class="result-bar" style="width:${width}%"></span></span><span class="result-value">${Math.round(score)}</span></span>
+            <span class="result-check" aria-hidden="true">${selected ? "✓" : ""}</span>
+        </button>
+    </li>`;
+}
+
+function encoderCatalogue() {
+    if (!libraryReady || !meta) return [];
+    if (!encoderAll) encoderAll = CipherFlowMagic.encoderCandidates({key: ""});
+    return encoderAll;
+}
+
+function sortedEncodeRows(rows) {
+    const order = new Map(ENCODER_COMMON.map((name, index) => [name, index]));
+    return rows.slice().sort((a, b) => {
+        const ai = order.has(a.op) ? order.get(a.op) : Number.MAX_SAFE_INTEGER;
+        const bi = order.has(b.op) ? order.get(b.op) : Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        return a.op.localeCompare(b.op);
+    });
+}
+
+function encodeRowHtml(row, index, selected) {
+    const args = argSummary(row);
+    const length = row.length || (row.text || "").length;
+    return `<li>
+        <button type="button" class="result-row encode-row${selected ? " on" : ""}" data-encode-index="${index}" aria-pressed="${selected}">
+            <span class="result-rank">${index + 1}</span>
+            <span class="result-main">
+                <span class="result-op">${escapeHtml(row.label || row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span>
+                <span class="result-preview">${escapeHtml(oneLine(row.text))} · ${length.toLocaleString("en-US")} chars</span>
+            </span>
+            <span class="result-check" aria-hidden="true">${selected ? "✓" : ""}</span>
+        </button>
+    </li>`;
+}
+
+function encodeStaticHtml(row, index) {
+    const args = argSummary(row);
+    return `<li class="encode-static"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></li>`;
+}
+
+function renderEncodeList() {
+    const panel = $("#encodePanel");
+    const encode = direction === "encode";
+    panel.hidden = !encode;
+    if (!encode) {
+        $("#encoderList").innerHTML = "";
+        $("#encoderEmpty").hidden = true;
+        encodeFiltered = [];
+        return;
+    }
+    const query = encodeSearch.trim().toLowerCase();
+    const hasResult = Boolean(encodeResult);
+    const fresh = Boolean(encodeResult && encodeResult.rows.length);
+    const all = fresh
+        ? sortedEncodeRows(encodeResult.rows)
+        : encoderCatalogue().map(item => ({op: item.op, args: item.args, label: item.op, text: "", length: 0}));
+    let list;
+    if (fresh && query) {
+        list = all.filter(row => row.op.toLowerCase().includes(query)).slice(0, ENCODER_MATCH_MAX);
+    } else if (fresh) {
+        const common = all.filter(row => ENCODER_COMMON.includes(row.op));
+        list = (common.length ? common : all).slice(0, ENCODER_COMMON.length);
+    } else if (query) {
+        list = all.filter(row => row.op.toLowerCase().includes(query)).slice(0, ENCODER_MATCH_MAX);
+    } else {
+        const names = new Set(all.map(row => row.op));
+        list = ENCODER_COMMON.filter(name => names.has(name)).map(name => ({op: name, args: [], label: name, text: "", length: 0}));
+    }
+    encodeFiltered = fresh ? list : [];
+    const chosen = fresh && current === encodeResult ? encodeResult.selectedKey : "";
+    $("#encoderList").innerHTML = list
+        .map((row, index) => fresh ? encodeRowHtml(row, index, rowKey(row) === chosen) : encodeStaticHtml(row, index))
+        .join("");
+    $("#encoderList").hidden = !list.length;
+    const count = $("#encoderCount");
+    if (!libraryReady) count.textContent = "";
+    else if (hasResult) count.textContent = query
+        ? `${list.length} match${list.length === 1 ? "" : "es"} of ${encodeResult.rows.length}`
+        : `${encodeResult.rows.length} of ${encodeResult.probed || encodeResult.rows.length} encoders produced text`;
+    else count.textContent = `${encoderCatalogue().length} encoders${query ? ` · ${list.length} match${list.length === 1 ? "" : "es"}` : ""}`;
+    let message = "";
+    if (hasResult && !list.length && !running) {
+        message = query ? `No encoder matches “${encodeSearch.trim()}”.` : "No encoder produced text for this input.";
+    } else if (!hasResult && query && !list.length) {
+        message = `No encoder matches “${encodeSearch.trim()}”.`;
+    } else if (!hasResult && !query && !list.length && libraryReady) {
+        message = "No encoders are available.";
+    }
+    $("#encoderEmpty").hidden = !message;
+    $("#encoderEmpty").textContent = message;
+}
+
+function renderResult() {
+    const card = $("#answerCard");
+    if (!current) {
+        card.hidden = true;
+        renderEncodeList();
+        updateTabMarks();
+        return;
+    }
+    card.hidden = false;
+    const result = current;
+    const encode = direction === "encode";
+    const row = selectedRow(result);
+    const body = $("#answerBody");
+    const media = $("#answerMedia");
+    const pre = $("#answerText");
+    const binary = $("#answerBinary");
+    media.hidden = true;
+    media.replaceChildren();
+    binary.hidden = true;
+    pre.hidden = true;
+    pre.textContent = "";
+    $("#answerNote").hidden = true;
+    $("#answerNote").textContent = "";
+    downloadData = null;
+    copyText = "";
+    $("#copyAnswer").disabled = true;
+    $("#downloadAnswer").disabled = true;
+    $("#openInEditor").hidden = true;
+
+    if (row) {
+        body.hidden = false;
+        $("#answerOp").textContent = row.label || row.op;
+        const args = argSummary(row);
+        $("#answerArgs").textContent = args ? ` · ${args}` : "";
+        $("#answerScore").textContent = encode
+            ? `${(row.length || (row.text || "").length).toLocaleString("en-US")} chars`
+            : Number.isFinite(Number(row.score)) ? String(Math.round(row.score)) : "";
+        $(".answer-track").hidden = encode;
+        $("#answerBar").style.width = encode ? "0" : `${Math.min(100, Math.max(0, Math.round(Number(row.score) || 0)))}%`;
+
+        const answer = result.answer;
+        let note = "";
+        if (answer) {
+            if (answer.kind === "image" || answer.kind === "audio") {
+                const element = document.createElement(answer.kind === "image" ? "img" : "audio");
+                if (answer.kind === "image") {
+                    element.alt = `${row.label || row.op} output`;
+                } else {
+                    element.controls = true;
+                }
+                element.src = answer.url;
+                media.append(element);
+                media.hidden = false;
+                note = `${formatSize(answer.size)} · ${answer.mime}`;
+                downloadData = {bytes: answer.bytes, name: answer.name, mime: answer.mime};
+            } else if (answer.binary) {
+                $("#answerBinaryName").textContent = answer.name;
+                $("#answerBinarySize").textContent = `${formatSize(answer.size)} · ${answer.mime}`;
+                binary.hidden = false;
+                downloadData = {bytes: answer.bytes, name: answer.name, mime: answer.mime};
+            } else {
+                const full = answer.text || "";
+                pre.textContent = full ? full.slice(0, RENDER_CHARS) : "The operation returned no output.";
+                pre.hidden = false;
+                copyText = full;
+                note = full.length > RENDER_CHARS ? "The full result is larger — copy or download it." : "";
+                if (full) downloadData = {text: full, name: answer.name, mime: "text/plain"};
+            }
+        } else if (result.stopped) {
+            const probe = probeText(result, row);
+            pre.textContent = probe || "No output was recorded before the run stopped.";
+            pre.hidden = false;
+            copyText = probe;
+            if (probe) downloadData = {text: probe, name: "cipherflow-answer.txt", mime: "text/plain"};
+        } else if (result.baking) {
+            pre.textContent = probeText(result, row) || "Baking…";
+            pre.hidden = false;
+            note = "Baking the full answer…";
+        } else {
+            pre.textContent = probeText(result, row) || "Waiting for output…";
+            pre.hidden = false;
+        }
+
+        const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > LARGE_FILE);
+        if (bridgeTooLarge) {
+            note = note
+                ? `${note} · Too large to open in the editor — download it instead.`
+                : "Too large to open in the editor — download it instead.";
+        }
+        $("#answerNote").hidden = !note;
+        $("#answerNote").textContent = note;
+        $("#copyAnswer").disabled = !copyText;
+        $("#copyAnswer").textContent = "Copy";
+        $("#downloadAnswer").disabled = !downloadData;
+        $("#openInEditor").hidden = !result.settled || Boolean(result.error) || bridgeTooLarge;
+    } else {
+        body.hidden = true;
+        $("#answerOp").textContent = "";
+        $("#answerArgs").textContent = "";
+        $("#answerScore").textContent = "";
+        $("#answerBar").style.width = "0";
+        $(".answer-track").hidden = encode;
+    }
+
+    const pill = $("#answerPill");
+    let pillText = "";
+    if (result.stopped) pillText = "Stopped";
+    else if (result.baking) pillText = "Baking…";
+    else if (running) pillText = "Testing…";
+    else if (result.stale) pillText = "Out of date — run again";
+    pill.hidden = !pillText;
+    pill.textContent = pillText;
+
+    const engineError = result.error
+        ? (/^(the engine|magic)/i.test(result.error) ? result.error : `The engine could not start. ${result.error}`)
+        : "";
+    const error = engineError || result.bakeError || "";
+    $("#answerError").hidden = !error;
+    $("#answerError").textContent = error;
+    $("#retryBtn").hidden = !engineError || running;
+
+    const warning = error ? "" : result.stopped
+        ? "Stopped — the answer is the text found so far."
+        : result.warning;
+    $("#answerWarning").hidden = !warning;
+    $("#answerWarning").textContent = warning || "";
+
+    if (encode) {
+        $("#resultsHead").hidden = true;
+        $("#resultList").hidden = true;
+        $("#resultList").innerHTML = "";
+        $("#resultCount").textContent = "";
+        $("#resultsPending").hidden = true;
+        $("#resultsEmpty").hidden = true;
+        $("#showMore").hidden = true;
+    } else {
+        $("#resultsHead").hidden = false;
+        $("#resultList").hidden = false;
+        const visible = result.rows.slice(0, result.showMore ? SHOW_MAX : SHOW_FIRST);
+        const best = result.rows.reduce((max, item) => Math.max(max, Number(item.score) || 0), 0) || 1;
+        const chosen = row ? rowKey(row) : "";
+        $("#resultList").innerHTML = visible
+            .map((item, index) => resultRowHtml(item, index, rowKey(item) === chosen, best))
+            .join("");
+        $("#resultCount").textContent = result.rows.length
+            ? `${result.rows.length} result${result.rows.length === 1 ? "" : "s"}`
+            : "";
+        $("#resultsPending").hidden = !running || result.rows.length > 0;
+        $("#resultsEmpty").hidden = !(result.settled && !result.error && !result.rows.length);
+        $("#showMore").hidden = result.showMore || result.rows.length <= SHOW_FIRST;
+    }
+    renderEncodeList();
+    updateTabMarks();
+}
+
+function markResultStale(result) {
+    if (!result || running || result.stale) return;
+    result.stale = true;
+}
+
+// A text edit invalidates the text answer, the encode answer and every file answer
+// that was swept in a queue that also carried the text. The files keep their own
+// result; only the batch relationship makes the text relevant to them.
+function markTextInputStale() {
+    if (running) return;
+    markResultStale(textResult);
+    markResultStale(encodeResult);
+    for (const entry of files) if (entry.result?.includedText) markResultStale(entry.result);
+    renderResult();
+}
+
+function markTextKeyStale() {
+    if (running) return;
+    markResultStale(textResult);
+    markResultStale(encodeResult);
+    renderResult();
+}
+
+function markFilesKeyStale() {
+    if (running) return;
+    for (const entry of files) markResultStale(entry.result);
+    renderResult();
+}
+
+function markDepthStale() {
+    if (running) return;
+    markResultStale(textResult);
+    markResultStale(encodeResult);
+    for (const entry of files) markResultStale(entry.result);
+    renderResult();
+}
+
+/* ---------------------------------------------------------------- persistence */
+// Only the inputs a reload can reproduce are stored: the text, the two keys, the
+// direction and the depth. File bytes, names, answers and rows never are.
+function saveState() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    const text = $("#simpleText");
+    if (!text) return;
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            version: 1,
+            text: text.value,
+            textKey: $("#textKey").value,
+            filesKey: $("#filesKey").value,
+            direction,
+            depth
+        }));
+    } catch { /* storage unavailable: the page still works */ }
+}
+
+function scheduleSave() {
+    if (hydrating) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveState, 300);
+}
+
+/* ---------------------------------------------------------------- editor bridge */
+// The editor runs on the same origin, so a file answer can travel beside the link instead
+// of inside it: Simple parks the carrier in IndexedDB under a random ticket and appends
+// `&f=<ticket>`. The editor reads and deletes it once. Everything here is best effort: with
+// storage unavailable the link still opens, with an empty File Input.
+function openBridgeDb() {
+    return new Promise((resolve, reject) => {
+        let request;
+        try {
+            request = indexedDB.open(BRIDGE_DB, 1);
+        } catch (err) {
+            reject(err);
+            return;
+        }
+        request.onupgradeneeded = () => {
+            const db = request.result;
+            if (!db.objectStoreNames.contains(BRIDGE_STORE)) {
+                db.createObjectStore(BRIDGE_STORE, {keyPath: "id"});
+            }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("IndexedDB could not open"));
+        request.onblocked = () => reject(new Error("IndexedDB is blocked"));
+    });
+}
+
+function putCarrier(db, entry) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(BRIDGE_STORE, "readwrite");
+        tx.objectStore(BRIDGE_STORE).put(entry);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("The carrier could not be stored."));
+        tx.onabort = () => reject(tx.error || new Error("The carrier could not be stored."));
+    });
+}
+
+function newTicket() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(16);
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+        crypto.getRandomValues(bytes);
+    } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function expireCarriers() {
+    try {
+        const db = await openBridgeDb();
+        await new Promise(resolve => {
+            const tx = db.transaction(BRIDGE_STORE, "readwrite");
+            const store = tx.objectStore(BRIDGE_STORE);
+            const request = store.openCursor();
+            request.onsuccess = () => {
+                const cursor = request.result;
+                if (!cursor) return;
+                const entry = cursor.value;
+                const age = Date.now() - Number(entry?.createdAt || 0);
+                if (!entry || !entry.createdAt || age > BRIDGE_AGE || age < 0) cursor.delete();
+                cursor.continue();
+            };
+            tx.oncomplete = resolve;
+            tx.onerror = resolve;
+            tx.onabort = resolve;
+        });
+        db.close();
+    } catch { /* private mode: the bridge reports the miss when it is used */ }
+}
+
+function bridgeGraph(result, row) {
+    const entry = result.fileInput ? selectedEntry() : null;
+    const input = entry
+        ? {
+            id: 1, type: "file", x: 40, y: 120, w: 360, h: 260,
+            fileName: entry.name, fileSize: entry.bytes.length, mime: entry.mime,
+            fileData: "", fileAttached: false
+        }
+        : {
+            id: 1, type: "input", x: 40, y: 120, w: 360, h: 220,
+            text: result.inputText, encoding: "utf8"
+        };
+    const op = {
+        id: 2, type: "op", x: 460, y: 120, w: 380, h: 260,
+        op: row.op,
+        values: Array.isArray(row.args) ? row.args.slice() : []
+    };
+    return {
+        app: "CipherFlow",
+        version: 1,
+        engine: meta?.version || "11.5.0",
+        nodes: [input, op],
+        edges: [{id: "e1", from: 1, to: 2, toPort: "main", fromPort: "out"}],
+        functions: [],
+        view: {x: 0, y: 0, zoom: 0.8},
+        autoRun: true
+    };
+}
+
+async function openInEditor() {
+    if (running || !current) return;
+    const row = selectedRow(current);
+    if (!row) return;
+    const result = current;
+    try {
+        const payload = await CipherFlowShare.encodeGraph(bridgeGraph(result, row));
+        if (payload.length > 64 * 1024) {
+            window.alert("This answer is too large to open in the editor — download it instead.");
+            return;
+        }
+        let suffix = "";
+        if (result.fileInput) {
+            const entry = selectedEntry();
+            if (!entry || !entry.bytes || entry.bytes.length > LARGE_FILE) return;
+            const db = await openBridgeDb().catch(() => null);
+            if (!db) {
+                window.alert("The carrier could not be attached — choose the file again after the editor opens.");
+            } else {
+                try {
+                    const ticket = newTicket();
+                    await putCarrier(db, {
+                        id: ticket,
+                        name: entry.name,
+                        mime: entry.mime,
+                        size: entry.bytes.length,
+                        bytes: entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength),
+                        createdAt: Date.now()
+                    });
+                    suffix = `&f=${encodeURIComponent(ticket)}`;
+                } catch {
+                    window.alert("The carrier could not be attached — choose the file again after the editor opens.");
+                } finally {
+                    db.close();
+                }
+            }
+        }
+        window.location.href = `../index.html#g=${payload}${suffix}`;
+    } catch (err) {
+        window.alert("The editor link could not be built: " + (err?.message || err));
+    }
+}
+
+function restoreState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        const saved = JSON.parse(raw);
+        if (!saved || saved.version !== 1) return null;
+        return {
+            text: typeof saved.text === "string" ? saved.text : "",
+            textKey: typeof saved.textKey === "string" ? saved.textKey : "",
+            filesKey: typeof saved.filesKey === "string" ? saved.filesKey : "",
+            direction: saved.direction === "encode" ? "encode" : "decode",
+            depth: saved.depth === "thorough" ? "thorough" : "quick"
+        };
+    } catch {
+        return null;
+    }
+}
+
+/* ---------------------------------------------------------------- run */
+function ensureEngine() {
+    if (!engine) engine = CipherFlowMagic.createEngine();
+    return engine;
+}
+
+function queuePrefix() {
+    if (!queue || queue.items.length <= 1 || !queue.current) return "";
+    if (queue.current.type === "text") return "Text — ";
+    const index = files.findIndex(entry => entry.id === queue.current.entry.id);
+    return `File ${Math.max(0, index) + 1} of ${files.length} — `;
+}
+
+function stopRun() {
+    if (!running) return;
+    keyboardRun = false;
+    runToken++;
+    const result = current;
+    if (result) {
+        result.stopped = true;
+        result.settled = true;
+        result.baking = false;
+        result.bakeError = "";
+        result.bakeSeq++;
+        revokeAnswer(result);
+    }
+    for (const entry of files) entry.sweeping = false;
+    queue = null;
+    try { CipherFlowMagic.cancel(); } catch { /* already stopped */ }
+    running = false;
+    setRunningChrome(false);
+    hideProgress();
+    renderFiles();
+    renderResult();
+}
+
+async function bakeSelected(result, token) {
+    const row = selectedRow(result);
+    if (!row) return;
+    const seq = ++result.bakeSeq;
+    revokeAnswer(result);
+    result.baking = true;
+    result.bakeError = "";
+    if (result === current) renderResult();
+    try {
+        const baked = await CipherFlowMagic.bakeRow(row, result.bytes, {returnType: "ArrayBuffer"});
+        if (token !== runToken || seq !== result.bakeSeq) return;
+        if (baked.error) result.bakeError = baked.error;
+        else result.answer = describeAnswer(baked.bytes, baked.files);
+    } catch (err) {
+        if (token !== runToken || seq !== result.bakeSeq) return;
+        if (!err?.cancelled) result.bakeError = err?.message || String(err);
+    } finally {
+        if (token === runToken && seq === result.bakeSeq) {
+            result.baking = false;
+            if (result === current) renderResult();
+        }
+    }
+}
+
+function applySweep(result, sweep) {
+    attachRawText(result, sweep.results || []);
+    const ranked = rankRows(sweep.results || [], result);
+    if (ranked.length || !sweep.cancelled) result.rows = ranked;
+    if (!result.userSelected && result.rows[0]) {
+        result.selectedKey = rowKey(result.rows[0]);
+        result.selectedCache = result.rows[0];
+    }
+    result.settled = true;
+    result.stopped = Boolean(sweep.cancelled);
+    result.probed = sweep.probed || 0;
+    result.ran = sweep.ran || 0;
+    $("#runProgress").dataset.probed = String(result.probed);
+    $("#runProgress").dataset.ran = String(result.ran);
+    if (sweep.error) {
+        result.error = sweep.error;
+    } else if (!result.stopped && result.rows.length) {
+        const best = result.rows[0];
+        const convincing = best.tier === "Confirmed" || best.tier === "Likely";
+        result.warning = convincing ? "" : "Nothing looks convincing: these are the closest matches.";
+    }
+    if (result === current) renderResult();
+}
+
+function textItem() {
+    const bytes = encoder.encode($("#simpleText").value).slice(0, SWEEP_BYTES);
+    return {
+        type: "text",
+        bytes,
+        inputText: decoder.decode(bytes),
+        fileInput: false,
+        key: $("#textKey").value,
+        entry: null,
+        result: null
+    };
+}
+
+function fileItem(entry) {
+    return {
+        type: "file",
+        bytes: entry.bytes,
+        inputText: decoder.decode(entry.bytes.slice(0, SWEEP_BYTES)),
+        fileInput: true,
+        key: $("#filesKey").value,
+        entry,
+        result: null
+    };
+}
+
+async function startQueue(items, mode) {
+    if (running || !libraryReady || !items.length) return;
+    const token = ++runToken;
+    const withText = items.some(item => item.type === "text");
+    for (const item of items) {
+        if (item.type === "text") {
+            revokeAnswer(textResult);
+            textResult = null;
+        } else {
+            revokeAnswer(item.entry.result);
+            item.entry.result = null;
+            item.entry.sweeping = false;
+        }
+        item.result = null;
+    }
+    queue = {items, current: null, mode, withText};
+    current = null;
+    $("#runProgress").dataset.probed = "";
+    $("#runProgress").dataset.ran = "";
+    setRunningChrome(true);
+    setProgress("Loading the engine…");
+    ensureEngine();
+    renderResult();
+
+    try {
+        for (const item of items) {
+            if (token !== runToken) break;
+            queue.current = item;
+            if (item.type === "text") {
+                textResult = newResult(item.bytes, item.inputText, {sourceType: "text"});
+                item.result = textResult;
+                current = textResult;
+                applyTab("text");
+            } else {
+                selectedFile = item.entry.id;
+                item.entry.result = newResult(item.bytes, item.inputText, {
+                    fileInput: true,
+                    sourceType: "file",
+                    label: item.entry.name,
+                    includedText: withText
+                });
+                item.entry.sweeping = true;
+                item.result = item.entry.result;
+                current = item.result;
+                applyTab("files");
+            }
+            $("#runProgress").dataset.depth = String(current.depth);
+            renderFiles();
+            renderResult();
+            setProgress(`${queuePrefix()}Preparing…`);
+
+            let sweep;
+            try {
+                sweep = await CipherFlowMagic.runSweep({
+                    input: item.bytes,
+                    fileInput: item.fileInput,
+                    key: item.key,
+                    scope: "Everything (loads every module)",
+                    includeSlow: false,
+                    includeEncoders: false,
+                    includeStego: true,
+                    depth: current.depth,
+                    maxChunks: item.bytes.length > LARGE_FILE ? 1 : undefined,
+                    shouldStop: () => token !== runToken,
+                    onStatus: event => {
+                        if (token !== runToken) return;
+                        let message = "";
+                        if (event.stage === "moduleError") {
+                            message = `Magic: ${event.name} could not be loaded (${event.message})`;
+                        } else if (event.stage === "base") {
+                            message = `Magic is testing ${event.total.toLocaleString("en-US")} operations${event.chunks > 1 ? ` in ${event.chunks} chunks` : ""}…`;
+                        } else if (event.stage === "progress") {
+                            message = `${event.ran.toLocaleString("en-US")} of ${event.probed.toLocaleString("en-US")} — ${event.op || "…"}`;
+                        } else if (event.stage === "deep") {
+                            message = `Going deeper — ${event.family}…`;
+                        } else if (event.stage === "config") {
+                            message = `Going deeper — config sweep (depth ${current.depth})…`;
+                        }
+                        if (message) setProgress(`${queuePrefix()}${message}`);
+                    },
+                    onRows: rows => {
+                        if (token !== runToken) return;
+                        attachRawText(current, rows);
+                        const ranked = rankRows(rows, current);
+                        if (ranked.length) current.rows = ranked;
+                        if (!current.userSelected && current.rows[0]) {
+                            current.selectedKey = rowKey(current.rows[0]);
+                            current.selectedCache = current.rows[0];
+                        }
+                        if (current === item.result) renderResult();
+                    }
+                });
+            } catch (err) {
+                if (token !== runToken) break;
+                current.settled = true;
+                if (err?.cancelled) current.stopped = true;
+                else current.error = err?.message || "The engine could not start.";
+                if (item.entry) item.entry.sweeping = false;
+                renderResult();
+                break;
+            }
+            if (token !== runToken) break;
+            applySweep(current, sweep);
+            if (item.entry) item.entry.sweeping = false;
+            renderFiles();
+            if (current.error || current.stopped) break;
+            if (current.rows.length) {
+                setProgress(`${queuePrefix()}Baking the answer…`);
+                await bakeSelected(current, token);
+                if (token !== runToken) break;
+            }
+        }
+    } finally {
+        if (token === runToken) {
+            running = false;
+            queue = null;
+            setRunningChrome(false);
+            hideProgress();
+            renderFiles();
+            renderResult();
+            focusAnswerIfKeyboard();
+        }
+    }
+}
+
+async function startEncodeRun() {
+    if (running || !libraryReady || !$("#simpleText").value.trim()) return;
+    const token = ++runToken;
+    const bytes = encoder.encode($("#simpleText").value).slice(0, SWEEP_BYTES);
+    revokeAnswer(encodeResult);
+    encodeResult = newResult(bytes, decoder.decode(bytes), {sourceType: "text"});
+    encodeResult.depth = 0;
+    current = encodeResult;
+    setRunningChrome(true);
+    setProgress("Loading the engine…");
+    ensureEngine();
+    renderResult();
+
+    try {
+        const sweep = await CipherFlowMagic.runEncoderSweep({
+            input: bytes,
+            key: $("#textKey").value,
+            shouldStop: () => token !== runToken,
+            onStatus: event => {
+                if (token !== runToken) return;
+                let message = "";
+                if (event.stage === "moduleError") {
+                    message = `Encode: ${event.name} could not be loaded (${event.message})`;
+                } else if (event.stage === "base") {
+                    encodeResult.probed = event.total || 0;
+                    message = `Encoding with ${event.total.toLocaleString("en-US")} operations…`;
+                } else if (event.stage === "progress") {
+                    message = `${event.ran.toLocaleString("en-US")} of ${event.probed.toLocaleString("en-US")} — ${event.op || "…"}`;
+                }
+                if (message) setProgress(message);
+            },
+            onRows: rows => {
+                if (token !== runToken) return;
+                encodeResult.rows = sortedEncodeRows(rows);
+                attachRawText(encodeResult, encodeResult.rows);
+                if (!encodeResult.userSelected && encodeResult.rows[0]) {
+                    encodeResult.selectedKey = rowKey(encodeResult.rows[0]);
+                    encodeResult.selectedCache = encodeResult.rows[0];
+                }
+                if (encodeResult === current) renderResult();
+            }
+        });
+        if (token !== runToken) return;
+        encodeResult.rows = sortedEncodeRows(sweep.rows || []);
+        attachRawText(encodeResult, encodeResult.rows);
+        encodeResult.settled = true;
+        encodeResult.stopped = Boolean(sweep.cancelled);
+        encodeResult.probed = sweep.probed || 0;
+        encodeResult.ran = sweep.ran || 0;
+        if (sweep.error) encodeResult.error = sweep.error;
+        if (!encodeResult.userSelected && encodeResult.rows[0]) {
+            encodeResult.selectedKey = rowKey(encodeResult.rows[0]);
+            encodeResult.selectedCache = encodeResult.rows[0];
+        }
+        renderResult();
+        if (!encodeResult.stopped && !encodeResult.error && encodeResult.rows.length) {
+            setProgress("Baking the answer…");
+            await bakeSelected(encodeResult, token);
+        }
+    } catch (err) {
+        if (token !== runToken) return;
+        encodeResult.settled = true;
+        if (err?.cancelled) encodeResult.stopped = true;
+        else encodeResult.error = err?.message || "The engine could not start.";
+        renderResult();
+    } finally {
+        if (token === runToken) {
+            running = false;
+            setRunningChrome(false);
+            hideProgress();
+            renderResult();
+            focusAnswerIfKeyboard();
+        }
+    }
+}
+
+// Focus moves to the answer heading only after a run the keyboard started, and only
+// once it settles; live ranking updates never take focus away from the input.
+function focusAnswerIfKeyboard() {
+    if (!keyboardRun) return;
+    keyboardRun = false;
+    const card = $("#answerCard");
+    if (!card || card.hidden) return;
+    const title = $("#answerTitle");
+    if (title) title.focus({preventScroll: true});
+}
+
+function startTextRun() {
+    if (running) {
+        stopRun();
+        return;
+    }
+    if (!$("#simpleText").value.trim()) return;
+    if (direction === "encode") {
+        void startEncodeRun();
+        return;
+    }
+    void startQueue([textItem()], "text");
+}
+
+function startSelectedRun() {
+    if (running) {
+        stopRun();
+        return;
+    }
+    const entry = selectedEntry();
+    if (!entry || !entry.bytes) return;
+    const items = [];
+    if ($("#simpleText").value.trim()) items.push(textItem());
+    items.push(fileItem(entry));
+    void startQueue(items, "selected");
+}
+
+function startAllRun() {
+    if (running || !files.length) return;
+    const items = [];
+    if ($("#simpleText").value.trim()) items.push(textItem());
+    for (const entry of files) items.push(fileItem(entry));
+    void startQueue(items, "all");
+}
+
+function selectRow(row) {
+    if (!current || !row) return;
+    const key = rowKey(row);
+    if (current.selectedKey !== key) {
+        revokeAnswer(current);
+        current.selectedKey = key;
+        current.selectedCache = row;
+        current.bakeError = "";
+    }
+    current.userSelected = true;
+    renderResult();
+    if (!running && current.settled && !current.stopped && !current.stale && !current.error) {
+        void bakeSelected(current, runToken);
+    }
+}
+
+function fallbackCopy(text) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    try { document.execCommand("copy"); } catch { /* copy is best effort */ }
+    area.remove();
+}
+
+async function copyCurrent() {
+    if (!copyText) return;
+    try {
+        await navigator.clipboard.writeText(copyText);
+    } catch {
+        fallbackCopy(copyText);
+    }
+    const button = $("#copyAnswer");
+    button.textContent = "Copied";
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { button.textContent = "Copy"; }, 1400);
+}
+
+function downloadCurrent() {
+    if (!downloadData) return;
+    const data = downloadData;
+    const name = String(data.name || "")
+        .split(/[\\/]/).pop()
+        .replace(/[<>:"|?*\u0000-\u001f]/g, "-")
+        .trim()
+        .slice(0, 120) || (data.bytes ? "cipherflow-answer.bin" : "cipherflow-answer.txt");
+    const blob = data.bytes
+        ? new Blob([data.bytes], {type: data.mime || "application/octet-stream"})
+        : new Blob([data.text || ""], {type: data.mime || "text/plain"});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = name;
+    anchor.rel = "noopener";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function loadCatalogue() {
+    setLibraryStatus("Loading the library…");
+    try {
+        const res = await fetch("../assets/meta.json");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        meta = await res.json();
+        CipherFlowMagic.configure({
+            ops: meta.ops,
+            assetBase: "../assets/",
+            onEngineStatus(status, detail) {
+                if (!running) return;
+                if (status === "loading" && detail) setProgress(`${queuePrefix()}${detail}`);
+            }
+        });
+        libraryReady = true;
+        const count = Object.keys(meta.ops || {}).length;
+        setLibraryStatus(`${count.toLocaleString("en-US")} operations ready.`, "ready");
+        window.__simpleReady = true;
+        updateRunState();
+        updateFileChrome();
+        renderEncodeList();
+    } catch (err) {
+        setLibraryStatus("The operation library could not be loaded. Check the connection and reload.", "error");
+        window.__simpleError = String(err && err.message || err);
+    }
+}
+
+function init() {
+    const saved = restoreState();
+    $("#simpleVersion").textContent = VERSION;
+    applyTheme();
+    $("#simpleTheme").addEventListener("click", toggleTheme);
+
+    for (const button of $$("[data-direction]")) {
+        button.addEventListener("click", () => setDirection(button.dataset.direction));
+    }
+    for (const button of $$("[data-depth]")) {
+        button.addEventListener("click", () => setDepth(button.dataset.depth));
+    }
+
+    const text = $("#simpleText");
+    text.addEventListener("input", () => {
+        updateTextMeta();
+        growText();
+        updateRunState();
+        markTextInputStale();
+        scheduleSave();
+    });
+    $("#textKey").addEventListener("input", () => {
+        markTextKeyStale();
+        scheduleSave();
+    });
+    $("#filesKey").addEventListener("input", () => {
+        markFilesKeyStale();
+        scheduleSave();
+    });
+    if (saved) {
+        text.value = saved.text;
+        $("#textKey").value = saved.textKey;
+        $("#filesKey").value = saved.filesKey;
+    }
+    growText();
+    updateTextMeta();
+
+    for (const tab of $$("[data-tab]")) {
+        tab.addEventListener("click", () => setTab(tab.dataset.tab));
+    }
+    $(".tabs").addEventListener("keydown", ev => {
+        const tabs = visibleTabs();
+        const at = tabs.indexOf(document.activeElement);
+        if (at < 0) return;
+        let next = null;
+        if (ev.key === "ArrowRight") next = (at + 1) % tabs.length;
+        else if (ev.key === "ArrowLeft") next = (at - 1 + tabs.length) % tabs.length;
+        else if (ev.key === "Home") next = 0;
+        else if (ev.key === "End") next = tabs.length - 1;
+        if (next == null) return;
+        ev.preventDefault();
+        setTab(tabs[next].dataset.tab);
+        tabs[next].focus();
+    });
+
+    const picker = $("#fileInput");
+    $("#dropZone").addEventListener("click", () => picker.click());
+    picker.addEventListener("change", () => {
+        const chosen = [...picker.files];
+        picker.value = "";
+        void addFiles(chosen);
+    });
+    const zone = $("#dropZone");
+    zone.addEventListener("dragover", ev => {
+        ev.preventDefault();
+        zone.classList.add("dragging");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
+    zone.addEventListener("drop", ev => {
+        ev.preventDefault();
+        zone.classList.remove("dragging");
+        void addFiles([...(ev.dataTransfer?.files || [])]);
+    });
+    $("#fileList").addEventListener("click", ev => {
+        const remove = ev.target.closest("[data-remove-id]");
+        if (remove) {
+            ev.stopPropagation();
+            removeFile(Number(remove.dataset.removeId));
+            return;
+        }
+        const pick = ev.target.closest("[data-pick-id]");
+        if (pick) selectFile(Number(pick.dataset.pickId));
+    });
+
+    $("#runBtn").addEventListener("click", ev => {
+        if (running) {
+            stopRun();
+            return;
+        }
+        keyboardRun = ev.detail === 0;
+        startTextRun();
+    });
+    $("#encoderSearch").addEventListener("input", () => {
+        encodeSearch = $("#encoderSearch").value;
+        renderEncodeList();
+    });
+    $("#encoderList").addEventListener("click", ev => {
+        const button = ev.target.closest("[data-encode-index]");
+        if (!button || direction !== "encode" || !encodeResult) return;
+        const row = encodeFiltered[Number(button.dataset.encodeIndex)];
+        if (row) selectRow(row);
+    });
+    $("#runSelectedBtn").addEventListener("click", ev => {
+        if (running) {
+            stopRun();
+            return;
+        }
+        keyboardRun = ev.detail === 0;
+        startSelectedRun();
+    });
+    $("#runAllFilesBtn").addEventListener("click", ev => {
+        if (running) return;
+        keyboardRun = ev.detail === 0;
+        startAllRun();
+    });
+    $("#retryBtn").addEventListener("click", ev => {
+        if (running) return;
+        keyboardRun = ev.detail === 0;
+        if (direction === "decode" && activeTab === "files" && selectedEntry()) startSelectedRun();
+        else startTextRun();
+    });
+    $("#copyAnswer").addEventListener("click", () => void copyCurrent());
+    $("#downloadAnswer").addEventListener("click", downloadCurrent);
+    $("#openInEditor").addEventListener("click", ev => {
+        ev.preventDefault();
+        void openInEditor();
+    });
+    $("#showMore").addEventListener("click", () => {
+        if (!current) return;
+        current.showMore = true;
+        renderResult();
+    });
+    $("#resultList").addEventListener("click", ev => {
+        const button = ev.target.closest("[data-row-index]");
+        if (!button || !current) return;
+        const row = current.rows[Number(button.dataset.rowIndex)];
+        if (row) selectRow(row);
+    });
+    document.addEventListener("keydown", ev => {
+        if (!(ev.ctrlKey || ev.metaKey) || ev.key !== "Enter") return;
+        if (running) return;
+        if (direction === "encode") {
+            if (!$("#runBtn").disabled) {
+                ev.preventDefault();
+                keyboardRun = true;
+                startTextRun();
+            }
+            return;
+        }
+        if (activeTab === "text" && !$("#runBtn").disabled) {
+            ev.preventDefault();
+            keyboardRun = true;
+            startTextRun();
+        } else if (activeTab === "files" && !$("#runSelectedBtn").disabled) {
+            ev.preventDefault();
+            keyboardRun = true;
+            startSelectedRun();
+        }
+    });
+
+    setTab("text");
+    setDirection(saved ? saved.direction : "decode");
+    setDepth(saved ? saved.depth : "quick");
+    renderFiles();
+    updateFileChrome();
+    renderResult();
+    renderEncodeList();
+    updateRunState();
+    hydrating = false;
+    void expireCarriers();
+    void loadCatalogue();
+}
+
+window.addEventListener("DOMContentLoaded", init);
+window.addEventListener("pagehide", saveState);
+})();

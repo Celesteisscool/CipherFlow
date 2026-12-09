@@ -2193,7 +2193,10 @@ function minimapPanelSize() {
     if (!bounds) return {width: 200, height: 140};
     const maxW = Math.max(150, Math.min(stage.clientWidth * 0.28, 420));
     const maxH = Math.max(110, Math.min(stage.clientHeight * 0.30, 320));
-    const aspect = clamp(bounds.w / bounds.h, 0.85, 2.6);
+    // A wide chain still reads as a landscape card, but the old 2.6 cap plus the 22px head
+    // left the canvas around 3.4:1 at laptop widths — a letterbox bar. 1.6 keeps the canvas
+    // near 16:9 on every desktop width while a tall fan-out still stays close to square.
+    const aspect = clamp(bounds.w / bounds.h, 0.85, 1.6);
     let width = maxW;
     let height = width / aspect;
     if (height > maxH) { height = maxH; width = height * aspect; }

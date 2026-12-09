@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.0.6.1">
+<meta name="cipherflow-version" content="1.0.6.2">
 <meta name="cipherflow-analytics" content="https://celesteisscool.goatcounter.com/count">
 <script>
 /* Page counts are opt-in. The endpoint above is inert until this browser says yes in
@@ -4759,7 +4759,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.1">CipherFlow · v1.0.6.1</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.0.6.2">CipherFlow · v1.0.6.2</span></div>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -5057,7 +5057,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.0.6.1">CipherFlow v1.0.6.1</span>
+            <span class="settings-version" title="CipherFlow version 1.0.6.2">CipherFlow v1.0.6.2</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -8232,7 +8232,10 @@ function minimapPanelSize() {
     if (!bounds) return {width: 200, height: 140};
     const maxW = Math.max(150, Math.min(stage.clientWidth * 0.28, 420));
     const maxH = Math.max(110, Math.min(stage.clientHeight * 0.30, 320));
-    const aspect = clamp(bounds.w / bounds.h, 0.85, 2.6);
+    // A wide chain still reads as a landscape card, but the old 2.6 cap plus the 22px head
+    // left the canvas around 3.4:1 at laptop widths — a letterbox bar. 1.6 keeps the canvas
+    // near 16:9 on every desktop width while a tall fan-out still stays close to square.
+    const aspect = clamp(bounds.w / bounds.h, 0.85, 1.6);
     let width = maxW;
     let height = width / aspect;
     if (height > maxH) { height = maxH; width = height * aspect; }

@@ -21,7 +21,7 @@ const value = (name, fallback = "") => {
 };
 
 const PORT = Number(process.env.MAGIC_BENCH_PORT || value("--port", "8798"));
-const BASE_URL = process.env.MAGIC_BENCH_URL || `http://127.0.0.1:${PORT}/index.html`;
+const BASE_URL = process.env.MAGIC_BENCH_URL || `http://127.0.0.1:${PORT}/Advanced/index.html`;
 const SAMPLE = has("--all") ? 0 : Number(value("--sample", "120"));
 const FAMILY = value("--family", "").trim();
 const BASELINE = has("--baseline");

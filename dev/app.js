@@ -317,11 +317,11 @@ function downloadBlob(blob, name) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
-/* The page ships beside a static assets/ folder: the engine, its per-operation modules, the
- * symbol art, the test plan and the PV are fetched when they are first needed instead of
- * riding inside the document. The fetches are same-origin GETs for files the site already
- * serves; nothing here posts anything anywhere. */
-const ASSET_BASE = "assets/";
+/* The editor page ships in Advanced/ beside a static assets/ folder at the site root: the
+ * engine, its per-operation modules, the symbol art, the test plan and the PV are fetched when
+ * they are first needed instead of riding inside the document. The fetches are same-origin GETs
+ * for files the site already serves; nothing here posts anything anywhere. */
+const ASSET_BASE = "../assets/";
 async function fetchAssetText(path, onProgress) {
     let res;
     try {
@@ -434,7 +434,7 @@ const META = JSON.parse($("#metaData").textContent);
 let TESTPLAN = null;
 const OPS = META.ops;
 // The shared Magic core needs the catalogue and this page's asset base before any engine
-// starts. Simple configures the same core with ../assets/.
+// starts. Simple configures the same core with assets/ from the site root.
 CipherFlowMagic.configure({ops: OPS, assetBase: ASSET_BASE});
 const OP_NAMES = Object.keys(OPS);
 const FLOW_OPS = new Set(OP_NAMES.filter(n => OPS[n].flowControl));
@@ -16139,7 +16139,7 @@ async function init() {
  * A symbol node is a transcription surface: the source's own glyph art in a grid, a
  * click on a tile appends its letter, the strip under the grid repeats what has been
  * clicked as smaller labelled glyphs, and the text under that is what flows out of the
- * node. Everything drawn here comes from assets/glyphs.json, which is fetched the first
+ * node. Everything drawn here comes from ../assets/glyphs.json, which is fetched the first
  * time a symbol cipher is involved rather than shipped in the page.
  *
  * Data contract (dev/symbols/index.mjs):
@@ -17954,13 +17954,13 @@ function noteDropWatcher() {
 
 /* ================================================================ Bad Apple node
  * The Silly Stuff toy: a card with no ports at all that plays the Bad Apple!! shadow-art PV.
- * The clip is a file beside the page (dev/build.mjs copies dev/badapple.webm into assets/,
+ * The clip is a file at the site root (dev/build.mjs copies dev/badapple.webm into assets/,
  * 320x240 VP9 + Opus) and the browser fetches it when the first card is placed, so a graph
  * without a Bad Apple node never downloads it.
  * The PV is the well-known silhouette animation of ZUN's theme, as arranged by Alstroemeria
  * Records.
  */
-const BAD_APPLE_VIDEO = "assets/badapple.webm";
+const BAD_APPLE_VIDEO = "../assets/badapple.webm";
 const BAD_APPLE_DURATION = 219.15; // 3:39 — until the element reports its own duration
 
 // One <video> per card, kept out of the DOM so a repaint can move the same element into the
@@ -18072,7 +18072,7 @@ function buildBadAppleNode(node) {
 /* ================================================================ DOOM node
  * The Silly Stuff toy: id Software's shareware DOOM — Episode 1, "Knee-Deep in the Dead" — in a card
  * with no wires at all. The engine is linuxdoom-1.10 built to WebAssembly with the shareware
- * WAD embedded, so the whole game is one file beside the page (dev/build.mjs copies
+ * WAD embedded, so the whole game is one file at the site root (dev/build.mjs copies
  * dev/doom.wasm into assets/). It is fetched the first time a card is started, which keeps a
  * graph that never plays Doom from downloading five megabytes of 1993.
  *
@@ -18081,7 +18081,7 @@ function buildBadAppleNode(node) {
  * itself runs inside WebAssembly, so this card is a canvas, an audio queue and a key map.
  * DOOM is GPL-2.0; the shareware WAD may be copied and shared. See NOTICE.
  */
-const DOOM_BINARY = "assets/doom.wasm";
+const DOOM_BINARY = "../assets/doom.wasm";
 const DOOM_WIDTH = 640;   // Doom renders 320x200; this port presents it at 2x.
 const DOOM_HEIGHT = 400;
 const DOOM_FRAME_BYTES = DOOM_WIDTH * DOOM_HEIGHT * 4;   // RGBA8888

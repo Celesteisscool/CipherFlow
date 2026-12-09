@@ -5,7 +5,10 @@ import {MODULE_NAME as STEGO_MODULE_NAME, renderModule as renderStegoModule} fro
 import {glyphDataBundle, spriteStats} from "./symbols/index.mjs";
 
 const ROOT = process.cwd();
-const OUT = path.join(ROOT, "index.html");
+// The node editor is its own page under Advanced/; the root index.html is the Simple page,
+// written further below. Both sit beside the shared assets/ folder.
+const EDITOR_DIR = path.join(ROOT, "Advanced");
+const OUT = path.join(EDITOR_DIR, "index.html");
 // The release number lives in package.json and is written into the page here: the sidebar
 // brand and the Settings footer show it, and <meta name="cipherflow-version"> carries it for
 // anything reading the built shell. w counts proud releases, x good updates, y new features or
@@ -239,10 +242,10 @@ const symbolIndex = Object.fromEntries(Object.entries(glyphs.ciphers).map(([slug
 
 const jsonForScript = str => str.replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
-// The site is static but no longer one file: everything heavy is written to assets/ beside
-// index.html and fetched when it is first needed. index.html keeps the shell, the app and
-// the operation catalogue; the engine, the per-operation modules, the symbol art, the test
-// plan and the PV are plain files, so a first visit downloads a small document, a graph that
+// The site is static but no longer one file: everything heavy is written to assets/ and
+// fetched when it is first needed. The node editor shell in Advanced/index.html keeps the
+// app and the operation catalogue; the engine, the per-operation modules, the symbol art, the
+// test plan and the PV are plain files, so a first visit downloads a small document, a graph that
 // never opens the lab or a symbol cipher never pays for either, and only the modules a
 // carried recipe actually names are ever fetched.
 const ASSET_DIR = path.join(ROOT, "assets");
@@ -402,7 +405,7 @@ ${css}
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
             <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version ${APP_VERSION}">CipherFlow · v${APP_VERSION}</span></div>
-            <a class="btn-secondary sidebar-simple" id="simpleBtn" href="Simple/" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
+            <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
                 <span class="count-badge"><span id="opCount">0</span> nodes</span>
@@ -729,17 +732,25 @@ ${app}
 </html>
 `;
 
+fs.mkdirSync(EDITOR_DIR, {recursive: true});
 fs.writeFileSync(OUT, html);
 console.log("wrote", OUT, (html.length / 1024 / 1024).toFixed(2), "MB");
 
 // Simple CipherFlow ---------------------------------------------------------
-// One centred column beside the editor: the same shared scripts, a smaller stylesheet, and
-// no analytics. Every asset it needs is fetched from ../assets/ so the page works from
-// /Simple/ on Pages and on the local server.
+// The site's front page: one centred column, the same shared scripts, a smaller stylesheet,
+// and no analytics. Its assets are fetched from assets/ beside this page at the site root;
+// the node editor lives at Advanced/.
 const simpleHtml = `<!doctype html>
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
+<script>
+/* Graph links made while the editor was the root page carry the graph in the fragment.
+ * A fragment never reaches the server, so forward it before this page boots. */
+(function () {
+    if (/^#g=/.test(location.hash || "")) location.replace("Advanced/" + location.hash);
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#ecece8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0d10" media="(prefers-color-scheme: dark)">
@@ -757,16 +768,16 @@ const simpleHtml = `<!doctype html>
     } catch (e) { /* storage unavailable; keep the default */ }
 })();
 </script>
-<title>Simple CipherFlow</title>
+<title>CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
 <meta name="cipherflow-version" content="${APP_VERSION}">
-<link rel="stylesheet" href="../assets/simple.css">
+<link rel="stylesheet" href="assets/simple.css">
 <noscript><style>.simple-shell{display:none !important}</style></noscript>
 </head>
 <body>
 <noscript>
     <div class="simple-noscript card">
-        <h1>Simple CipherFlow needs JavaScript</h1>
+        <h1>CipherFlow needs JavaScript</h1>
         <p>The page runs entirely in your browser. Enable JavaScript and reload to use it.</p>
     </div>
 </noscript>
@@ -775,7 +786,7 @@ const simpleHtml = `<!doctype html>
         <div class="simple-brand">
             <span class="simple-mark" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="3.2" r="1.55"/><circle cx="12" cy="8" r="1.55"/><circle cx="4" cy="12.8" r="1.55"/><path d="M5.5 3.9 10.4 7.1M5.5 12.1 10.4 8.9"/></svg></span>
             <div>
-                <h1>Simple CipherFlow</h1>
+                <h1>CipherFlow</h1>
                 <p id="simpleSubtitle">Paste text or drop a file — Magic finds what it is.</p>
             </div>
         </div>
@@ -785,7 +796,19 @@ const simpleHtml = `<!doctype html>
                 <button type="button" data-direction="encode" aria-pressed="false">Encode</button>
             </div>
             <button class="icon-button" id="simpleTheme" type="button" title="Switch to dark mode" aria-label="Switch to dark mode"></button>
-            <a class="icon-button" href="../index.html" title="Open the full editor" aria-label="Open the full editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+            <div class="simple-settings-wrap">
+                <button class="icon-button" id="simpleSettingsBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="simpleSettings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+                <div class="simple-settings" id="simpleSettings" role="dialog" aria-label="Settings" hidden>
+                    <div class="simple-settings-head">
+                        <b>Settings</b>
+                        <button class="icon-button" id="simpleSettingsClose" type="button" title="Close settings" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+                    </div>
+                    <p class="simple-settings-label">Color theme</p>
+                    <div class="palette-list" id="simplePaletteList" role="group" aria-label="Color theme"></div>
+                    <p class="simple-settings-note">Each palette is drawn light or dark; the sun and moon button switches the reading.</p>
+                </div>
+            </div>
+            <a class="icon-button" href="Advanced/" title="Open the node editor" aria-label="Open the node editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
         </div>
     </header>
 
@@ -867,7 +890,7 @@ const simpleHtml = `<!doctype html>
                 <div class="answer-actions">
                     <button class="btn-secondary" id="copyAnswer" type="button" disabled>Copy</button>
                     <button class="btn-secondary" id="downloadAnswer" type="button" disabled>Download</button>
-                    <a class="btn-secondary" id="openInEditor" href="../index.html" hidden>Open in editor</a>
+                    <a class="btn-secondary" id="openInEditor" href="Advanced/" hidden>Open in editor</a>
                 </div>
             </div>
             <p class="answer-error" id="answerError" role="alert" hidden></p>
@@ -884,18 +907,38 @@ const simpleHtml = `<!doctype html>
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. Simple CipherFlow · v<span id="simpleVersion">${APP_VERSION}</span></p>
-            <p><a href="../index.html">Open the full editor</a></p>
+            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">${APP_VERSION}</span></p>
+            <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>
 </div>
-<script src="../assets/magic-core.js"></script>
-<script src="../assets/share-link.js"></script>
-<script src="../assets/simple.js"></script>
+<script src="assets/magic-core.js"></script>
+<script src="assets/share-link.js"></script>
+<script src="assets/simple.js"></script>
+</body>
+</html>
+`;
+// /Simple/ was the public home of this page before the flip. GitHub Pages cannot answer with
+// a 301, so the old path carries a redirect instead: the inline script keeps a graph hash (it
+// reaches the root forwarder and then /Advanced/), and the meta refresh is the no-JavaScript
+// fallback. The canonical link tells search engines where the page actually lives now.
+const simpleRedirectHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CipherFlow</title>
+<link rel="canonical" href="../">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=../">
+<script>location.replace("../" + location.hash);</script>
+</head>
+<body>
+<p>Simple mode is now CipherFlow's front page. <a href="../">Continue to CipherFlow</a>.</p>
 </body>
 </html>
 `;
 fs.mkdirSync(path.join(ROOT, "Simple"), {recursive: true});
-fs.writeFileSync(path.join(ROOT, "Simple", "index.html"), simpleHtml);
-console.log("wrote Simple/index.html", (simpleHtml.length / 1024).toFixed(1), "KB");
+fs.writeFileSync(path.join(ROOT, "Simple", "index.html"), simpleRedirectHtml);
+fs.writeFileSync(path.join(ROOT, "index.html"), simpleHtml);
+console.log("wrote index.html (Simple)", (simpleHtml.length / 1024).toFixed(1), "KB", "and Simple/index.html (redirect)");
 console.log("worker", worker.length, "modules", modules.length);

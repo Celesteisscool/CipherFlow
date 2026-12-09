@@ -16,6 +16,20 @@ const SHOW_MAX = 40;
 const ENCODER_COMMON = CipherFlowMagic.MAGIC_COMMON_ENCODERS;
 const ENCODER_MATCH_MAX = 20;
 const THEME_KEY = "cipherflow.theme.v1";
+const PALETTE_KEY = "cipherflow.palette.v1";
+// The same eight colour themes the editor's Settings offers, with the same ids, so a choice
+// saved on either page paints both. The stylesheet carries both readings of each one.
+const PALETTES = [
+    {id: "default", name: "Folio", note: "The original blue on paper"},
+    {id: "ember", name: "Ember", note: "Warm sand and rust"},
+    {id: "nordic", name: "Nordic", note: "Cool slate and ice"},
+    {id: "forest", name: "Forest", note: "Moss and pine"},
+    {id: "plum", name: "Plum", note: "Violet and ink"},
+    {id: "mono", name: "Graphite", note: "Grey on grey, no hue"},
+    {id: "ocean", name: "Ocean", note: "Deep water and foam"},
+    {id: "honey", name: "Honey", note: "Straw and gold"}
+];
+let paletteId = document.documentElement.dataset.palette || "default";
 const STORAGE_KEY = "cipherflow.simple.v1";
 const BRIDGE_DB = "cipherflow.simple.v1";
 const BRIDGE_STORE = "carriers";
@@ -95,6 +109,68 @@ function toggleTheme() {
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
     applyTheme();
+    syncThemeColor();
+}
+
+// The browser paints its own chrome from this tag. Reading --bg back means a palette supplies
+// its colour once, in the stylesheet, exactly as the editor does.
+function syncThemeColor() {
+    const tag = $('meta[name="theme-color"]');
+    if (!tag) return;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    if (bg) tag.content = bg;
+}
+
+function syncPaletteButtons() {
+    for (const btn of $$("#simplePaletteList .palette-choice")) {
+        const on = btn.dataset.palette === paletteId;
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+}
+
+function setPalette(id, save = true) {
+    const palette = PALETTES.find(p => p.id === id) || PALETTES[0];
+    paletteId = palette.id;
+    if (palette.id === "default") delete document.documentElement.dataset.palette;
+    else document.documentElement.dataset.palette = palette.id;
+    if (save) try { localStorage.setItem(PALETTE_KEY, palette.id); } catch { /* private mode */ }
+    syncPaletteButtons();
+    syncThemeColor();
+}
+
+function renderPalettes() {
+    const list = $("#simplePaletteList");
+    if (!list || list.childElementCount) return;
+    for (const palette of PALETTES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "palette-choice";
+        btn.dataset.palette = palette.id;
+        btn.setAttribute("aria-pressed", "false");
+        btn.title = palette.note;
+        const chip = document.createElement("span");
+        chip.className = "palette-chip";
+        chip.setAttribute("aria-hidden", "true");
+        chip.innerHTML = "<i></i><i></i><i></i>";
+        const name = document.createElement("span");
+        name.className = "palette-name";
+        name.textContent = palette.name;
+        const note = document.createElement("span");
+        note.className = "palette-note";
+        note.textContent = palette.note;
+        btn.append(chip, name, note);
+        list.append(btn);
+    }
+    syncPaletteButtons();
+}
+
+function setSettingsOpen(open) {
+    const panel = $("#simpleSettings");
+    const button = $("#simpleSettingsBtn");
+    panel.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) ($("#simplePaletteList .palette-choice") || panel).focus();
 }
 
 function updateTextMeta() {
@@ -933,18 +1009,21 @@ async function expireCarriers() {
 
 function bridgeGraph(result, row) {
     const entry = result.fileInput ? selectedEntry() : null;
+    // No fixed w/h: the editor measures a fresh card from its own controls, so an operation
+    // with a long argument list grows to fit instead of spilling its controls and preview
+    // out of a default-sized box.
     const input = entry
         ? {
-            id: 1, type: "file", x: 40, y: 120, w: 360, h: 260,
+            id: 1, type: "file", x: 40, y: 120,
             fileName: entry.name, fileSize: entry.bytes.length, mime: entry.mime,
             fileData: "", fileAttached: false
         }
         : {
-            id: 1, type: "input", x: 40, y: 120, w: 360, h: 220,
+            id: 1, type: "input", x: 40, y: 120,
             text: result.inputText, encoding: "utf8"
         };
     const op = {
-        id: 2, type: "op", x: 460, y: 120, w: 380, h: 260,
+        id: 2, type: "op", x: 460, y: 120,
         op: row.op,
         values: Array.isArray(row.args) ? row.args.slice() : []
     };
@@ -997,7 +1076,7 @@ async function openInEditor() {
                 }
             }
         }
-        window.location.href = `../index.html#g=${payload}${suffix}`;
+        window.location.href = `Advanced/#g=${payload}${suffix}`;
     } catch (err) {
         window.alert("The editor link could not be built: " + (err?.message || err));
     }
@@ -1443,12 +1522,12 @@ function downloadCurrent() {
 async function loadCatalogue() {
     setLibraryStatus("Loading the library…");
     try {
-        const res = await fetch("../assets/meta.json");
+        const res = await fetch("assets/meta.json");
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         meta = await res.json();
         CipherFlowMagic.configure({
             ops: meta.ops,
-            assetBase: "../assets/",
+            assetBase: "assets/",
             onEngineStatus(status, detail) {
                 if (!running) return;
                 if (status === "loading" && detail) setProgress(`${queuePrefix()}${detail}`);
@@ -1472,6 +1551,28 @@ function init() {
     $("#simpleVersion").textContent = VERSION;
     applyTheme();
     $("#simpleTheme").addEventListener("click", toggleTheme);
+    renderPalettes();
+    setPalette(document.documentElement.dataset.palette || "default", false);
+    $("#simpleSettingsBtn").addEventListener("click", () => setSettingsOpen($("#simpleSettings").hidden));
+    $("#simpleSettingsClose").addEventListener("click", () => {
+        setSettingsOpen(false);
+        $("#simpleSettingsBtn").focus();
+    });
+    $("#simplePaletteList").addEventListener("click", ev => {
+        const choice = ev.target.closest(".palette-choice");
+        if (choice) setPalette(choice.dataset.palette);
+    });
+    document.addEventListener("pointerdown", ev => {
+        if ($("#simpleSettings").hidden) return;
+        if (ev.target.closest("#simpleSettings, #simpleSettingsBtn")) return;
+        setSettingsOpen(false);
+    });
+    document.addEventListener("keydown", ev => {
+        if (ev.key === "Escape" && !$("#simpleSettings").hidden) {
+            setSettingsOpen(false);
+            $("#simpleSettingsBtn").focus();
+        }
+    });
 
     for (const button of $$("[data-direction]")) {
         button.addEventListener("click", () => setDirection(button.dataset.direction));

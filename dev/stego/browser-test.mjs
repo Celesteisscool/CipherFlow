@@ -280,7 +280,7 @@ async function main() {
             if (message.type() === "error") consoleErrors.push(message.text());
         });
 
-        await page.goto(`http://127.0.0.1:${port}/index.html`, {waitUntil: "domcontentloaded"});
+        await page.goto(`http://127.0.0.1:${port}/Advanced/index.html`, {waitUntil: "domcontentloaded"});
         await page.waitForFunction(() => {
             const run = document.querySelector("#runBtn");
             return Boolean(window.__bootApp) && Boolean(run) && !run.disabled &&

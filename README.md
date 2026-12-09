@@ -4,11 +4,13 @@ An offline **node-based CyberChef** editor: drop operations onto a canvas, wire 
 graph, and run several inputs through the chain. Everything — the engine, the operations, the
 steganography decoders, the symbol art — runs locally in web workers. Nothing is uploaded.
 
-The app is `index.html` plus an `assets/` folder. The page carries the shell, the editor and
-the operation catalogue; the CyberChef worker, its operation modules, the symbol alphabets,
-the test plan, the Bad Apple video and the DOOM engine are fetched from `assets/` the first
-time a feature needs them, then cached by the browser. There is nothing to install and no CDN, and once
-those files are cached the app works offline.
+The app is three pages plus a shared `assets/` folder. The root `index.html` is the Simple
+page: paste something and **Run Magic** tries the whole library on it. The node editor is
+`Advanced/index.html`, which carries the canvas, the palette and the operation catalogue;
+`Simple/index.html` is a redirect kept for the old URL. The CyberChef worker, its operation
+modules, the symbol alphabets, the test plan, the Bad Apple video and the DOOM engine are
+fetched from `assets/` the first time a feature needs them, then cached by the browser. There
+is nothing to install and no CDN, and once those files are cached the app works offline.
 
 **Live site:** <https://celesteisscool.github.io/CipherFlow/>
 
@@ -53,7 +55,8 @@ the app runs the engine in web workers):
 
 ```bash
 node dev/serve.mjs 8788
-# then open http://127.0.0.1:8788/index.html
+# Simple:      http://127.0.0.1:8788/
+# Node editor: http://127.0.0.1:8788/Advanced/
 ```
 
 Serve the folder, not `index.html` alone: the server must also expose `assets/`, or the engine
@@ -61,12 +64,13 @@ worker and its modules will 404.
 
 ## Deploy
 
-GitHub Pages serves the repository root of `main`; pushing a rebuilt `index.html` together with
-its `assets/` publishes it. The tracked `.nojekyll` makes Pages serve the files verbatim instead
+GitHub Pages serves the repository root of `main`; pushing the rebuilt `index.html`,
+`Advanced/index.html` and `Simple/index.html` together with `assets/` publishes it. The tracked `.nojekyll` makes Pages serve the files verbatim instead
 of running them through Jekyll. Everything committed to `main` is public at the origin above, so
 keep working notes out of the tree.
 
-The shell is **2.5 MB** (0.80 MB Brotli). `assets/` is about **70 MB** in total, but it is not
+The node editor shell is **3.60 MB** (1.44 MB Brotli); the root Simple page is about
+**12 KB**. `assets/` is about **70 MB** in total, but it is not
 one download: the worker is 6.0 MB, the 25 operation modules are about 30.8 MB combined (only
 the modules a recipe names are fetched), the symbol art is 25.8 MB (only when a symbol alphabet
 is opened), the test plan is 2.5 MB (only when the lab is opened), the Bad Apple video is
@@ -77,14 +81,17 @@ its file once; after that it is cached and runs offline.
 ## Repository layout
 
 ```
-index.html            the app shell (deployed with assets/)
+index.html            the Simple page (root)
+Advanced/index.html   the node editor shell (deployed with assets/)
+Simple/index.html     redirect from the old /Simple/ URL to the root
 assets/               worker, operation modules, glyph art, test plan, Bad Apple PV, DOOM engine
 dev/app.js            UI source: canvas, nodes, wiring, run loop
 dev/styles.css        UI source: styles
 dev/dcode/            recreated dCode/CacheSleuth operations (payload + runtime + ops)
 dev/stego/            steganography extractors, decoders and tool fixtures
 dev/symbols/          symbol alphabets: shipped glyph art, tag vocabulary, source verifier
-dev/build.mjs         writes index.html and assets/ from the sources and extracted worker
+dev/build.mjs         writes index.html, Advanced/index.html, Simple/index.html and assets/
+                      from the sources and extracted worker
 dev/gen-meta.mjs      builds the operation catalogue + test plan
 dev/fetch-inputs.mjs  reconstructs the two extracted build inputs
 dev/serve.mjs         tiny dev static server (dev only, not part of the app)
@@ -93,7 +100,7 @@ dev/chess.js          pure chess rules for the Chess node; dev/chess.test.mjs ch
 dev/testregister-stub.mjs
 ```
 
-## Rebuilding `index.html`
+## Rebuilding the pages
 
 The build reads two extracted inputs that are generated from a CyberChef 11.5.0 production
 build and are **not committed** (they are large and reproducible):
@@ -113,11 +120,11 @@ npm install
 node dev/fetch-inputs.mjs    # -> dev/modules/modules/*.js, /tmp/chefworker.js
 node dev/collect-entry.mjs   # -> dev/cc-tests.json
 node dev/gen-meta.mjs        # -> dev/meta.json, dev/testplan.json (rerun after op/arg changes)
-node dev/build.mjs           # -> index.html, assets/
+node dev/build.mjs           # -> index.html, Advanced/index.html, Simple/index.html, assets/
 ```
 
-The release number lives in `package.json` as `w.x.y.z` and `dev/build.mjs` writes it into the
-page; never edit the number in `index.html`.
+The release number lives in `package.json` as `w.x.y.z` and `dev/build.mjs` writes it into
+the rebuilt pages; never edit the number in a built page.
 
 ## Checks
 

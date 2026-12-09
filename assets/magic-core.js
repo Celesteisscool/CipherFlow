@@ -8,7 +8,7 @@
  *
  *     CipherFlowMagic.configure({ops: OPS, assetBase: "assets/"});
  *
- * The editor uses "assets/"; the subpage uses "../assets/".
+ * The node editor in Advanced/ uses "../assets/"; the root Simple page uses "assets/".
  */
 (function (global) {
     "use strict";

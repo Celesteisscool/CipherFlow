@@ -60,7 +60,7 @@ async function main() {
 
     let failures = 0;
     try {
-        await page.goto(liveUrl("index.html"), {waitUntil: "domcontentloaded", timeout: BOOT_TIMEOUT});
+        await page.goto(liveUrl("Advanced/index.html"), {waitUntil: "domcontentloaded", timeout: BOOT_TIMEOUT});
         await page.waitForFunction(() => {
             const run = document.querySelector("#runBtn");
             return Boolean(window.__bootApp) && Boolean(run) && !run.disabled &&

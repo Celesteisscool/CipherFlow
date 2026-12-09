@@ -431,14 +431,14 @@ button svg { flex: 0 0 auto; }
 /* The shell is exactly one viewport tall and never grows: the canvas, the node list
  * and the lab each scroll internally, so tall content cannot push the page or leave
  * dead space under it. */
-/* The canvas is an inset card; the node list is a flat panel flush to the window's right
+/* The canvas is a full-bleed card; the node list is a flat panel flush to the window's right
    edge, separated from the canvas by a single hairline. That is the same treatment the list
    gets inside a function editor, so there is one panel style to reason about and change. */
 #app {
     height: 100vh;
     height: 100dvh;
     max-height: 100dvh;
-    padding: 12px 0 12px 12px;
+    padding: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--sidebar-w);
     grid-template-rows: minmax(0, 1fr);
@@ -452,8 +452,6 @@ button svg { flex: 0 0 auto; }
     --grid-x: 0px;
     --grid-y: 0px;
     position: relative;
-    /* Holds the canvas card clear of the panel beside it now that the grid has no gap. */
-    margin-right: 12px;
     min-width: 0;
     min-height: 0;
     /* clip (not hidden): the stage must never become a scroll container, or the
@@ -3674,9 +3672,9 @@ kbd {
 body { --sym-drawer-w: 309px; }
 .sym-rail {
     position: fixed;
-    /* Inset to the canvas card's inner edge (12px page inset + its 1px border) so the
-       rail stops at the card's border instead of running past it to the window edge. */
-    left: 13px; top: 13px; bottom: 13px;
+    /* Inset to the canvas card's inner edge (its 1px border) so the rail stops at the
+       border instead of running past it to the window edge. */
+    left: 1px; top: 1px; bottom: 1px;
     width: 30px;
     z-index: 56;
     pointer-events: none;
@@ -3723,8 +3721,8 @@ body.sym-drawer-open .sym-rail { transform: translateX(var(--sym-drawer-w)); }
     color: var(--on-accent);
 }
 /* The rail covers the card's left edge, so the stage controls that hang off it step right. */
-body.has-sym-rail .stage-controls { left: 44px; }
-body.has-sym-rail .toolbar { left: 43px; }
+body.has-sym-rail .stage-controls { left: 32px; }
+body.has-sym-rail .toolbar { left: 31px; }
 
 .sym-drawer {
     position: fixed;

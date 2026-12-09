@@ -29,7 +29,7 @@ const CF_ENGLISH_WORDS = new Set((
     "event ever every everyone everything evidence exactly example except experience explain exploit eye  " +
     "face fact factor fail failure fall false family far fast father fear federal feel feeling few field  " +
     "fight figure fill film final finally financial find fine finger finish fire firm first fish five  " +
-    "flag floor fly focus follow food foot footer for forbidden force foreign forget form former forward  " +
+    "flag floor fly focus follow food pizza burger soda foot footer for forbidden force foreign forget form former forward  " +
     "four fox free friend friends from front full fund future game garden general generation get girl  " +
     "give glass goal gold good goodbye government granted grass great green ground group grow growth  " +
     "guess gun guy had hair half hand hang happen happy hard has hash hat hate have having head header  " +

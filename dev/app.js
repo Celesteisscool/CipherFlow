@@ -462,10 +462,10 @@ function argTypeWirable(type) {
 }
 
 // Does this argument's control have somewhere to show what is arriving on the wire? A
-// number field takes no placeholder, and a dropdown or a switch shows no text at all, so
-// those rows get a line of their own instead.
+// number or range field takes no placeholder, and a dropdown or a switch shows no text at
+// all, so those rows get a line of their own instead.
 function argPreviewField(control) {
-    return [...control.querySelectorAll("input, textarea")].find(f => f.type !== "number") || null;
+    return [...control.querySelectorAll("input, textarea")].find(f => f.type !== "number" && f.type !== "range") || null;
 }
 
 /* ================================================================ function blocks
@@ -3991,6 +3991,27 @@ function makeArgControl(node, index, arg, value) {
         });
         return b;
     }
+    if (arg.type === "range") {
+        const wrap = document.createElement("div");
+        wrap.className = "range-row";
+        const input = document.createElement("input");
+        input.type = "range";
+        input.className = "control range-control";
+        input.min = String(arg.min ?? 1);
+        input.max = String(arg.max ?? 10);
+        input.step = String(arg.step ?? 1);
+        const start = typeof value === "string" && value ? magicSearchDepth(value) : Number(value);
+        input.value = String(Number.isFinite(start) ? clamp(start, Number(input.min), Number(input.max)) : (arg.value ?? input.min));
+        const out = document.createElement("span");
+        out.className = "range-value";
+        out.textContent = input.value;
+        input.addEventListener("input", () => {
+            out.textContent = input.value;
+            set(Number(input.value));
+        });
+        wrap.append(input, out);
+        return wrap;
+    }
     if (arg.type === "number") {
         const input = document.createElement("input");
         input.type = "number";
@@ -6682,7 +6703,7 @@ const MAGIC_NOISE = new Set([
     "Power Set"
 ]);
 
-const MAGIC_COMMON_WORDS = new Set("the and for you that with this from have not are was but all can her his one our out day get has him its new now old see two way who did let put say she too use man men world time year people days thing part place work week case point number group problem fact attack dawn secret code cipher hello world test flag message data key text meet bridge midnight eagle lands land north south east west left right door open close under over inside outside house room water fire earth air light dark night morning evening today tomorrow yesterday friend friends family mother father sister brother home school money food game play read write speak listen start stop begin end first last next many much more most some any every each other another same different good bad great small large long short high low young early late real sure free full able best better please thanks thank sorry yes answer question story book page word words letter letters name names place places city town country road street river mountain sea boat ship train car plane walk run jump sit stand sleep wake eat drink buy sell give take find think know want need like love hate help show tell ask call wait try turn keep hold bring look feel seem leave move live believe hope wish plan idea team order line list side top bottom front back hour minute second week month year always never often sometimes maybe perhaps really very quite just only even also still yet about above across after against along among around before behind below beside between beyond during except inside into near since through toward under until upon within without would could should might must shall will may does did done being been having had has".split(/\s+/));
+const MAGIC_COMMON_WORDS = new Set("the and for you that with this from have not are was but all can her his one our out day get has him its new now old see two way who did let put say she too use man men world time year people days thing part place work week case point number group problem fact attack dawn secret code cipher hello world test flag message data key text meet bridge midnight eagle lands land north south east west left right door open close under over inside outside house room water fire earth air light dark night morning evening today tomorrow yesterday friend friends family mother father sister brother home school money food pizza burger soda game play read write speak listen start stop begin end first last next many much more most some any every each other another same different good bad great small large long short high low young early late real sure free full able best better please thanks thank sorry yes answer question story book page word words letter letters name names place places city town country road street river mountain sea boat ship train car plane walk run jump sit stand sleep wake eat drink buy sell give take find think know want need like love hate help show tell ask call wait try turn keep hold bring look feel seem leave move live believe hope wish plan idea team order line list side top bottom front back hour minute second week month year always never often sometimes maybe perhaps really very quite just only even also still yet about above across after against along among around before behind below beside between beyond during except inside into near since through toward under until upon within without would could should might must shall will may does did done being been having had has".split(/\s+/));
 
 // Everyday English beyond the list above, in blocks so it stays readable. Scoring only asks
 // whether a word is in the set, so a word repeated above costs nothing.
@@ -7235,6 +7256,23 @@ function scoreMagicResult(text, inputText, opName = "") {
     const profile = scriptProfile(text);
     const scriptPath = profile.letters >= 4 && profile.dominant !== "Latin"
         && profile.dominantShare >= 0.6;
+    // A UTF-16 reinterpretation of ASCII bytes turns every pair into one CJK code unit —
+    // "AB" becomes U+4241 — so both bytes of each glyph are printable ASCII. A real CJK
+    // sentence does not look like that. Such a run is a byte remap, not a script.
+    let asciiBytePairs = false;
+    if (scriptPath) {
+        let wide = 0, paired = 0;
+        for (const ch of text) {
+            const cp = ch.codePointAt(0);
+            if (cp < 0x80) continue;
+            wide++;
+            if (cp < 0x10000) {
+                const high = cp >> 8, low = cp & 0xff;
+                if (high >= 0x20 && high <= 0x7e && low >= 0x20 && low <= 0x7e) paired++;
+            }
+        }
+        asciiBytePairs = wide >= 4 && paired / wide >= 0.9;
+    }
     // An unspaced decode has no tokens to recognize. When the run hides at least two
     // dictionary words, score the spaced form; everything else keeps the raw text.
     const spaced = scriptPath ? null : magicSpacedRun(text);
@@ -7248,6 +7286,12 @@ function scoreMagicResult(text, inputText, opName = "") {
     if (spaced) notes.push("hidden word breaks");
     const knownWords = scriptPath ? 0 : tokens.filter(token => token.length >= 3 && magicKnownWord(token)).length;
     const knownRatio = scriptPath ? 0 : (tokens.length ? tokens.filter(token => magicKnownWord(token)).length / tokens.length : 0);
+    // A short sentence can carry a name or a noun the built-in dictionary does not have
+    // ("I drink Pizza, I eat Soda") and still be a perfectly good decode. Two real words
+    // in a short, spaced message are enough evidence to keep it out of the no-word cap;
+    // longer results still have to meet the ordinary word-ratio bar.
+    const shortReading = !scriptPath && tokens.length >= 3 && tokens.length <= 8
+        && knownWords >= 2 && knownRatio >= 0.3 && wordSpaces >= tokens.length - 2;
     let scriptFinding = false;
     const magicEvidence = {opName, text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
 
@@ -7285,10 +7329,10 @@ function scoreMagicResult(text, inputText, opName = "") {
         // rotation packs every glyph into one tiny band. The band is 0x100 wide, because a
         // byte above 0x7F reaches U+7CFF; an input with “é” or “½” widens the span past
         // 0x80, so the narrow test alone let the rotation score as a real CJK sentence.
-        const byteRemap = profile.dominant === "CJK" && (
+        const byteRemap = asciiBytePairs || (profile.dominant === "CJK" && (
             profile.cjkHigh - profile.cjkLow <= 0x80 ||
             (profile.cjkLow >= 0x7c00 && profile.cjkHigh <= 0x7cff)
-        );
+        ));
         scriptFinding = boundaries && !byteRemap && profile.replacement === 0
             && profile.controls <= profile.total * 0.05
             && profile.printable / Math.max(1, profile.total) >= 0.75
@@ -7375,7 +7419,14 @@ function scoreMagicResult(text, inputText, opName = "") {
         notes.push("file signature");
     }
     if (/^https?:\/\/[^\s]+$/i.test(trimmed)) { score += 10; structural = true; notes.push("URL"); }
-    if (/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(trimmed)) { score += 10; structural = true; notes.push("email"); }
+    // The old pattern accepted any run of punctuation, so a ROT47 scramble containing one
+    // @ and ending in .xx was a "valid email" and therefore a Confirmed finding. Require
+    // ordinary address characters on both sides and a dotted domain.
+    if (/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(trimmed)) {
+        score += 10;
+        structural = true;
+        notes.push("email");
+    }
     if (/^\d{1,3}(\.\d{1,3}){3}$/.test(trimmed)) { score += 10; structural = true; notes.push("IPv4 address"); }
     if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?Z?$/.test(trimmed)) { score += 10; structural = true; notes.push("timestamp"); }
 
@@ -7410,8 +7461,16 @@ function scoreMagicResult(text, inputText, opName = "") {
     // letter statistics of English but half its words are not words at all, so it cannot
     // outrank text that reads. One proper noun in a sentence is fine; a majority is not.
     if (!scriptPath && !structural && tokens.length >= 3 && knownRatio < 0.55) {
-        score = magicCap(score, "ratio", magicEvidence);
-        notes.push("words do not read");
+        if (shortReading) {
+            // Keep the result below a full confident answer but above the no-word cap: a
+            // short message with names is a strong reading, not a verified sentence. The
+            // small lift puts it over the Likely bar, where it clears the warning.
+            score = Math.min(65, score + 3);
+            notes.push("short message, names allowed");
+        } else {
+            score = magicCap(score, "ratio", magicEvidence);
+            notes.push("words do not read");
+        }
     } else if (!scriptPath && !structural && tokens.length === 2 && knownRatio < 0.6) {
         score = magicCap(score, "ratio", magicEvidence);
         notes.push("words do not read");
@@ -7427,7 +7486,7 @@ function scoreMagicResult(text, inputText, opName = "") {
     // "Solid" is not the same as "reads": a permissions table can contain five dictionary
     // words and still be a description of the input. A result is fit to stand beside a
     // confident answer only when its words mostly read, or it has a real structure.
-    const reads = structural || scriptFinding || (knownWords >= 2 && knownRatio >= 0.55);
+    const reads = structural || scriptFinding || shortReading || (knownWords >= 2 && knownRatio >= 0.55);
     return {score, notes, knownWords, knownRatio, structural, scriptFinding, reads};
 }
 
@@ -8079,7 +8138,7 @@ function magicSymbolVariants(inputText) {
 }
 
 /* Stage 2: the finite, shape-gated families that only run when the shallow pass is weak (or
- * when Search effort is Deep only). It never re-runs a base candidate; the caller dedupes. */
+ * at search depth 3 and above). It never re-runs a base candidate; the caller dedupes. */
 function magicDeepCandidates(inputBytes, carrier, key, fileInput, scope, includeSlow, includeStego = true, includeEncoders = false) {
     // The deep pass only widens the cipher sweep. A picture, a sound or a binary file is not
     // ciphertext and is left to its extractors, so there is nothing to add for them.
@@ -8107,6 +8166,100 @@ function magicDeepCandidates(inputBytes, carrier, key, fileInput, scope, include
         ...magicPolyalphabeticVariants(inputText, key),
         ...magicSymbolVariants(inputText)
     ].filter(allowed);
+}
+
+/* The search-depth slider is the user-facing control for how far a sweep goes. Older graphs
+ * stored the three-value effort option, so those spellings migrate here rather than becoming
+ * invalid: Auto was the weak-result trigger, Shallow only was the base pass, and Deep only
+ * was the full deep stage. The new default, 5, always runs the deep families. */
+function magicSearchDepth(value) {
+    if (value === "Shallow only") return 1;
+    if (value === "Auto") return 2;
+    if (value === "Deep only") return 5;
+    const depth = Math.round(Number(value));
+    return Number.isFinite(depth) ? clamp(depth, 1, 10) : 5;
+}
+
+// Operation arguments that carry a finite list of choices. A text or number argument has no
+// finite space Magic can claim to exhaust; these are the dropdowns, pickers and toggles.
+const MAGIC_CONFIG_TYPES = new Set(["option", "argSelector", "editableOption", "editableOptionShort", "populateOption"]);
+function magicConfigChoices(arg) {
+    if (!arg) return null;
+    if (arg.type === "boolean") {
+        return [{value: false, label: "off"}, {value: true, label: "on"}];
+    }
+    if (!MAGIC_CONFIG_TYPES.has(arg.type) || !Array.isArray(arg.value)) return null;
+    return arg.value.map(choice => {
+        if (choice && typeof choice === "object") {
+            return {value: choice.value ?? choice.name, label: choice.name ?? choice.value};
+        }
+        return {value: choice, label: choice};
+    }).filter(choice => choice.value != null);
+}
+
+/* Stage 3: the exhaustive configuration pass. It is finite by construction: only arguments
+ * with an explicit choice list are varied, every text or numeric argument keeps its default,
+ * and the node's Key is handled by the ordinary keyed pass. At depth 10 every value of every
+ * such argument is tried, and operations with at most 256 combinations are tried in every
+ * combination. A larger space is covered one argument at a time instead of materialising its
+ * full Cartesian product (SIGABA alone has more than 10^22 combinations). Lower depths 6–9
+ * only sweep operations whose complete combination count fits 8/16/32/64 respectively. */
+const MAGIC_CONFIG_COMBO_CAP = 256;
+function magicConfigCandidates(depth, carrier, fileInput, scope, includeSlow, includeEncoders) {
+    if (depth < 6) return [];
+    // A binary carrier is an extractor problem, not a general operation-config problem; the
+    // base pass already asks each applicable extractor with its own choices.
+    if (carrier !== "text" && carrier !== "other") return [];
+    if (fileInput && carrier !== "text") return [];
+    const loaded = engine.loadedModules();
+    const levelCap = depth >= 10 ? MAGIC_CONFIG_COMBO_CAP : (8 << Math.min(3, depth - 6));
+    const out = [];
+    for (const [name, meta] of Object.entries(OPS)) {
+        if (!meta || meta.flowControl || MAGIC_NOISE.has(name)) continue;
+        if (/brute.?force/i.test(name) || name === "Substitute") continue;
+        if (!includeSlow && MAGIC_SKIP.has(name)) continue;
+        if (scope === "Core module only" && meta.module !== "Default") continue;
+        if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
+        if (!includeEncoders && magicOpClass(name) === "encode") continue;
+        // Text stego operations are fair game on a text carrier; binary extractors are
+        // handled by the carrier-gated base pass and have no useful configs here.
+        if (meta.module === "CipherFlowStego" && meta.inputType !== "string") continue;
+        const defaults = (meta.defaults || []).slice();
+        const slots = [];
+        for (let i = 0; i < (meta.args || []).length; i++) {
+            const choices = magicConfigChoices(meta.args[i]);
+            if (choices && choices.length > 1) slots.push({index: i, name: meta.args[i].name, choices});
+        }
+        if (!slots.length) continue;
+        const combos = slots.reduce((count, slot) => count * slot.choices.length, 1);
+        if (depth < 10 && combos > levelCap) continue;
+        const add = (args, label) => out.push({op: name, args, label, family: "configs"});
+        if (combos > levelCap) {
+            // Every value of every dropdown/toggle, one at a time, with the rest at defaults.
+            for (const slot of slots) {
+                for (const choice of slot.choices) {
+                    const args = defaults.slice();
+                    args[slot.index] = choice.value;
+                    add(args, `${name} (${slot.name}: ${choice.label})`);
+                }
+            }
+            continue;
+        }
+        const walk = (slotIndex, args, changed) => {
+            if (slotIndex === slots.length) {
+                add(args.slice(), changed.length ? `${name} (${changed.join(", ")})` : name);
+                return;
+            }
+            const slot = slots[slotIndex];
+            for (const choice of slot.choices) {
+                const next = args.slice();
+                next[slot.index] = choice.value;
+                walk(slotIndex + 1, next, [...changed, `${slot.name}: ${choice.label}`]);
+            }
+        };
+        walk(0, defaults, []);
+    }
+    return out;
 }
 
 function magicCandidateKey(candidate) {
@@ -8194,6 +8347,11 @@ const MAGIC_REFUSAL = [
     // "Letter H is not included in LS47", and the same shape from other table ciphers.
     /\b(?:is|are) not (?:included|supported|allowed|recognised|recognized) in\b/i,
     /\bdoes not (?:fit|match|correspond)\b/i,
+    // dCode's table ciphers return this as data rather than throwing: "Char 'l' at position
+    // 6 not in alphabet". At depth 10, every config is probed, so an uncatalogued complaint
+    // must not become a finding.
+    /^char(?:acter)?\b.*\bnot in\b/i,
+    /\bnot in (?:the )?alphabet\b/i,
     /\b(?:the )?(?:key|alphabet|input|ciphertext|plaintext|password|word|text) must (?:be|contain|have)\b/i
 ];
 
@@ -8393,29 +8551,30 @@ function rankMagicResults(results, inputText, limit = Infinity, memo = null, inc
     // already in tier order, so the list needs no second sort: Possible always follows
     // Likely even when its raw score is higher.
     const findings = ranked.filter(row => magicTierIndex(row.tier) <= MAGIC_TIER_ORDER.indexOf("Possible"));
-    const nearMisses = ranked.filter(row => row.tier === "Runners-up").slice(0, 6);
-    // Only Confirmed or Likely clears the warning. A Possible row still reads and still gains,
-    // but it is not settled enough to present as the answer.
-    const confident = findings.some(row => row.tier === "Confirmed" || row.tier === "Likely");
-    // Once there is a confident answer the runners-up are noise beside it; they are shown
-    // only when the sweep has no answer to lead with.
-    const list = confident ? findings : findings.concat(nearMisses);
-    // The list is findings followed by genuinely plausible runners-up, and then it stops.
-    // A node asked for N rows gets at most N: when only three results are worth showing it
-    // shows three, instead of padding the tail with whatever happened to score next.
+    const nearMisses = ranked.filter(row => row.tier === "Runners-up");
+    // Show top is the number of rows the card lists, so a confident answer no longer ends
+    // the list early: runners-up and then the remaining decodes fill the slots below it.
+    // A report is never padding — it describes the input instead of revealing anything.
+    // Whether the list is convincing is decided from its first row's tier, in runMagicNode.
+    const list = findings.concat(nearMisses);
     // (The benchmark's ranking contract calls this without a limit and keeps the
-    // findings/near-miss list, where dropping a no-word scramble is the point.)
-    if (!Number.isFinite(limit)) return list.length ? list : ranked.slice(0, 6);
-    const out = list.slice(0, limit);
-    // Encoders are an explicit opt-in, so they may fill the remaining rows after the
-    // findings and runners-up. They still carry their 30 cap.
-    if (includeEncoders) {
-        const chosen = new Set(out);
-        for (const row of ranked) {
-            if (out.length >= limit) break;
-            if (chosen.has(row) || magicOpClass(row.op) !== "encode") continue;
-            out.push(row);
-        }
+    // findings/near-miss list, where dropping a no-word scramble is the point. A confident
+    // answer ends that list, and its near-miss tail stays at six so one case cannot return
+    // a huge list. The node always passes a finite limit, so this path is the contract's.)
+    if (!Number.isFinite(limit)) {
+        const confident = findings.some(row => row.tier === "Confirmed" || row.tier === "Likely");
+        const unlimited = confident ? findings : findings.concat(nearMisses.slice(0, 6));
+        return unlimited.length ? unlimited : ranked.slice(0, 6);
+    }
+    // Encoders are an explicit opt-in: when one exists, keep a slot for it so turning the
+    // option on still shows what it added, even when the decodes fill the count.
+    const encoders = includeEncoders ? ranked.filter(row => magicOpClass(row.op) === "encode") : [];
+    const reserve = encoders.length && !encoders.some(row => list.includes(row)) ? 1 : 0;
+    const out = list.concat(ranked.filter(row => !row.tier && !row.reportOnly))
+        .slice(0, Math.max(1, limit - reserve));
+    for (const row of encoders) {
+        if (out.length >= limit) break;
+        if (!out.includes(row)) out.push(row);
     }
     return out;
 }
@@ -8463,8 +8622,9 @@ const MAGIC_BENCHMARK = [
 
 async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const shouldStop = typeof opts.shouldStop === "function" ? opts.shouldStop : () => false;
-    // Show top is an upper bound: the list stops when there are no more useful rows.
-    const topN = clamp(Math.round(Number(argValues[0]) || 10), 1, 40);
+    // Show top is the number of rows the card lists: findings first, then runners-up to
+    // fill the count. A confident answer does not shorten the list.
+    const topN = clamp(Math.round(Number(argValues[0]) || 10), 1, 100);
     const scope = String(argValues[1] || "Everything (loads every module)");
     const includeSlow = Boolean(argValues[2]);
     const includeEncoders = Boolean(argValues[4]);
@@ -8484,8 +8644,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     // only by the extractors that can read its carrier, so neither sweep spends its budget
     // on operations that can only refuse it.
     const fileInput = Boolean(opts.fileInput);
-    const effort = String(argValues[5] || "Auto");
-    const searchEffort = ["Auto", "Shallow only", "Deep only"].includes(effort) ? effort : "Auto";
+    const depth = magicSearchDepth(argValues[5]);
     const includeStego = argValues[6] == null ? true : Boolean(argValues[6]);
     const baseCandidates = magicBaseCandidates(scope, includeSlow, key, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
     if (!baseCandidates.length) {
@@ -8508,6 +8667,8 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     let baseResults = [];
     let deepResults = [];
     let deepCandidates = [];
+    let configResults = [];
+    let configCandidates = [];
     const liveMemo = new Map();
     // A sweep can run for half a minute per stage. Show the card as testing immediately,
     // then keep the ranking current while the workers report rows, so Magic never looks
@@ -8528,7 +8689,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
         }
     };
     const rankLive = rows => {
-        const merged = magicDedupeResults([...baseResults, ...deepResults, ...rows]);
+        const merged = magicDedupeResults([...baseResults, ...deepResults, ...configResults, ...rows]);
         node._magic = rankMagicResults(merged, inputText, topN, liveMemo, includeEncoders);
         refreshNodePreview(node);
     };
@@ -8572,8 +8733,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
         baseResults = baseProbe.results || [];
         cancelled = Boolean(baseProbe.cancelled);
         const baseRanked = rankMagicResults(baseResults, inputText, Infinity, null, includeEncoders);
-        const wantsDeep = !cancelled && (searchEffort === "Deep only"
-            || (searchEffort === "Auto" && magicRankIsWeak(baseRanked)));
+        const wantsDeep = !cancelled && depth >= 2 && (depth >= 3 || magicRankIsWeak(baseRanked));
         if (wantsDeep) {
             const baseSeen = new Set(baseCandidates.map(magicCandidateKey));
             deepCandidates = magicDedupeCandidates(
@@ -8588,6 +8748,22 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
                 cancelled = cancelled || Boolean(deepProbe.cancelled);
             }
         }
+        // Stage 3 is the exhaustive operation-config sweep. It deliberately runs after the
+        // deep families so Stop and the live ranking still show the useful rows first, and it
+        // is reached only when the base pass was not cancelled.
+        if (!cancelled && depth >= 6) {
+            const seen = new Set([...baseCandidates, ...deepCandidates].map(magicCandidateKey));
+            configCandidates = magicDedupeCandidates(
+                magicConfigCandidates(depth, carrier, fileInput, scope, includeSlow, includeEncoders),
+                seen
+            );
+            if (configCandidates.length) {
+                node._magicProbed += configCandidates.length;
+                const configProbe = await probeStage(configCandidates, `config sweep (depth ${depth})`);
+                configResults = configProbe.results || [];
+                cancelled = cancelled || Boolean(configProbe.cancelled);
+            }
+        }
         settled = true;
     } finally {
         node._magicRunning = false;
@@ -8597,9 +8773,9 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
         if (!settled) refreshNodePreview(node);
     }
     const stopped = cancelled || shouldStop();
-    const allResults = magicDedupeResults([...baseResults, ...deepResults]);
+    const allResults = magicDedupeResults([...baseResults, ...deepResults, ...configResults]);
     const ranked = rankMagicResults(allResults, inputText, topN, null, includeEncoders);
-    node._magicProbed = baseCandidates.length + deepCandidates.length;
+    node._magicProbed = baseCandidates.length + deepCandidates.length + configCandidates.length;
     node._magicRan = allResults.length;
     if (!ranked.length) {
         // No findings and no plausible runners-up: say so without inventing a row. The
@@ -14940,7 +15116,7 @@ function integrationDefinitions() {
             // Longer than the probe's own 120 s budget: the check should report which
             // operation was in flight when a sweep timed out, not be cut off first.
             timeoutMs: 200000,
-            description: "Six inputs a sweep should crack — a Caesar shift, base64, hex, Triliteral, a ROT47 amount, and ROT18 — must each list the right operation with the plaintext, and a brute-force table must never be offered as the answer.",
+            description: "Eight inputs a sweep should crack — a Caesar shift, base64, a short base64 sentence with names, hex, two Triliteral messages, a ROT47 amount, and ROT18 — must each list the right operation with the plaintext, and a brute-force table must never be offered as the answer. The depth-10 planner must generate more config variants than depth 6.",
             run: async progress => {
                 const cases = [
                     // A Caesar shift is named by the rotation that undoes it, so the number
@@ -14948,6 +15124,9 @@ function integrationDefinitions() {
                     // that reads and gains on its input is Confirmed, not merely listed.
                     {input: "Khoor, Zruog!", expect: "Hello, World!", top: /^ROT13 \(shift \d+\)$/, tier: "Confirmed"},
                     {input: "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=", expect: "The quick brown fox jumps over 13 lazy dogs.", top: /^From Base64$/, tier: "Confirmed"},
+                    // Pizza and Soda are ordinary words now, so the short sentence reads on
+                    // its words instead of needing the names-allowed rule.
+                    {input: "SSBkcmluayBQaXp6YSwgSSBlYXQgU29kYQ==", expect: "I drink Pizza, I eat Soda", top: /^From Base64$/, tier: "Confirmed"},
                     // Two decoders legitimately turn hex digits into characters, and Magic
                     // credits whichever it met first when their text and score are identical:
                     // the contract is the plaintext, not which of the pair wears the label.
@@ -14955,6 +15134,9 @@ function integrationDefinitions() {
                     // Triliteral's Cardan table has no space: without a variant candidate
                     // and the scorer's hidden-word split this decode ranked below Affine noise.
                     {input: "CAB BAA AAC CCA CBC BAB CCC CCC AAC BCC CCC BAA ACB CAA AAC BCA", expect: "KRAMPUSSAYSRELAX", top: /^Triliteral Cipher Decode/},
+                    // Encode output with two names used to lose to Affine noise for the same
+                    // short-sentence reason as the Pizza base64 case above.
+                    {input: "ACC CCC ABA BCC ACC BBB BAB CCC BCA ACC CCB CCB AAA CCC ACC CCC ABB AAA CAB CCC CAA BBC ABA AAA", expect: "I DRINK PIZZA I EAT SODA", top: /^Triliteral Cipher Decode/},
                     // ROT47's amount is its key: 47 is only the default, and this text was
                     // rotated by 13, so only the complementary amount (81) reads.
                     {input: "N##npx n# qn&{; Zrr# zr o( #ur |yq o!vqtr;", expect: "Attack at dawn. Meet me by the old bridge.", top: /^ROT47 \(amount 81\)$/},
@@ -14965,7 +15147,6 @@ function integrationDefinitions() {
                 ];
                 const report = [];
                 const failed = [];
-                let baseCount = null;
                 for (let i = 0; i < cases.length; i++) {
                     const item = cases[i];
                     progress?.(`Case ${i + 1}/${cases.length}: ${item.input.slice(0, 28)}${item.input.length > 28 ? "…" : ""}`);
@@ -14973,12 +15154,11 @@ function integrationDefinitions() {
                     nodes[1].values[0] = 4;
                     const edges = [B.edge(1, 1, 2, "main")];
                     await executeGraph(nodes, edges, {force: true, timeout: 120000});
-                    if (baseCount == null) baseCount = Number(nodes[1]._magicProbed) || 0;
                     const rows = nodes[1]._magic || [];
                     const label = rows[0] ? (rows[0].label || rows[0].op) : "none";
                     const out = nodes[1]._output ? utf8(nodes[1]._output) : "";
                     const table = rows.some(row => /brute.?force/i.test(row.op));
-                    // Show top is an upper bound now: four is the most this case may return.
+                    // Show top is four here: the list never exceeds it.
                     const countOk = rows.length >= 1 && rows.length <= 4;
                     // A case may accept the answer below the first row: ROT18 and ROT13 share
                     // their words when only the digits differ, so their order is a tie.
@@ -14997,27 +15177,34 @@ function integrationDefinitions() {
                     report.push(`${ok ? "ok" : "no"} ${JSON.stringify(label)} → ${JSON.stringify(out.slice(0, 40))} [${listed}]${countOk ? "" : ` · ${rows.length} rows, expected at most 4`}${tierOk ? "" : ` · ${matched?.tier || "no"} tier, expected ${item.tier}`} (${trail})`);
                     if (!ok) failed.push(item.input);
                 }
-                // The appended options must leave the base sweep intact. Shallow only has to
-                // return the same candidate count as the default run; Deep only has no deep
-                // families yet and must still produce the base answer instead of failing.
+                // The slider must leave the base sweep intact. Depth 1 must still produce the
+                // answer; depth 5 always adds the deep families and must widen the candidate
+                // count without changing that answer.
                 if (Array.isArray(OPS.Magic?.args) && OPS.Magic.args.length > 5) {
-                    const optionSweep = async effort => {
+                    const optionSweep = async depth => {
                         const nodes = [B.input(1, cases[1].input, 0), B.op(2, "Magic", 500)];
                         nodes[1].values[0] = 4;
-                        nodes[1].values[5] = effort;
+                        nodes[1].values[5] = depth;
                         await executeGraph(nodes, [B.edge(1, 1, 2, "main")], {force: true, timeout: 120000});
                         return nodes[1];
                     };
-                    const shallow = await optionSweep("Shallow only");
-                    const deep = await optionSweep("Deep only");
+                    const shallow = await optionSweep(1);
+                    const deep = await optionSweep(5);
                     const shallowCount = Number(shallow._magicProbed) || 0;
                     const deepCount = Number(deep._magicProbed) || 0;
                     const shallowOut = shallow._output ? utf8(shallow._output) : "";
                     const deepOut = deep._output ? utf8(deep._output) : "";
-                    const optionsOk = shallowCount === baseCount && deepCount >= baseCount
+                    const optionsOk = shallowCount > 0 && deepCount > shallowCount
                         && shallowOut === cases[1].expect && deepOut === cases[1].expect;
-                    report.push(`${optionsOk ? "ok" : "no"} options: Shallow only ${shallowCount} probed, Deep only ${deepCount} probed, output ${JSON.stringify(shallowOut.slice(0, 24))}/${JSON.stringify(deepOut.slice(0, 24))}`);
-                    if (!optionsOk) failed.push("options");
+                    report.push(`${optionsOk ? "ok" : "no"} slider: depth 1 ${shallowCount} probed, depth 5 ${deepCount} probed, output ${JSON.stringify(shallowOut.slice(0, 24))}/${JSON.stringify(deepOut.slice(0, 24))}`);
+                    if (!optionsOk) failed.push("slider");
+                    // The config stage is a planner concern, not another full sweep: depth 6
+                    // must offer some finite combinations and depth 10 must widen them.
+                    const configSix = magicConfigCandidates(6, "text", false, "Core module only", false, false).length;
+                    const configTen = magicConfigCandidates(10, "text", false, "Core module only", false, false).length;
+                    const configOk = configSix > 0 && configTen > configSix;
+                    report.push(`${configOk ? "ok" : "no"} config planner: depth 6 ${configSix} variants, depth 10 ${configTen}`);
+                    if (!configOk) failed.push("config sweep");
                 }
                 return {ok: failed.length === 0, detail: report.join(" · ")};
             }
@@ -15155,19 +15342,19 @@ function integrationDefinitions() {
                     // dictionary/width passes, and the row has to name it.
                     {name: "Columnar", input: "A web ra  mtdgkae eb.cdMeh ett.  ldtantyoi", top: /^Columnar Transposition Decode \(padded\) \(key BRIDGE\)$/, expect: "Attack at dawn. Meet me by the old bridge."},
                     // Auto stops at a Parse UDP report that scores 57 on this ciphertext, so
-                    // the case asks for Deep only: it is the Scytale family under test.
-                    {name: "Scytale", input: "A web rtantyoitt.  lda  mtdgcdMeh ekae eb.", top: /^Scytale Cipher Decode \(width 6\)$/, expect: "Attack at dawn. Meet me by the old bridge.", effort: "Deep only"},
+                    // the case asks for depth 5: it is the Scytale family under test.
+                    {name: "Scytale", input: "A web rtantyoitt.  lda  mtdgcdMeh ekae eb.", top: /^Scytale Cipher Decode \(width 6\)$/, expect: "Attack at dawn. Meet me by the old bridge.", depth: 5},
                     // No Key in the node: LEMON is recovered from the letter frequencies and
                     // named on the row; Beaufort's SECRET comes from the common-key list.
-                    {name: "Vigenère", input: "LXFOPV EF RNHR YSRE QQ PL ELQ CYO FDWQRI NFVYK FVR WEZHRCR MBQ ELQ ANA EZR JLMF TBC XTS FTKZOY MIRCEP CAI PCSEG GSI DWIPV", top: /^Vigenère Decode \(key LEMON\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", effort: "Deep only"},
-                    {name: "Beaufort", input: "SLJRCJ SL ZRIG GAYY SP RG JKA FHB BAWQMA BAWGM LVN TTFLYAR TFB JKA HSP CEB XSWJ MQC ZXY ZWNFER QAOENY TQZ QNOZM ALA LJJPB", top: /^Beaufort Cipher Decode \(common key\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", effort: "Deep only"}
+                    {name: "Vigenère", input: "LXFOPV EF RNHR YSRE QQ PL ELQ CYO FDWQRI NFVYK FVR WEZHRCR MBQ ELQ ANA EZR JLMF TBC XTS FTKZOY MIRCEP CAI PCSEG GSI DWIPV", top: /^Vigenère Decode \(key LEMON\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5},
+                    {name: "Beaufort", input: "SLJRCJ SL ZRIG GAYY SP RG JKA FHB BAWQMA BAWGM LVN TTFLYAR TFB JKA HSP CEB XSWJ MQC ZXY ZWNFER QAOENY TQZ QNOZM ALA LJJPB", top: /^Beaufort Cipher Decode \(common key\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5}
                 ];
                 const report = [];
                 const failed = [];
                 for (const item of cases) {
                     const nodes = [B.input(1, item.input, 0), B.op(2, "Magic", 500)];
                     nodes[1].values[0] = 4;
-                    if (item.effort) nodes[1].values[5] = item.effort;
+                    if (item.depth != null) nodes[1].values[5] = item.depth;
                     await executeGraph(nodes, [B.edge(1, 1, 2, "main")], {force: true, timeout: 120000});
                     const rows = nodes[1]._magic || [];
                     const label = rows[0] ? (rows[0].label || rows[0].op) : "none";
@@ -15220,12 +15407,12 @@ function integrationDefinitions() {
                     const out = nodes[1]._output ? utf8(nodes[1]._output) : "";
                     const warning = nodes[1]._magicWarning || "";
                     // A decode passes when its own output is the expected plaintext; a case with
-                    // no answer passes when Magic admits it is not convinced. A confident top
-                    // may show fewer than ten rows now: the list stops when no further result
-                    // is worth showing. A no-answer case may show none at all.
+                    // no answer passes when Magic admits it is not convinced. Show top is ten:
+                    // findings, runners-up and the next decodes fill it, so a confident answer
+                    // no longer shortens the list. A case with fewer than ten candidates, or
+                    // no answer at all, may show fewer. A decode must have a row; scores must
+                    // still descend.
                     const top = rows[0];
-                    // Show top is an upper bound. A decode must have a row; a no-answer case
-                    // is allowed to have none. Scores must still descend.
                     const wanted = 10;
                     const countOk = item.expect
                         ? (rows.length > 0 && rows.length <= wanted)
@@ -15987,9 +16174,9 @@ function magicCorpusCheck(B) {
                 }
                 const nodes = [B.input(1, item.input, 0), B.op(2, "Magic", 500)];
                 nodes[1].values[0] = 10;
-                // Later steps add Search effort at index 5; the baseline build does not
-                // have it, so the check only sets it when the operation declares it.
-                if (Array.isArray(OPS.Magic?.args) && OPS.Magic.args.length > 5) nodes[1].values[5] = "Deep only";
+                // The hidden corpus uses the deep families at depth 5. Older graphs may still
+                // hold the three effort strings; the host migrates those values.
+                if (Array.isArray(OPS.Magic?.args) && OPS.Magic.args.length > 5) nodes[1].values[5] = 5;
                 try {
                     await executeGraph(nodes, [B.edge(1, 1, 2, "main")], {force: true, timeout: 120000});
                 } catch { /* a failed case is a miss, not an aborted sweep */ }

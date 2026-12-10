@@ -505,7 +505,7 @@ function selectedRow(result = current) {
 }
 
 function rankRows(rows, result) {
-    return CipherFlowMagic.rankMagicResults(rows, result.inputText, SHOW_MAX, result.memo);
+    return CipherFlowMagic.rankMagicResults(rows, result.inputText, SHOW_MAX, result.memo, true);
 }
 
 function argSummary(row) {
@@ -1267,8 +1267,8 @@ async function startQueue(items, mode) {
                     fileInput: item.fileInput,
                     key: item.key,
                     scope: "Everything (loads every module)",
-                    includeSlow: false,
-                    includeEncoders: false,
+                    includeSlow: true,
+                    includeEncoders: true,
                     includeStego: true,
                     depth: current.depth,
                     maxChunks: item.bytes.length > LARGE_FILE ? 1 : undefined,

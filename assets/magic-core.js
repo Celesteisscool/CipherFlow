@@ -562,8 +562,48 @@
         "Raw Inflate"
     ]);
 
-    // Operations that only describe or draw their input. They can never be the plaintext a
-    // Magic sweep is looking for, so they are never probed at all.
+    // Catalogue entries that are useful as nodes but never as Magic rows: Syntax highlighter
+    // only re-presents the input as markup; ROT47 Brute Force and Numberwang label or tabulate
+    // it; Convert to NATO alphabet and To HTML Entity spell it out; Generate Lorem Ipsum invents
+    // text; From UNIX Timestamp, Convert data units and CSV to JSON only restate or tabulate the
+    // input. They stay out of the sweep even though every other operation runs.
+    const MAGIC_SWEEP_EXCLUDE = new Set([
+        "Syntax highlighter",
+        "ROT47 Brute Force",
+        "Convert to NATO alphabet",
+        "To HTML Entity",
+        "Generate Lorem Ipsum",
+        "Numberwang",
+        "From UNIX Timestamp",
+        "Convert data units",
+        "CSV to JSON"
+    ]);
+
+    // Operations whose output changes between runs: random generators, key generation, random
+    // salts and IVs, the clock and shuffles. A probe can surface a lucky-looking result that
+    // cannot be reproduced, so they are never swept, whatever the slow-operations toggle says.
+    const MAGIC_NONDETERMINISTIC = new Set([
+        "Bcrypt", "Fernet Encrypt", "Generate ECDSA Key Pair", "Generate PGP Key Pair",
+        "Generate RSA Key Pair", "Generate TOTP", "Generate UUID", "Get Time",
+        "Homophonic Substitution Encode", "Pseudo-Random Integer Generator",
+        "Pseudo-Random Number Generator", "Pseudo-Random Prime Generator",
+        "Randomize Colour Palette", "Shuffle", "XKCD Random Number"
+    ]);
+
+    // Checksum operations reduce the input to a short fingerprint, so a sweep has nothing to
+    // read back and only gains a row of hex noise. They are never swept.
+    const MAGIC_CHECKSUM = new Set([
+        "Adler-32 Checksum", "CRC Checksum", "Fletcher-8 Checksum", "Fletcher-16 Checksum",
+        "Fletcher-32 Checksum", "Fletcher-64 Checksum", "Generate all checksums",
+        "Luhn Checksum", "TCP/IP Checksum", "XOR Checksum"
+    ]);
+
+    function magicSweepExcluded(name) {
+        return MAGIC_SWEEP_EXCLUDE.has(name) || MAGIC_NONDETERMINISTIC.has(name) || MAGIC_CHECKSUM.has(name);
+    }
+
+    // Operations that only describe or draw their input rather than transform it. Only the
+    // encoder reference sweep still leaves these out.
     const MAGIC_NOISE = new Set([
         "Entropy", "Index of Coincidence", "Frequency distribution", "Scatter chart",
         "Hex Density chart", "Numberwang", "Show Base64 offsets", "Hamming Distance",
@@ -735,6 +775,16 @@
 
     function scriptCoherence(profile) {
         return clamp(profile && profile.coherence || 0, 0, 1);
+    }
+
+    // Ranking asks the same input's script profile once per candidate row; a one-entry cache
+    // keeps the CJK guard from re-scanning the ciphertext hundreds of times per sweep.
+    let magicInputScriptCache = {text: null, profile: null};
+    function magicInputScriptProfile(inputText) {
+        if (magicInputScriptCache.text === inputText) return magicInputScriptCache.profile;
+        const profile = scriptProfile(inputText);
+        magicInputScriptCache = {text: inputText, profile};
+        return profile;
     }
 
     // Unicode words, including combining marks: a decomposed accent is part of the letter, not
@@ -969,6 +1019,18 @@
      * bonuses, so a short clean sentence can beat a long artefact: 38% of it is legibility
      * (how much of the text is letters and spaces) and 62% is how English it reads (letter
      * frequencies, common bigrams, dictionary words). */
+    // Encoders restate the input in another notation instead of revealing anything, so their
+    // score is capped well below the decode findings. This is the one place the cap is set.
+    const MAGIC_ENCODER_CAP = 20;
+    // Conversions that name their direction ("To Base64", "To Hex", "To Morse Code" and the
+    // rest) restate the input too, so they sit lower than the other encoders. They are almost
+    // all encode-class already; this is the one place their ceiling is set.
+    const MAGIC_TO_CAP = 15;
+    // A result much larger than its input is a listing or an expansion, not a message that was
+    // hiding in it, so the score falls as the output grows. The cap keeps a genuinely expanded
+    // decompression from being buried outright.
+    const MAGIC_EXPANSION_PENALTY = {threshold: 1.25, scale: 20, cap: 45};
+
     /* How much each piece of evidence counts, in one place so the ranking can be read and
      * adjusted as a whole instead of hunting numbers through the function below. */
     const MAGIC_WEIGHTS = {
@@ -1010,6 +1072,10 @@
         ["Baudot Decode", 2],               // deterministic five-bit table decode
         ["Atbash Cipher", 1],               // always yields letters; only text should survive
         ["ROT13", 1],                       // the shift sweep is the point; ties go to the decode
+        ["ROT47", -3],                      // ninety-four amounts, so a plain (amount 47) row is a
+                                            // coincidence far more often than a finding
+        ["Affine Cipher Decode", -5],       // 286 key pairs make a coincidental reading cheap
+        ["Affine Cipher Encode", -5],       // its encode twin is capped at 20 as well
         ["ROT18", 2],                       // restores digits as well as letters; beats its ROT13 twin
         ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
         ["Parse UDP", MAGIC_REPORT_PRIOR],                  // a packet-field table, not a message
@@ -1039,7 +1105,8 @@
     // One definition of each cap. scoreMagicResult applies them at the points where a bonus
     // must or must not cross them; magicApplyCaps re-applies the same rules after a prior.
     function magicCap(score, rule, {opName, text, knownWords, knownRatio, tokens, scriptFinding}) {
-        if (rule === "encoder") return magicOpClass(opName) === "encode" ? Math.min(score, 30) : score;
+        if (rule === "encoder") return magicOpClass(opName) === "encode" ? Math.min(score, MAGIC_ENCODER_CAP) : score;
+        if (rule === "to") return /^To\s/.test(opName) ? Math.min(score, MAGIC_TO_CAP) : score;
         if (rule === "noWords") {
             if (knownWords) return score;
             const letters = (text.match(/[A-Za-z]/g) || []).length;
@@ -1059,6 +1126,7 @@
     // The caps a prior is not allowed to lift, re-applied after the nudge.
     function magicApplyCaps(score, evidence) {
         score = magicCap(score, "encoder", evidence);
+        score = magicCap(score, "to", evidence);
         // A document's shape is evidence even when its words are keys rather than prose: the
         // word caps exist to catch scrambles, not a JSON config or a PEM key.
         if (!evidence.structural && !evidence.scriptFinding) {
@@ -1130,8 +1198,8 @@
         // ask the structural detector first and let it excuse that one rejection.
         const codeish = looksLikeCode(trimmed);
         // A decoded page, XML document, SVG or PEM envelope is data, not presentation: it is
-        // what the hidden bytes actually are. Presentation markup is already never probed, and
-        // the structural bonus is only for a document that starts with its own declaration.
+        // what the hidden bytes actually are. Presentation markup scores as a report, and the
+        // structural bonus is only for a document that starts with its own declaration.
         // A full declaration or a closed HTML fragment is a document, even when it is only a
         // decoded tag pair such as <a href="#">…</a>; that shape is the answer, not a guess.
         const documentMarkup = /^(?:<!doctype\b|<html\b|<\?xml\b|<svg\b)/i.test(trimmed)
@@ -1165,6 +1233,13 @@
         const profile = scriptProfile(text);
         const scriptPath = profile.letters >= 4 && profile.dominant !== "Latin"
             && profile.dominantShare >= 0.6;
+        // A byte rotation (ROT8000) or a Punycode expansion of ASCII lands on CJK code points,
+        // and CJK has no case or word spaces for the coherence test to reject. When the input
+        // had no CJK at all, that output is the artefact rather than a decode, so it is dropped
+        // instead of surfacing as a runner-up.
+        if (scriptPath && profile.dominant === "CJK" && inputText && !magicInputScriptProfile(inputText).counts.CJK) {
+            return {score: -999, notes: ["CJK from a non-CJK input"]};
+        }
         // A UTF-16 reinterpretation of ASCII bytes turns every pair into one CJK code unit —
         // "AB" becomes U+4241 — so both bytes of each glyph are printable ASCII. A real CJK
         // sentence does not look like that. Such a run is a byte remap, not a script.
@@ -1355,10 +1430,12 @@
 
         // A result much longer than the input is usually a listing or an expansion — NATO
         // spelling, a brute-force table, an escaped dump — rather than a message that was
-        // hiding in it. Capped, so a genuinely expanded decompression still ranks.
+        // hiding in it. Scaled and capped by MAGIC_EXPANSION_PENALTY, so a genuinely expanded
+        // decompression still ranks while a heavy dump is pushed down.
         if (inputText) {
             const expansion = total / Math.max(1, inputText.length);
-            if (expansion > 1.5) score -= Math.min(30, 14 * Math.log2(expansion / 1.5));
+            const {threshold, scale, cap} = MAGIC_EXPANSION_PENALTY;
+            if (expansion > threshold) score -= Math.min(cap, scale * Math.log2(expansion / threshold));
         }
         // Encoders present the same bytes another way and can never reveal a message, so a sweep
         // that hunts for one keeps them below every real decode. "To HTML Entity" on plain text
@@ -1404,8 +1481,9 @@
         // A handful of characters cannot be a hidden message, whatever it happens to spell;
         // "NaN" and "08:30" were outranking real decodes on nothing but legibility.
         score = magicCap(score, "short", magicEvidence);
-        // The cap is re-applied after the bonuses above, so an encoder can never climb back up.
+        // The caps are re-applied after the bonuses above, so an encoder can never climb back up.
         score = magicCap(score, "encoder", magicEvidence);
+        score = magicCap(score, "to", magicEvidence);
         // "Solid" is not the same as "reads": a permissions table can contain five dictionary
         // words and still be a description of the input. A result is fit to stand beside a
         // confident answer only when its words mostly read, or it has a real structure.
@@ -1738,17 +1816,17 @@
         return out;
     }
 
-    function magicBaseCandidates(scope, includeSlow, key = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = false, includeStego = true) {
+    function magicBaseCandidates(scope, includeSlow = true, key = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = true, includeStego = true) {
         const textFile = fileInput && carrier === "text";
         const loaded = loadedModuleSet();
         const out = [];
         for (const [name, meta] of Object.entries(ops())) {
             if (meta.flowControl) continue;
-            if (MAGIC_NOISE.has(name)) continue;
-            if (inputSize > MAGIC_BIG_INTEGER_LIMIT && MAGIC_BIG_INTEGER_OPS.has(name)) continue;
-            // "… Brute Force" and Substitute print a table of every possibility. Magic is the
-            // brute force here, and such a table is never the answer it is looking for.
-            if (/brute.?force/i.test(name) || name === "Substitute") continue;
+            // Magic must not sweep itself: it is this wrapper, not a decode of the input.
+            if (name === "Magic") continue;
+            if (magicSweepExcluded(name)) continue;
+            // Every operation is a candidate. The two include toggles are the only opt-outs:
+            // slow/network operations and encoders, both on by default.
             if (!includeSlow && MAGIC_SKIP.has(name)) continue;
             if (scope === "Core module only" && meta.module !== "Default") continue;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
@@ -1761,8 +1839,8 @@
                 continue;
             }
             if (fileInput && !textFile) continue;
-            // Encoders are off by default: they only restate the input. Skipping them here also
-            // saves the sweep from running them at all; when asked for, they keep the 30 cap.
+            // Encoders are part of the sweep by default. Turning the toggle off removes them
+            // before they run; when they do run they stay capped below the decodes.
             if (!includeEncoders && magicOpClass(name) === "encode") continue;
             // Keyed first, so a keyed decode and its unkeyed twin landing on the same text keep
             // the keyed row, which is the one that says what was done to get there. The named
@@ -2071,7 +2149,7 @@
 
     /* Stage 2: the finite, shape-gated families that only run when the shallow pass is weak (or
      * at search depth 3 and above). It never re-runs a base candidate; the caller dedupes. */
-    function magicDeepCandidates(inputBytes, carrier, key, fileInput, scope, includeSlow, includeStego = true, includeEncoders = false) {
+    function magicDeepCandidates(inputBytes, carrier, key, fileInput, scope, includeSlow = true, includeStego = true, includeEncoders = true) {
         // The deep pass only widens the cipher sweep. A picture, a sound or a binary file is not
         // ciphertext and is left to its extractors, so there is nothing to add for them.
         if (carrier !== "text" && carrier !== "other") return [];
@@ -2082,13 +2160,11 @@
         const allowed = candidate => {
             const meta = ops()[candidate.op];
             if (!meta || meta.flowControl) return false;
-            if (MAGIC_NOISE.has(candidate.op)) return false;
-            if (/brute.?force/i.test(candidate.op) || candidate.op === "Substitute") return false;
+            if (magicSweepExcluded(candidate.op)) return false;
             if (!includeSlow && MAGIC_SKIP.has(candidate.op)) return false;
             if (!includeEncoders && magicOpClass(candidate.op) === "encode") return false;
             if (scope === "Core module only" && meta.module !== "Default") return false;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) return false;
-            if (inputBytes.length > MAGIC_BIG_INTEGER_LIMIT && MAGIC_BIG_INTEGER_OPS.has(candidate.op)) return false;
             return true;
         };
         return [
@@ -2147,8 +2223,8 @@
         const levelCap = depth >= 10 ? MAGIC_CONFIG_COMBO_CAP : (8 << Math.min(3, depth - 6));
         const out = [];
         for (const [name, meta] of Object.entries(ops())) {
-            if (!meta || meta.flowControl || MAGIC_NOISE.has(name)) continue;
-            if (/brute.?force/i.test(name) || name === "Substitute") continue;
+            if (!meta || meta.flowControl) continue;
+            if (magicSweepExcluded(name)) continue;
             if (!includeSlow && MAGIC_SKIP.has(name)) continue;
             if (scope === "Core module only" && meta.module !== "Default") continue;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
@@ -2342,6 +2418,10 @@
         if (row.structural && goodGain && row.solid) return "Confirmed";
         if (row.recoveredKey && row.reads && row.score >= MAGIC_CONFIDENT_SCORE && goodGain) return "Confirmed";
         if (row.reads && row.score >= 70 && gain >= 6 && (row.knownWords >= 2 || row.scriptFinding)) return "Confirmed";
+        // A signature is input-side evidence, so its decode does not need the word ratio a
+        // generic guess does. Without this a correct `SOS` has no tier (3-character previews
+        // cannot be runners-up) and is cut from the list by ROT noise below it.
+        if (row.signature && row.solid) return "Likely";
         if (row.reads && ((row.score >= MAGIC_CONFIDENT_SCORE && goodGain) || (row.scriptFinding && gain >= 4))) return "Likely";
         if (row.reads && goodGain) return "Possible";
         if (row.solid && row.structural) return "Possible";
@@ -2496,6 +2576,12 @@
         "bacon", "tap", "document", "classical", "none"
     ];
 
+    // A fingerprint is evidence about the input, not a lucky score. A correct short decode
+    // (`SOS`, `HELLO`) is clamped to 20 by the short cap, which would leave a hint naming a
+    // family whose rows are all hidden below the ROT noise. Signature family decoders that
+    // decode to fewer than eight characters are lifted to this floor instead.
+    const MAGIC_SIGNATURE_FLOOR = 55;
+
     // Keep these groups in step with familyFor in dev/magic-corpus.mjs. The corpus uses the
     // same mapping to put a case's own family first, so a drift here would rank the right
     // family below the classifier's guess.
@@ -2512,38 +2598,34 @@
         return "classical";
     }
 
-    /* High-precision structural signatures for the two families where a rule beats the
-     * classifier. These never consult the model: a match is evidence in the text itself.
+    /* High-precision structural signatures for the families where a shape in the input beats
+     * the classifier. These never consult the model: a match is evidence in the text itself.
      * Returns one entry per matching family; two matches mean the caller must not guess. */
     function magicIdentifySignatures(text) {
         const value = String(text == null ? "" : text).trim();
         if (!value) return [];
         const found = [];
         if (magicLooksLikeBase64(value)) found.push({family: "encoding", kind: "base64", confidence: 1});
+        if (magicLooksLikeHex(value)) found.push({family: "encoding", kind: "hex", confidence: 1});
+        if (magicLooksLikeBinary(value)) found.push({family: "encoding", kind: "binary", confidence: 1});
+        if (magicLooksLikeUrlEncoded(value)) found.push({family: "encoding", kind: "url", confidence: 1});
         if (magicLooksLikeMorse(value)) found.push({family: "morse", kind: "morse", confidence: 1});
+        if (magicLooksLikeBacon(value)) found.push({family: "bacon", kind: "bacon", confidence: 1});
+        if (magicLooksLikeTap(value)) found.push({family: "tap", kind: "tap", confidence: 1});
         return found;
     }
 
-    // atob accepts the standard alphabet only, so URL-safe input is translated first. The
-    // printability gate keeps binary blobs and accidental letter runs out of the hint.
-    function magicLooksLikeBase64(value) {
-        const compact = value.replace(/\s+/g, "");
-        const standard = /^[A-Za-z0-9+/]+={0,2}$/.test(compact);
-        const urlSafe = /^[A-Za-z0-9_-]+={0,2}$/.test(compact);
-        if (!standard && !urlSafe) return false;
-        if (compact.length % 4 !== 0) return false;
-        const padded = compact.endsWith("=");
-        if (compact.length < (padded ? 8 : 16)) return false;
+    // Shared printability gate for every byte-oriented signature (Base64, hex, binary): a
+    // decode that is not mostly text is another encoding, not a hidden message.
+    function magicSignatureText(bytes) {
         let decoded;
         try {
-            const body = compact.replace(/-/g, "+").replace(/_/g, "/");
-            const bytes = Uint8Array.from(atob(body), ch => ch.charCodeAt(0));
             decoded = new TextDecoder("utf-8", {fatal: false}).decode(bytes);
         } catch {
-            return false;
+            return null;
         }
         const chars = [...decoded];
-        if (chars.length < 4) return false;
+        if (chars.length < 4) return null;
         let printable = 0;
         let letters = 0;
         for (const ch of chars) {
@@ -2552,17 +2634,83 @@
             else if (code >= 0x20 && code !== 0x7f && code !== 0xfffd && !(code >= 0x80 && code <= 0x9f)) printable++;
             if (/\p{L}/u.test(ch)) letters++;
         }
-        if (!letters) return false;
-        return printable / chars.length >= 0.85;
+        if (!letters) return null;
+        return printable / chars.length >= 0.85 ? decoded : null;
+    }
+
+    // atob accepts the standard alphabet only, so URL-safe input is translated first.
+    function magicLooksLikeBase64(value) {
+        const compact = value.replace(/\s+/g, "");
+        const standard = /^[A-Za-z0-9+/]+={0,2}$/.test(compact);
+        const urlSafe = /^[A-Za-z0-9_-]+={0,2}$/.test(compact);
+        if (!standard && !urlSafe) return false;
+        if (compact.length % 4 !== 0) return false;
+        const padded = compact.endsWith("=");
+        if (compact.length < (padded ? 8 : 16)) return false;
+        try {
+            const body = compact.replace(/-/g, "+").replace(/_/g, "/");
+            const bytes = Uint8Array.from(atob(body), ch => ch.charCodeAt(0));
+            return magicSignatureText(bytes) !== null;
+        } catch {
+            return false;
+        }
+    }
+
+    function magicLooksLikeHex(value) {
+        const compact = value.replace(/\s+/g, "");
+        if (compact.length < 16 || compact.length % 2 !== 0) return false;
+        if (!/^[0-9a-fA-F]+$/.test(compact)) return false;
+        const bytes = new Uint8Array(compact.length / 2);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(compact.slice(i * 2, i * 2 + 2), 16);
+        return magicSignatureText(bytes) !== null;
+    }
+
+    function magicLooksLikeBinary(value) {
+        const compact = value.replace(/\s+/g, "");
+        if (compact.length < 16 || compact.length % 8 !== 0 || !/^[01]+$/.test(compact)) return false;
+        const bytes = new Uint8Array(compact.length / 8);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(compact.slice(i * 8, i * 8 + 8), 2);
+        return magicSignatureText(bytes) !== null;
+    }
+
+    function magicLooksLikeUrlEncoded(value) {
+        const encoded = value.match(/%[0-9a-fA-F]{2}/g) || [];
+        if (encoded.length < 4) return false;
+        try {
+            return decodeURIComponent(value) !== value;
+        } catch {
+            return false;
+        }
     }
 
     function magicLooksLikeMorse(value) {
-        if (!/^[.\-\s/|]+$/.test(value)) return false;
-        const groups = value.split(/[\s/|]+/).filter(Boolean);
+        // Typed Morse often arrives with typographic dots and dashes, so map them before the
+        // alphabet check instead of refusing the message on a font detail.
+        const morse = value.replace(/[·•]/g, ".").replace(/[—–]/g, "-");
+        if (!/^[.\-\s/|]+$/.test(morse)) return false;
+        const groups = morse.split(/[\s/|]+/).filter(Boolean);
         if (groups.length < 3) return false;
-        const symbols = value.replace(/[^.\-]/g, "");
+        const symbols = morse.replace(/[^.\-]/g, "");
         if (symbols.length < 5) return false;
         return symbols.includes(".") && symbols.includes("-");
+    }
+
+    function magicLooksLikeBacon(value) {
+        const compact = value.replace(/\s+/g, "").toUpperCase();
+        if (compact.length < 40 || compact.length % 5 !== 0 || !/^[AB]+$/.test(compact)) return false;
+        for (let i = 0; i < compact.length; i += 5) {
+            let code = 0;
+            for (let j = 0; j < 5; j++) code = code * 2 + (compact[i + j] === "B" ? 1 : 0);
+            // 26-31 have no letter in the standard 26-letter alphabet.
+            if (code > 25) return false;
+        }
+        return true;
+    }
+
+    function magicLooksLikeTap(value) {
+        const tokens = value.split(/[\s,;|/\-]+/).filter(Boolean);
+        if (tokens.length < 6) return false;
+        return tokens.every(token => /^[1-5]{2}$/.test(token));
     }
 
     // The model is generated and optional. A missing, malformed or mismatched model is not an
@@ -2645,12 +2793,12 @@
     }
 
 
-    function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = false, identification = null) {
+    function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = true, identification = null) {
         const baseline = magicInputQuality(inputText);
         const best = new Map();
         for (const result of results) {
             if (!result.ok || !result.text) continue;
-            // Encoders are off by default, and a stale encoder row cannot slip past the
+            // When encoders are turned off, a stale encoder row cannot slip past the
             // candidate filter if one is echoed back anyway.
             if (!includeEncoders && magicOpClass(result.op) === "encode") continue;
             const text = String(result.text);
@@ -2685,7 +2833,10 @@
             // One nudge per operation, then the same caps, so the prior can only reorder results
             // that were already close and can never lift a capped result above its ceiling.
             const opPrior = MAGIC_OP_PRIOR.get(result.op) || 0;
-            const reportOnly = opPrior < 0;
+            // Only the report penalty marks an operation as a report. Ordinary negative priors
+            // (ROT47, Affine) lower a row's score but must still be allowed to become a finding
+            // when the decode genuinely reads.
+            const reportOnly = opPrior <= MAGIC_REPORT_PRIOR;
             // A supplied key is evidence the user already has, not a guess: it says this is one of
             // the keyed ciphers. A recovered key is the same kind of claim, found in the input
             // rather than typed; both are lifted, but through the caps, so a scramble cannot be
@@ -2716,6 +2867,11 @@
             // goes through the caps, so it can reorder close rows but cannot lift a scramble
             // into a finding.
             const familyPrior = magicFamilyPrior(result.op, identification);
+            // A fingerprint names the operation family from the input's shape. Keep the flag on
+            // the row: it drives both the short-decode floor here and the row's tier below.
+            const signatureMatch = Boolean(identification && identification.source === "signature" &&
+                !reportOnly && magicOpClass(result.op) !== "encode" &&
+                magicFamilyFor(result.op) === identification.family);
             let familyApplied = 0;
             if (familyPrior) {
                 const adjusted = magicApplyCaps(score + familyPrior, {
@@ -2732,6 +2888,16 @@
                     score = adjusted;
                     familyApplied = applied;
                     notes.push(`family +${applied}`);
+                }
+            }
+            // The signature names the family from the input shape, so a short decode from
+            // that family is the answer even when the short cap would hide it. Encoders and
+            // report rows are excluded; long decodes already score on their own text.
+            if (signatureMatch && text.trim().length < 8 && score < MAGIC_SIGNATURE_FLOOR) {
+                const lift = Math.round((MAGIC_SIGNATURE_FLOOR - score) * 10) / 10;
+                if (lift > 0) {
+                    score = MAGIC_SIGNATURE_FLOOR;
+                    notes.push(`signature +${lift}`);
                 }
             }
             // The learned policy sees the same evidence as the hand-tuned ranker and adds a
@@ -2793,6 +2959,7 @@
                 // when there is nothing better to show. An encoder or a report/extractor is
                 // never a finding: it describes the input rather than revealing anything.
                 solid: !reportOnly && (knownWords > 0 || structural || scriptFinding) && magicOpClass(result.op) !== "encode",
+                signature: signatureMatch,
                 reportOnly,
                 structural,
                 scriptFinding,
@@ -3087,8 +3254,10 @@
         }
         const key = typeof options.key === "string" ? options.key.trim() : "";
         const scope = String(options.scope || "Everything (loads every module)");
-        const includeSlow = Boolean(options.includeSlow);
-        const includeEncoders = Boolean(options.includeEncoders);
+        // Every operation is swept by default. The two include options are opt-outs; an
+        // omitted option must mean "include", not "skip".
+        const includeSlow = options.includeSlow == null ? true : Boolean(options.includeSlow);
+        const includeEncoders = options.includeEncoders == null ? true : Boolean(options.includeEncoders);
         const includeStego = options.includeStego == null ? true : Boolean(options.includeStego);
         const fileInput = Boolean(options.fileInput);
         // A large carrier is copied into every pool worker as a slice. When the host asks for

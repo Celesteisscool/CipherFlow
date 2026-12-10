@@ -4483,6 +4483,18 @@ const MAGIC_IDENTIFY_LABELS = {
     document: "structured document",
     classical: "classical cipher"
 };
+// A signature knows more than its family: hex, binary, URL encoding and Base64 all map to
+// `encoding`, so the hint names the shape that actually matched instead of always saying
+// Base64. Keys are the `signature` field from magicIdentifySignatures.
+const MAGIC_SIGNATURE_LABELS = {
+    base64: "Base64",
+    hex: "Hex",
+    binary: "Binary",
+    url: "URL encoding",
+    morse: "Morse",
+    bacon: "Bacon",
+    tap: "Tap code"
+};
 
 // The Magic node shows its ranking: pick a row to make that candidate the node's output.
 function magicListHtml(node) {
@@ -4498,7 +4510,10 @@ function magicListHtml(node) {
     // still a silent ranking prior. The hint waits for the sweep to settle, and the 60%
     // guard stays as a floor in case a future signature reports less than certainty.
     const identification = node._magicIdentification;
-    const identifyLabel = identification ? MAGIC_IDENTIFY_LABELS[identification.family] : "";
+    const identifyLabel = identification
+        ? (identification.source === "signature" && MAGIC_SIGNATURE_LABELS[identification.signature])
+            || MAGIC_IDENTIFY_LABELS[identification.family]
+        : "";
     const identify = !live && identifyLabel
         && identification.source === "signature"
         && Number(identification.confidence) >= 0.6

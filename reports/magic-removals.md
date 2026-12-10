@@ -71,6 +71,9 @@ read back.
   score multiplier.
 - `Change IP format` — operation prior of −10, applied as a ×0.90 score multiplier; it shows the
   same address in another notation rather than revealing a message.
+- `SIGABA` — operation prior of −5, applied as a ×0.95 score multiplier.
+- `Book Cipher Decode` — operation prior of −25, applied as a ×0.75 score multiplier; its default
+  book is a sample paragraph, so free text with a stray number can read by accident.
 - Any `To …` conversion — score cap of 15, below the general encoder cap.
 - Other encoders — score cap of 20.
 - Hashes such as `MD5`, `SHA2`, `HMAC`, `Generate all hashes` and `Analyse hash` are still swept.

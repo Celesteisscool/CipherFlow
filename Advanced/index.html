@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.1.0.4">
+<meta name="cipherflow-version" content="1.1.0.5">
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4706,7 +4706,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.4">CipherFlow · v1.1.0.4</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.5">CipherFlow · v1.1.0.5</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -4997,7 +4997,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.1.0.4">CipherFlow v1.1.0.4</span>
+            <span class="settings-version" title="CipherFlow version 1.1.0.5">CipherFlow v1.1.0.5</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -7068,6 +7068,10 @@ globalThis.CipherFlowMagicIdentifier = {
         ["Affine Cipher Decode", -10],      // 286 key pairs make a coincidental reading cheap
         ["Affine Cipher Encode", -10],      // its encode twin is capped at 20 as well
         ["Change IP format", -10],          // the same address in another notation, not a message
+        ["SIGABA", -5],                     // a default rotor run reads as text more often than it
+                                            // should, so it sits just behind the decodes above
+        ["Book Cipher Decode", -25],        // its default book is a sample paragraph, so any input
+                                            // with a stray number can "read" by accident
         ["ROT18", 2],                       // restores digits as well as letters; beats its ROT13 twin
         ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
         ["Parse UDP", MAGIC_REPORT_PRIOR],                  // a packet-field table, not a message
@@ -7093,6 +7097,109 @@ globalThis.CipherFlowMagicIdentifier = {
         ["Generate all hashes", MAGIC_REPORT_PRIOR],        // a listing of derived values
         ["Hex to PEM", MAGIC_REPORT_PRIOR]                  // wraps bytes in a PEM header, not a decode
     ]);
+
+    /* How often a cipher is the answer, most common first. This list is a tie-breaker only:
+     * score stays the ordering, and commonness is consulted only when two rows land on exactly
+     * the same score. Unlisted operations sit after every listed one. */
+    const MAGIC_COMMON_CIPHERS = [
+        // The encodings and trivial transforms most inputs turn out to be.
+        "From Base64",
+        "From Morse Code",
+        "Morse Decode",
+        "UnMorse Decode",
+        "ROT13",
+        "From Hex",
+        "From Binary",
+        "URL Decode",
+        "From HTML Entity",
+        "From Decimal",
+        "From Base32",
+        "From Base58",
+        "From Base62",
+        "From Base85",
+        "From Braille",
+        "From Modhex",
+        "From Hexdump",
+        // The classical hand ciphers, in rough order of how often they are the answer.
+        "Atbash Cipher",
+        "Vigenère Decode",
+        "Affine Cipher Decode",
+        "Rail Fence Cipher Decode",
+        "Columnar Transposition Decode (padded)",
+        "Columnar Transposition Decode (irregular)",
+        "Bacon Cipher Decode",
+        "A1Z26 Cipher Decode",
+        "Tap Code Decode",
+        "Bifid Cipher Decode",
+        "Fractionated Morse Decode",
+        "Triliteral Cipher Decode",
+        "Caesar Box Cipher",
+        "Keyed Caesar Cipher Decode",
+        "Progressive Caesar Cipher Decode",
+        "ROT18",
+        "ROT47",
+        "ROT8000",
+        "Rot Special Decode",
+        // Keyed and modern ciphers: common, but only an answer once their key is known.
+        "JWT Decode",
+        "AES Decrypt",
+        "DES Decrypt",
+        "Triple DES Decrypt",
+        "Blowfish Decrypt",
+        "RC4",
+        "RC4 Drop",
+        "XOR",
+        "XOR Brute Force",
+        "RSA Decrypt",
+        "ChaCha",
+        "Salsa20",
+        "SM4 Decrypt"
+    ];
+    const MAGIC_COMMON_RANK = new Map(MAGIC_COMMON_CIPHERS.map((name, index) => [name, index]));
+
+    function magicCommonRank(opName) {
+        const rank = MAGIC_COMMON_RANK.get(opName);
+        return rank === undefined ? MAGIC_COMMON_CIPHERS.length : rank;
+    }
+
+    // Within one operation the default configuration is the spelling people mean. The deep
+    // pass's inversions, alternate tables and non-default delimiters follow it on a tie.
+    const MAGIC_VARIANT_DEMERITS = [
+        [/reverse and swap/i, 4],
+        [/swap dots and dashes/i, 3],
+        [/\binverted\b/i, 3],
+        [/reverse sequence/i, 2],
+        [/(column first|column then row)/i, 2],
+        [/irregular/i, 2],
+        [/\bcomplete\b/i, 1],
+        [/no j\b/i, 1]
+    ];
+
+    function magicVariantCommonness(row) {
+        const meta = ops()[row.op];
+        const defaults = meta && meta.defaults;
+        const args = row.args || [];
+        let rank = defaults && JSON.stringify(args) !== JSON.stringify(defaults) ? 1 : 0;
+        const label = String(row.label || "");
+        for (const [pattern, demerit] of MAGIC_VARIANT_DEMERITS) {
+            if (pattern.test(label)) rank += demerit;
+        }
+        return rank;
+    }
+
+    // The tie-break order: the more common operation, then (within one operation) its more
+    // common spelling, then the name, so equal scores always have a stable order.
+    function magicTieBreak(a, b) {
+        const common = magicCommonRank(a.op) - magicCommonRank(b.op);
+        if (common) return common;
+        if (a.op === b.op) {
+            const variant = magicVariantCommonness(a) - magicVariantCommonness(b);
+            if (variant) return variant;
+        }
+        const aName = String(a.op === b.op ? a.label : a.op);
+        const bName = String(b.op === a.op ? b.label : b.op);
+        return aName === bName ? 0 : (aName < bName ? -1 : 1);
+    }
 
     // Apply an operation prior: lifts add points, while a negative prior scales the score down
     // by that percentage. Scaling keeps the nudge proportional to how well the row already reads.
@@ -8842,7 +8949,7 @@ globalThis.CipherFlowMagicIdentifier = {
             // Only the report penalty marks an operation as a report. Ordinary negative priors
             // (ROT47, Affine) lower a row's score but must still be allowed to become a finding
             // when the decode genuinely reads.
-            const reportOnly = opPrior <= MAGIC_REPORT_PRIOR;
+            const reportOnly = opPrior === MAGIC_REPORT_PRIOR;
             // A supplied key is evidence the user already has, not a guess: it says this is one of
             // the keyed ciphers. A recovered key is the same kind of claim, found in the input
             // rather than typed; both are lifted, but through the caps, so a scramble cannot be
@@ -8984,8 +9091,8 @@ globalThis.CipherFlowMagicIdentifier = {
             };
             row.tier = magicTier(row);
             // One row per text, keeping the highest tier, then the stego lead within that tier,
-            // then the score. A recovered-key row must not lose its tier to a higher-scoring
-            // ordinary decode of the same text.
+            // then the score, then the more common operation on an exact tie. A recovered-key
+            // row must not lose its tier to a higher-scoring ordinary decode of the same text.
             const seen = best.get(key);
             if (!seen) {
                 best.set(key, row);
@@ -8995,7 +9102,9 @@ globalThis.CipherFlowMagicIdentifier = {
             const rowTier = magicTierIndex(row.tier);
             const better = rowTier !== seenTier
                 ? rowTier < seenTier
-                : (Boolean(stego) !== Boolean(seen.stego) ? Boolean(stego) : seen.score < score);
+                : (Boolean(stego) !== Boolean(seen.stego)
+                    ? Boolean(stego)
+                    : (seen.score !== score ? seen.score < score : magicTieBreak(row, seen) < 0));
             if (better) best.set(key, row);
         }
         // A payload an extractor actually recovered is an answer, not a guess: the decoder
@@ -9011,6 +9120,8 @@ globalThis.CipherFlowMagicIdentifier = {
             const aHit = magicStegoFinding(a) || magicCarrierFinding(a);
             const bHit = magicStegoFinding(b) || magicCarrierFinding(b);
             if (aHit !== bHit) return aHit ? -1 : 1;
+            const common = magicTieBreak(a, b);
+            if (common) return common;
             return a.ms - b.ms;
         };
         const ranked = [...best.values()].sort(byScore);
@@ -9577,6 +9688,10 @@ globalThis.CipherFlowMagicIdentifier = {
         MAGIC_SCRIPT_WEIGHTS,
         MAGIC_REPORT_PRIOR,
         MAGIC_OP_PRIOR,
+        MAGIC_COMMON_CIPHERS,
+        magicCommonRank,
+        magicVariantCommonness,
+        magicTieBreak,
         magicApplyPrior,
         magicCap,
         magicApplyCaps,

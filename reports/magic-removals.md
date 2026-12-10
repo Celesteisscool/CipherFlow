@@ -5,7 +5,7 @@ from the app; each one still exists as a node. The lists live in `dev/magic-core
 `MAGIC_SWEEP_EXCLUDE`, `MAGIC_NONDETERMINISTIC` and `MAGIC_CHECKSUM`, all checked through
 `magicSweepExcluded()` in the base, deep and config planners.
 
-Total: **34 operations**.
+Total: **35 operations**.
 
 ## Content exclusions — 9
 
@@ -20,6 +20,12 @@ Operations that restate, label or tabulate the input instead of revealing anythi
 7. From UNIX Timestamp
 8. Convert data units
 9. CSV to JSON
+
+## Network exclusion — 1
+
+A lookup that can stall the whole sweep on a slow or blocked resolver.
+
+1. DNS over HTTPS
 
 ## Non-deterministic output — 15
 
@@ -60,8 +66,11 @@ read back.
 
 ## Not removed, only lowered
 
-- `ROT47` — operation prior of −3.
-- `Affine Cipher Decode` and `Affine Cipher Encode` — operation prior of −5.
+- `ROT47` — operation prior of −10, applied as a ×0.90 score multiplier.
+- `Affine Cipher Decode` and `Affine Cipher Encode` — operation prior of −10, applied as a ×0.90
+  score multiplier.
+- `Change IP format` — operation prior of −10, applied as a ×0.90 score multiplier; it shows the
+  same address in another notation rather than revealing a message.
 - Any `To …` conversion — score cap of 15, below the general encoder cap.
 - Other encoders — score cap of 20.
 - Hashes such as `MD5`, `SHA2`, `HMAC`, `Generate all hashes` and `Analyse hash` are still swept.

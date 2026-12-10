@@ -586,6 +586,10 @@ function nodeInPorts(node, lookup) {
             return ["main", ...(node.cases || []).flatMap((_, i) => ["key:" + i, "value:" + i]), "default"];
         case "compact":
             return Array.from({length: compactInputs(node)}, (_, i) => "in:" + i);
+        case "pick":
+            // The bundle to read, and the one-based position to read out of it. A wire on
+            // Index overrides the number typed on the card.
+            return ["main", "index"];
         case "fn":
             return instancePorts(node, lookup).inputs.map(p => p.key);
         case "fnout":
@@ -730,6 +734,24 @@ function expandOutputs(node) {
 // with a save and can be changed without rewiring the graph.
 function pickIndex(node) {
     return clamp(Math.round(Number(node?.pickIndex)) || 1, 1, MAX_PICK_INDEX);
+}
+// The index the last run actually used: a wire into Index overrides the typed number, so the
+// card reports the position it picked with rather than the box underneath.
+function pickIndexUsed(node) {
+    return node?._pickIndexUsed != null ? node._pickIndexUsed : pickIndex(node);
+}
+// Read the one-based position for a Pick run. A number arriving on the Index wire wins over
+// the typed box; the wire must carry one plain number, not a bundle or an empty value.
+function pickIndexFromWire(node, incoming, results) {
+    const src = sourceBytesForPort(incoming, node.id, "index", results);
+    if (src.error) return {error: "Upstream error: " + src.error};
+    if (src.bytes == null) return {index: pickIndex(node)};
+    if (isListValue(src.bytes)) return {error: "The Index wire carries a bundle — feed it one number."};
+    const text = utf8(src.bytes).trim();
+    if (!text) return {error: "The Index wire is empty."};
+    const value = Number(text);
+    if (!Number.isFinite(value)) return {error: `The Index wire must carry a number, not ${JSON.stringify(text.slice(0, 24))}.`};
+    return {index: clamp(Math.round(value), 1, MAX_PICK_INDEX)};
 }
 // The separator box takes the literal character people mean, plus the escapes they type for
 // the ones that cannot be shown in a box: \n, \t, \r and a literal backslash.
@@ -2582,6 +2604,8 @@ function collapsedPorts(node) {
         ports.push({name: "main", label: "In"});
     } else if (node.type === "expand" || node.type === "pick" || node.type === "fork") {
         ports.push({name: "main", label: portNameAt(node, "in", 0, "In")});
+        // A wired Index keeps its anchor while the card is shut, so the wire survives.
+        if (node.type === "pick" && edgeInto(node.id, "index")) ports.push({name: "index", label: "Index"});
     } else if (node.type === "switch") {
         // Every port a case can be wired on gets an anchor, so its wire survives collapsing.
         ports.push({name: "main", label: "In"});
@@ -3447,21 +3471,36 @@ function buildExpandNode(node) {
 // Pick is the single-value sibling of Expand: one bundled wire in, one chosen value out.
 function buildPickNode(node) {
     const wrap = document.createElement("div");
-    wrap.appendChild(fnNote("Takes one value out of a bundle. Index 1 is the first value; an index past the end is empty."));
+    wrap.appendChild(fnNote("Takes one value out of a bundle. Index 1 is the first value; an index past the end is empty. The Index port overrides the box when a number is wired in."));
     wrap.appendChild(mainInputRow(node, "Bundled in"));
+    const edge = edgeInto(node.id, "index");
     const row = document.createElement("div");
     row.className = "arg-row count-row";
-    row.innerHTML = `<div class="arg-label-row"><span class="arg-name">Index</span><span class="count-hint">1-based</span></div>
-        <input class="control count-input" type="number" min="1" max="${MAX_PICK_INDEX}" step="1" value="${pickIndex(node)}" spellcheck="false">`;
-    const input = $("input", row);
-    input.addEventListener("change", () => {
-        const next = clamp(Math.round(Number(input.value)) || 1, 1, MAX_PICK_INDEX);
-        input.value = String(next);
-        if (next === pickIndex(node)) return;
-        node.pickIndex = next;
-        node._sig = "";
-        onGraphEdited();
-    });
+    row.innerHTML = `<div class="arg-label-row${edge ? " connected" : ""}">
+        <span class="port in${edge ? " connected" : ""}" data-port="index" title="Wire the number to pick"></span>
+        <span class="arg-name">Index</span>
+        <span class="count-hint">1-based</span>
+        ${edge ? `<span class="port-label" style="margin-left:auto">${chipHtml(edgeSource(edge), edge)}</span>` : ""}
+    </div>
+    <div class="arg-control${edge ? " connected" : ""}"></div>`;
+    const control = $(".arg-control", row);
+    if (edge) {
+        // A number on the wire wins over the box, exactly as it does for an operation
+        // argument: the field is replaced by what is arriving instead of staying editable.
+        control.appendChild(wireValueBox(node, "index"));
+    } else {
+        control.innerHTML = `<input class="control count-input" type="number" min="1" max="${MAX_PICK_INDEX}" step="1" value="${pickIndex(node)}" spellcheck="false">`;
+        const input = $("input", control);
+        input.addEventListener("change", () => {
+            const next = clamp(Math.round(Number(input.value)) || 1, 1, MAX_PICK_INDEX);
+            input.value = String(next);
+            if (next === pickIndex(node)) return;
+            node.pickIndex = next;
+            node._sig = "";
+            onGraphEdited();
+        });
+    }
+    bindInputPort($(".port.in", row), node.id, "index");
     wrap.appendChild(row);
     wrap.appendChild(buildPreview(node));
     wrap.appendChild(buildError(node));
@@ -4396,7 +4435,7 @@ function updatePreviewEl(wrap, node) {
     // an index beyond the end. Saying so beats the generic "run the graph" hint.
     const pickEmpty = node.type === "pick" && node._pickCount != null && !(bytes && bytes.length)
         ? (node._pickCount === 0 ? "The bundle is empty."
-            : (pickIndex(node) > node._pickCount ? `No value at index ${pickIndex(node)}; the bundle has ${node._pickCount}.`
+            : (pickIndexUsed(node) > node._pickCount ? `No value at index ${pickIndexUsed(node)}; the bundle has ${node._pickCount}.`
                 : "The picked value is empty."))
         : "";
     let pv;
@@ -4451,7 +4490,7 @@ function updatePreviewEl(wrap, node) {
     // A switch says which case it took, since the output alone does not show that.
     if (node.type === "switch" && node._switchLabel) fileLabel = `${node._switchLabel} · `;
     // Pick says which position it read, so an empty result is not mistaken for a failed run.
-    if (node.type === "pick") fileLabel = `item ${pickIndex(node)}${node._pickCount != null ? ` of ${node._pickCount}` : ""} · `;
+    if (node.type === "pick") fileLabel = `item ${pickIndexUsed(node)}${node._pickCount != null ? ` of ${node._pickCount}` : ""} · `;
     const fileRows = files
         ? `<div class="file-list" title="Pick the file that flows into the next node; click a file name to download it">${files.map((f, i) => `<button class="file-row${i === selected ? " on" : ""}" data-file-pick="${i}" data-node="${node.id}"><span class="file-name" data-file-download="${i}" data-node="${node.id}" title="Download ${esc(f.name)}">${esc(f.name)}</span><span class="file-size">${formatBytes(f.size)}</span></button>`).join("")}</div>`
         : "";
@@ -4519,30 +4558,27 @@ function magicListHtml(node) {
         && Number(identification.confidence) >= 0.6
         ? `<div class="magic-identify">Looks like <b>${esc(identifyLabel)}</b> · ${Math.round(Number(identification.confidence) * 100)}%</div>`
         : "";
-    // The first row is the finding, not necessarily the highest raw score: findings lead the
-    // list even when a near-miss scored higher. Scale against the whole list so a later row
-    // cannot draw a bar wider than its track and run over the value beside it.
+    // The list is one descending score order; the tier rides on each row as a label rather
+    // than dividing it into sections. Scale against the whole list so a later row cannot draw
+    // a bar wider than its track and run over the value beside it.
     const best = node._magic.reduce((max, row) => Math.max(max, Number(row.score) || 0), 0) || 1;
     // While the sweep is running the first row is the best so far, so it wears the selection
     // until the final ranking settles what is actually chosen.
     const chosen = live ? 0 : (node.magicChoice || 0);
-    // The tier labels are the only grouping in the list; a tier with no rows is not rendered.
     // The list keeps its display order so data-magic-pick stays the row's index in `_magic`.
     const tierNames = {Confirmed: "Confirmed", Likely: "Likely", Possible: "Possible", "Runners-up": "Runners-up"};
-    let lastTier = "";
     const rows = node._magic.map((row, i) => {
         const width = Math.min(100, Math.max(3, Math.round(100 * Math.max(0, row.score) / Math.max(1, best))));
         const label = row.label || row.op;
-        const header = row.tier && row.tier !== lastTier
-            ? `<div class="magic-tier"><span class="magic-tier-label">${esc(tierNames[row.tier] || row.tier)}</span></div>`
+        const tier = row.tier
+            ? `<span class="magic-tier-tag">${esc(tierNames[row.tier] || row.tier)}</span>`
             : "";
-        if (row.tier) lastTier = row.tier;
         // A live row is a preview of a moving ranking: picking it now would pin an index
         // that means something else once the final order lands, so it waits for the sweep.
-        return header + `<button class="magic-row${i === chosen ? " on" : ""}" data-magic-pick="${i}" data-node="${node.id}"${live ? " disabled" : ""} title="${live ? "Ranking in progress" : `Use ${esc(label)} as this node's output`}">
+        return `<button class="magic-row${i === chosen ? " on" : ""}" data-magic-pick="${i}" data-node="${node.id}"${live ? " disabled" : ""} title="${live ? "Ranking in progress" : `Use ${esc(label)} as this node's output`}">
             <span class="magic-rank">${i + 1}</span>
             <span class="magic-main">
-                <span class="magic-op">${esc(label)}</span>
+                <span class="magic-op"><span class="magic-op-name">${esc(label)}</span>${tier}</span>
                 <span class="magic-preview">${esc(row.preview || "")}</span>
             </span>
             <span class="magic-score"><span class="magic-bar" style="width:${width}%"></span></span>
@@ -6736,7 +6772,9 @@ function inputSignature(node, incoming, results, opts) {
     }
     if (node.type === "pick") {
         const main = sourceBytesForPort(incoming, node.id, "main", results);
-        return JSON.stringify(["pick", pickIndex(node), main.sig]);
+        const index = sourceBytesForPort(incoming, node.id, "index", results);
+        // A wired index replaces the typed one, so its wire is what the run depends on.
+        return JSON.stringify(["pick", index.bytes != null ? "w:" + index.sig : "t:" + pickIndex(node), main.sig]);
     }
     if (node.type === "fork") {
         // The text and the separator decide the parts; the parts themselves are the output,
@@ -6962,8 +7000,8 @@ const MAGIC_BENCHMARK = [
 
 async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const shouldStop = typeof opts.shouldStop === "function" ? opts.shouldStop : () => false;
-    // Show top is the number of rows the card lists: findings first, then runners-up to
-    // fill the count. A confident answer does not shorten the list.
+    // Show top is the number of rows the card lists. The ranking is sorted strictly by score;
+    // findings and runners-up fill the count, and a confident answer does not shorten the list.
     const topN = clamp(Math.round(Number(argValues[0]) || 10), 1, 100);
     const scope = String(argValues[1] || "Everything (loads every module)");
     const includeSlow = Boolean(argValues[2]);
@@ -7581,14 +7619,21 @@ async function executeGraph(nodes, edges, opts = {}) {
                     out = outputs.get("out:0");
                 }
             } else if (node.type === "pick") {
-                // One value out of a bundle. An index past the end is empty, matching Expand,
-                // rather than an error that would stop the rest of the chain.
+                // One value out of a bundle. The position comes from the Index wire when one
+                // is connected, otherwise from the number typed on the card. An index past
+                // the end is empty, matching Expand, rather than an error that would stop
+                // the rest of the chain.
                 sig = sigHash(inputSignature(node, incoming, results, opts));
                 if (!force && node._sig === sig && node._output) { out = node._output; reused++; countIt = false; }
                 else if (!error) {
-                    const items = listItemsOf(main.bytes);
-                    node._pickCount = items.length;
-                    out = items[pickIndex(node) - 1] || new Uint8Array(0);
+                    const chosen = pickIndexFromWire(node, incoming, results);
+                    if (chosen.error) error = chosen.error;
+                    else {
+                        const items = listItemsOf(main.bytes);
+                        node._pickCount = items.length;
+                        node._pickIndexUsed = chosen.index;
+                        out = items[chosen.index - 1] || new Uint8Array(0);
+                    }
                 }
             } else if (node.type === "fnin") {
                 // Declares the function's inputs. One value per port, taking the top of this
@@ -13751,13 +13796,9 @@ function integrationDefinitions() {
                     const countOk = item.expect
                         ? (rows.length > 0 && rows.length <= wanted)
                         : rows.length <= wanted;
-                    // Tiers first, then score: a Possible row may sit below a Likely
-                    // row with a lower raw score, so a plain score test would fail
-                    // every list that has more than one tier.
-                    const tierAt = row => { const at = ["Confirmed", "Likely", "Possible", "Runners-up"].indexOf(row.tier); return at < 0 ? 4 : at; };
-                    const ordered = rows.every((row, i) => i === 0
-                        || tierAt(rows[i - 1]) < tierAt(row)
-                        || (tierAt(rows[i - 1]) === tierAt(row) && rows[i - 1].score >= row.score));
+                    // Strictly by score: the tier is a label, not a grouping, so every
+                    // row must score no higher than the one above it.
+                    const ordered = rows.every((row, i) => i === 0 || rows[i - 1].score >= row.score);
                     const clean = countOk && ordered;
                     const right = item.expect
                         ? out.trim().startsWith(item.expect)
@@ -13779,15 +13820,20 @@ function integrationDefinitions() {
         {
             id: "bundles",
             title: "Compact, Expand and Pick carry one list",
-            description: "Three typed values collect onto a single bundled wire, Expand spreads the same bundle over its own outputs, and Pick takes one position out of it.",
+            description: "Three typed values collect onto a single bundled wire, Expand spreads the same bundle over its own outputs, and Pick takes one position out of it — typed, or from a number wired into Index.",
             run: () => withScratchGraph(async s => {
                 const compact = makeNode("compact", {id: 1, x: 0, y: 0, inCount: 3, texts: ["alpha", "beta", "gamma"]});
                 const expand = makeNode("expand", {id: 2, x: 360, y: 0, outCount: 3});
                 const pick = makeNode("pick", {id: 3, x: 360, y: 280, pickIndex: 2});
-                s.nodes.push(compact, expand, pick);
+                // The typed index is 1; the wire says 3, so the wire has to win.
+                const index = makeNode("input", {id: 4, x: 0, y: 280, text: "3"});
+                const wiredPick = makeNode("pick", {id: 5, x: 720, y: 280, pickIndex: 1});
+                s.nodes.push(compact, expand, pick, index, wiredPick);
                 s.edges.push(
                     {id: "e1", from: 1, to: 2, toPort: "main", fromPort: "out"},
-                    {id: "e2", from: 1, to: 3, toPort: "main", fromPort: "out"}
+                    {id: "e2", from: 1, to: 3, toPort: "main", fromPort: "out"},
+                    {id: "e3", from: 1, to: 5, toPort: "main", fromPort: "out"},
+                    {id: "e4", from: 4, to: 5, toPort: "index", fromPort: "out"}
                 );
                 const res = await executeGraph(s.nodes, s.edges, {force: true, timeout: 15000});
                 const bundle = res.results.get(1)?.bytes;
@@ -13795,11 +13841,13 @@ function integrationDefinitions() {
                 const portText = port => { const b = ports?.get(port); return b ? utf8(b) : ""; };
                 const picked = res.results.get(3)?.bytes;
                 const pickedText = picked ? utf8(picked) : "";
+                const wired = res.results.get(5)?.bytes;
+                const wiredText = wired ? utf8(wired) : "";
                 const items = bundle ? listItemsOf(bundle) : [];
                 const spread = [portText("out:0"), portText("out:1"), portText("out:2")];
                 const ok = isListValue(bundle) && items.length === 3 &&
-                    spread.join("|") === "alpha|beta|gamma" && pickedText === "beta";
-                return {ok, detail: `bundle of ${items.length} → Expand ${JSON.stringify(spread)}, Pick ${JSON.stringify(pickedText)}`};
+                    spread.join("|") === "alpha|beta|gamma" && pickedText === "beta" && wiredText === "gamma";
+                return {ok, detail: `bundle of ${items.length} → Expand ${JSON.stringify(spread)}, Pick ${JSON.stringify(pickedText)}, wired Pick ${JSON.stringify(wiredText)}`};
             })
         },
         {

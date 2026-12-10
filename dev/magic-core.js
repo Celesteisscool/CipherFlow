@@ -566,7 +566,10 @@
     // only re-presents the input as markup; ROT47 Brute Force and Numberwang label or tabulate
     // it; Convert to NATO alphabet and To HTML Entity spell it out; Generate Lorem Ipsum invents
     // text; From UNIX Timestamp, Convert data units and CSV to JSON only restate or tabulate the
-    // input. They stay out of the sweep even though every other operation runs.
+    // input; DNS over HTTPS needs a network lookup, and a slow or blocked resolver can hold up
+    // the whole sweep. They stay out of the sweep even though every other operation runs.
+    // DNS over HTTPS is also in MAGIC_SKIP, but this is the list that keeps Include slow
+    // operations from bringing it back.
     const MAGIC_SWEEP_EXCLUDE = new Set([
         "Syntax highlighter",
         "ROT47 Brute Force",
@@ -576,7 +579,8 @@
         "Numberwang",
         "From UNIX Timestamp",
         "Convert data units",
-        "CSV to JSON"
+        "CSV to JSON",
+        "DNS over HTTPS"
     ]);
 
     // Operations whose output changes between runs: random generators, key generation, random
@@ -1055,10 +1059,11 @@
     };
 
     /* Small, explicit nudges for single operations, applied once after scoring and before the
-     * caps are re-applied — never instead of them. Positive: operations that reveal a message by
-     * construction. Negative: operations that describe, list or draw their input rather than
-     * uncovering anything. Those use MAGIC_REPORT_PRIOR and are never treated as findings; the
-     * size of the penalty also keeps them out of the near-miss list. */
+     * caps are re-applied — never instead of them. A positive prior adds points: operations that
+     * reveal a message by construction. A negative prior is a percentage reduction rather than a
+     * flat subtraction, so -5 multiplies the score by 0.95. Operations that describe, list or
+     * draw their input use MAGIC_REPORT_PRIOR, which marks them as reports; the report flag, not
+     * the size of the reduction, keeps them off the list. */
     const MAGIC_REPORT_PRIOR = -20;
     const MAGIC_OP_PRIOR = new Map([
         ["Spelling Alphabet Decode", 4],   // one word per letter: a readable result is a decode
@@ -1072,10 +1077,11 @@
         ["Baudot Decode", 2],               // deterministic five-bit table decode
         ["Atbash Cipher", 1],               // always yields letters; only text should survive
         ["ROT13", 1],                       // the shift sweep is the point; ties go to the decode
-        ["ROT47", -3],                      // ninety-four amounts, so a plain (amount 47) row is a
+        ["ROT47", -10],                     // ninety-four amounts, so a plain (amount 47) row is a
                                             // coincidence far more often than a finding
-        ["Affine Cipher Decode", -5],       // 286 key pairs make a coincidental reading cheap
-        ["Affine Cipher Encode", -5],       // its encode twin is capped at 20 as well
+        ["Affine Cipher Decode", -10],      // 286 key pairs make a coincidental reading cheap
+        ["Affine Cipher Encode", -10],      // its encode twin is capped at 20 as well
+        ["Change IP format", -10],          // the same address in another notation, not a message
         ["ROT18", 2],                       // restores digits as well as letters; beats its ROT13 twin
         ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
         ["Parse UDP", MAGIC_REPORT_PRIOR],                  // a packet-field table, not a message
@@ -1101,6 +1107,14 @@
         ["Generate all hashes", MAGIC_REPORT_PRIOR],        // a listing of derived values
         ["Hex to PEM", MAGIC_REPORT_PRIOR]                  // wraps bytes in a PEM header, not a decode
     ]);
+
+    // Apply an operation prior: lifts add points, while a negative prior scales the score down
+    // by that percentage. Scaling keeps the nudge proportional to how well the row already reads.
+    function magicApplyPrior(score, prior) {
+        if (!prior) return score;
+        if (prior < 0) return score * Math.max(0, 1 + prior / 100);
+        return score + prior;
+    }
 
     // One definition of each cap. scoreMagicResult applies them at the points where a bonus
     // must or must not cross them; magicApplyCaps re-applies the same rules after a prior.
@@ -2802,6 +2816,11 @@
             // candidate filter if one is echoed back anyway.
             if (!includeEncoders && magicOpClass(result.op) === "encode") continue;
             const text = String(result.text);
+            // An operation can succeed and still return nothing. An empty string is skipped
+            // above, but a lone newline from a header stripper, a run of spaces or a string of
+            // zero-width characters would otherwise become a row with a blank preview. If the
+            // text has nothing visible in it, there is no result to show.
+            if (!text.replace(/[\s\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "")) continue;
             // The operation refused the input; whatever it said about that is not a decode.
             if (magicIsRefusal(text)) continue;
             // A stego decoder that succeeded has already checked its own header, length or
@@ -2830,8 +2849,9 @@
             // Notes are added to below when a prior applies; the cached copy must not collect
             // the same line again on the next paint.
             const notes = scored.notes.slice();
-            // One nudge per operation, then the same caps, so the prior can only reorder results
-            // that were already close and can never lift a capped result above its ceiling.
+            // One nudge per operation, then the same caps. A negative prior scales the score
+            // down; a positive one adds points. Neither can lift a capped result above its
+            // ceiling.
             const opPrior = MAGIC_OP_PRIOR.get(result.op) || 0;
             // Only the report penalty marks an operation as a report. Ordinary negative priors
             // (ROT47, Affine) lower a row's score but must still be allowed to become a finding
@@ -2846,7 +2866,9 @@
             const prior = opPrior + (keyed || recovered ? MAGIC_KEYED_PRIOR : 0);
             let score = scored.score;
             if (prior) {
-                score = magicApplyCaps(score + prior, {
+                score = magicApplyPrior(score, opPrior);
+                if (keyed || recovered) score += MAGIC_KEYED_PRIOR;
+                score = magicApplyCaps(score, {
                     opName: result.op,
                     text,
                     knownWords,
@@ -2856,7 +2878,11 @@
                     scriptFinding
                 });
                 if (score !== scored.score) {
-                    if (opPrior) notes.push(`prior ${opPrior > 0 ? "+" : ""}${opPrior}`);
+                    if (opPrior) {
+                        notes.push(opPrior < 0
+                            ? `prior ×${(1 + opPrior / 100).toFixed(2)}`
+                            : `prior +${opPrior}`);
+                    }
                     if (keyed) notes.push("run with your key");
                     if (recovered) notes.push("recovered key");
                 }
@@ -2987,28 +3013,29 @@
             if (better) best.set(key, row);
         }
         // A payload an extractor actually recovered is an answer, not a guess: the decoder
-        // validated its own header, length or checksum. When it also carries a real word or a
-        // recognisable structure, it leads the list even if a cipher guess happens to score
-        // higher on the same carrier. Short payloads name their tool and then say one thing, so
-        // they are judged on that evidence rather than on the 55% word ratio prose needs.
-        const ranked = [...best.values()].sort((a, b) => {
-            const tier = magicTierIndex(a.tier) - magicTierIndex(b.tier);
-            if (tier) return tier;
+        // validated its own header, length or checksum. Short payloads name their tool and then
+        // say one thing, so they are judged on that evidence rather than on the 55% word ratio
+        // prose needs. Strict score order can still put a higher-scoring cipher guess above one.
+        // Strictly by score: the tier still labels a row and decides whether the answer clears
+        // the warning, but it no longer reorders the list. A validated stego extraction breaks
+        // a tie, then the faster operation.
+        const byScore = (a, b) => {
+            const score = b.score - a.score;
+            if (score) return score;
             const aHit = magicStegoFinding(a) || magicCarrierFinding(a);
             const bHit = magicStegoFinding(b) || magicCarrierFinding(b);
             if (aHit !== bHit) return aHit ? -1 : 1;
-            return b.score - a.score || a.ms - b.ms;
-        });
-        // Findings first: results that read better than their input and carry some evidence of
-        // being language. Below them the runners-up still earn a place — a list that stops after
-        // the two operations that happened to contain a dictionary word tells the user less than
-        // one that also shows what came close. Scores stay honest, so the order is still visible.
+            return a.ms - b.ms;
+        };
+        const ranked = [...best.values()].sort(byScore);
+        // Findings are the rows that read better than their input and carry some evidence of
+        // being language, and runners-up are the near misses below them — a list that stops
+        // after the two operations that happened to contain a dictionary word tells the user
+        // less than one that also shows what came close. Tier is a label, not a grouping: both
+        // filters read the score-sorted `ranked`, so the card shows one descending order.
         // A stego extraction is judged on its own text, not against the carrier: invisible
         // characters leave the cover reading like English, so its gain is negative even when
         // the payload is exactly what was hidden.
-        // Findings are the rows with a confidence tier; runners-up only fill the tail. Both are
-        // already in tier order, so the list needs no second sort: Possible always follows
-        // Likely even when its raw score is higher.
         const findings = ranked.filter(row => magicTierIndex(row.tier) <= MAGIC_TIER_ORDER.indexOf("Possible"));
         const nearMisses = ranked.filter(row => row.tier === "Runners-up");
         // Show top is the number of rows the card lists, so a confident answer no longer ends
@@ -3023,19 +3050,19 @@
         if (!Number.isFinite(limit)) {
             const confident = findings.some(row => row.tier === "Confirmed" || row.tier === "Likely");
             const unlimited = confident ? findings : findings.concat(nearMisses.slice(0, 6));
-            return unlimited.length ? unlimited : ranked.slice(0, 6);
+            return unlimited.length ? [...unlimited].sort(byScore) : ranked.slice(0, 6);
         }
         // Encoders are an explicit opt-in: when one exists, keep a slot for it so turning the
         // option on still shows what it added, even when the decodes fill the count.
         const encoders = includeEncoders ? ranked.filter(row => magicOpClass(row.op) === "encode") : [];
         const reserve = encoders.length && !encoders.some(row => list.includes(row)) ? 1 : 0;
-        const out = list.concat(ranked.filter(row => !row.tier && !row.reportOnly))
+        const out = ranked.filter(row => row.tier || !row.reportOnly)
             .slice(0, Math.max(1, limit - reserve));
         for (const row of encoders) {
             if (out.length >= limit) break;
             if (!out.includes(row)) out.push(row);
         }
-        return out;
+        return out.sort(byScore);
     }
 
     /* ---------------------------------------------------------------- Magic pool
@@ -3564,6 +3591,7 @@
         MAGIC_SCRIPT_WEIGHTS,
         MAGIC_REPORT_PRIOR,
         MAGIC_OP_PRIOR,
+        magicApplyPrior,
         magicCap,
         magicApplyCaps,
         scoreMagicResult,

@@ -495,15 +495,17 @@ const clampValue = (value, min, max) => Math.min(max, Math.max(min, value));
 const round1 = value => Math.round(value * 10) / 10;
 const percent = value => `${(value * 100).toFixed(1)}%`;
 
-// The score the production ranker starts from: raw score plus the operation/key priors, then
-// the same caps. This is what the policy's delta is added to at inference time.
+// The score the production ranker starts from: raw score with the operation prior applied
+// (negative priors scale it, positive ones add), then the keyed lift and the same caps. This is
+// what the policy's delta is added to at inference time.
 function productionBase(row) {
     const opPrior = row.context.opPrior || 0;
     const keyed = Boolean(row.context.keyed || row.context.recovered);
-    const prior = opPrior + (keyed ? magic.MAGIC_KEYED_PRIOR : 0);
-    if (!prior) return row.score;
+    if (!opPrior && !keyed) return row.score;
     const tokens = (row.text.match(row.features.scriptFinding ? magic.MAGIC_UNICODE_WORD : magic.MAGIC_WORD) || []).length;
-    return magic.magicApplyCaps(row.score + prior, {
+    let score = magic.magicApplyPrior(row.score, opPrior);
+    if (keyed) score += magic.MAGIC_KEYED_PRIOR;
+    return magic.magicApplyCaps(score, {
         opName: row.op,
         text: row.text,
         knownWords: row.features.knownWords || 0,

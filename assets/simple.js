@@ -444,6 +444,11 @@ function newResult(bytes, inputText, options = {}) {
         fileInput: Boolean(options.fileInput),
         sourceType: options.sourceType || "text",
         label: options.label || "",
+        // The same input-side classification the editor's Magic node computes, so the family
+        // prior and signature hint rank Simple's rows exactly as they rank the editor's.
+        identification: typeof CipherFlowMagic.magicIdentify === "function"
+            ? CipherFlowMagic.magicIdentify(inputText)
+            : null,
         depth: depth === "thorough" ? 10 : 5,
         rows: [],
         selectedKey: null,
@@ -505,7 +510,8 @@ function selectedRow(result = current) {
 }
 
 function rankRows(rows, result) {
-    return CipherFlowMagic.rankMagicResults(rows, result.inputText, SHOW_MAX, result.memo, true);
+    return CipherFlowMagic.rankMagicResults(
+        rows, result.inputText, SHOW_MAX, result.memo, true, result.identification || null);
 }
 
 function argSummary(row) {

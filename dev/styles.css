@@ -1525,7 +1525,8 @@ select.control { padding-right: 4px; }
 }
 .magic-rank { flex: 0 0 auto; width: 13px; text-align: right; font-size: 8.6px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .magic-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.magic-op { font-size: 9.4px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.magic-op { display: flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 9.4px; font-weight: 600; }
+.magic-op-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .magic-row.on .magic-op { color: color-mix(in srgb, var(--node-accent) 80%, var(--ink)); }
 .magic-preview { font-family: var(--mono); font-size: 8.3px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .magic-score { position: relative; flex: 0 0 auto; width: 40px; height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--ink) 9%, transparent); }
@@ -1539,10 +1540,9 @@ select.control { padding-right: 4px; }
 .magic-foot .mini-btn { flex: 0 0 auto; }
 .magic-warning { margin-top: 6px; color: var(--danger); font-size: 8.6px; overflow-wrap: anywhere; }
 .magic-identify { margin-top: 6px; color: var(--node-accent); font-size: 8.6px; }
-/* Tier headers divide the ranking without boxing it: a small label and a rule to the end. */
-.magic-tier { display: flex; align-items: center; gap: 6px; margin: 5px 2px 1px; color: var(--faint); font-size: 7.8px; letter-spacing: .08em; text-transform: uppercase; }
-.magic-tier::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.magic-tier-label { flex: 0 0 auto; font-weight: 600; }
+/* A row's confidence is a tag beside its name: the list is one score order, so tiers no
+ * longer divide it into sections. */
+.magic-tier-tag { flex: 0 0 auto; padding: 0 3px; border: 1px solid var(--line); border-radius: 3px; color: var(--faint); font-size: 6.8px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; line-height: 1.5; }
 /* The selected answer at full width: five lines, whitespace preserved, scrollable if a
  * decode has more. The card stays a card; the block cannot push the ports off it. */
 .magic-top-preview { margin: 6px 0 0; padding: 5px 6px; max-height: 70px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); color: var(--ink); font-family: var(--mono); font-size: 8.4px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }

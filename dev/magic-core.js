@@ -815,6 +815,22 @@
         return words >= 2 && covered / run.length >= 0.4 ? chunks.join(" ") : null;
     }
 
+    /* Morse and some other encoders drop punctuation, so a contraction can arrive without its
+     * apostrophe ("youre"). These are the forms a reader still recognizes; ambiguous spellings
+     * that are already dictionary words ("well", "were", "wed") are left to the dictionary. */
+    const MAGIC_CONTRACTIONS = new Map(Object.entries({
+        youre: "you", youve: "you", youll: "you", youd: "you",
+        theyre: "they", theyve: "they", theyll: "they", theyd: "they",
+        ive: "i", im: "i",
+        dont: "do", cant: "can", wont: "will", shant: "shall", aint: "is",
+        isnt: "is", arent: "are", wasnt: "was", werent: "were",
+        didnt: "did", doesnt: "does", hadnt: "had", hasnt: "has", havent: "have",
+        couldnt: "could", wouldnt: "would", shouldnt: "should", mustnt: "must", neednt: "need",
+        couldve: "could", wouldve: "would", shouldve: "should", mightve: "might", mustve: "must",
+        thats: "that", whats: "what", hes: "he", shes: "she",
+        heres: "here", theres: "there", wheres: "where", lets: "let"
+    }));
+
     /* Whether a token is a word a reader would know. A dictionary of base forms still has to
      * recognise the inflections that carry a sentence — "dogs", "jumped", "quickly" — or a
      * perfectly good decode gets dismissed as gibberish for no reason but a missing "s". */
@@ -823,17 +839,34 @@
         // "dogs" answers to "dog". The raw token is still what the row previews.
         const word = String(token).toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "")
             .replace(/['\u2019]s$/, "");
+        // The single-letter words are real words, and a short decode often turns on them.
+        if (word === "a" || word === "i") return true;
         if (word.length < 2) return false;
-        if (MAGIC_COMMON_WORDS.has(word)) return true;
-        const stems = [
-            word.replace(/ies$/, "y"),
-            word.replace(/es$/, ""), word.replace(/s$/, ""),
-            word.replace(/ed$/, ""), word.replace(/ed$/, "e"),
-            word.replace(/ing$/, ""), word.replace(/ing$/, "e"),
-            word.replace(/ly$/, ""), word.replace(/er$/, ""), word.replace(/est$/, ""),
-            word.replace(/([b-df-hj-np-tv-z])\1(?:ed|ing|er|est)$/, "$1")
-        ];
-        return stems.some(stem => stem.length >= minStem && MAGIC_COMMON_WORDS.has(stem));
+        const forms = [word];
+        // A contraction is still the word it is built from: "you're" reads as "you" and
+        // "don't" as "do". Without this, a perfect decode of a short phrase is dismissed for
+        // a dictionary entry it never needed.
+        const expanded = word.replace(/n['\u2019]t$/, "").replace(/['\u2019](?:re|ve|ll|d|m)$/, "");
+        if (expanded !== word) {
+            const irregular = {ca: "can", wo: "will", sha: "shall", ai: "is"};
+            forms.push(irregular[expanded] || expanded);
+        }
+        const bare = MAGIC_CONTRACTIONS.get(word);
+        if (bare === "a" || bare === "i") return true;
+        if (bare) forms.push(bare);
+        const knownForm = form => {
+            if (MAGIC_COMMON_WORDS.has(form)) return true;
+            const stems = [
+                form.replace(/ies$/, "y"),
+                form.replace(/es$/, ""), form.replace(/s$/, ""),
+                form.replace(/ed$/, ""), form.replace(/ed$/, "e"),
+                form.replace(/ing$/, ""), form.replace(/ing$/, "e"),
+                form.replace(/ly$/, ""), form.replace(/er$/, ""), form.replace(/est$/, ""),
+                form.replace(/([b-df-hj-np-tv-z])\1(?:ed|ing|er|est)$/, "$1")
+            ];
+            return stems.some(stem => stem.length >= minStem && MAGIC_COMMON_WORDS.has(stem));
+        };
+        return forms.some(form => form.length >= minStem && knownForm(form));
     }
 
     // The share of words that are real English. This is the strongest single signal there is.
@@ -1166,10 +1199,15 @@
         // ("I drink Pizza, I eat Soda") and still be a perfectly good decode. Two real words
         // in a short, spaced message are enough evidence to keep it out of the no-word cap;
         // longer results still have to meet the ordinary word-ratio bar.
+        const shortWords = scriptPath ? 0 : tokens.filter(token => magicKnownWord(token)).length;
         const shortReading = !scriptPath && tokens.length >= 3 && tokens.length <= 8
-            && knownWords >= 2 && knownRatio >= 0.3 && wordSpaces >= tokens.length - 2;
+            && shortWords >= 2 && shortWords / tokens.length >= 0.3 && wordSpaces >= tokens.length - 2;
         let scriptFinding = false;
         const magicEvidence = {opName, text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
+
+        // The scorer's inputs, kept so a learned model can see the same evidence the hand-tuned
+        // weights use. This is diagnostic data only; it never feeds back into the score here.
+        let branchFeatures = null;
 
         let score = 0;
         if (scriptPath) {
@@ -1216,6 +1254,10 @@
             notes.push(scriptFinding ? "consistent script" : "weak script mix");
             if (control > total * 0.1) score -= 60;
             if (printable / total < 0.75) score -= 120;
+            branchFeatures = {
+                readable, scriptCoherence: coherence, shape, structure, entropy, digitPenalty,
+                monogram: 0, bigram: 0, words: 0, longWords: 0, uppercase: false
+            };
         } else {
             const lower = text.toLowerCase();
             let bigramHits = 0;
@@ -1262,6 +1304,11 @@
             // Random-looking bytes carry no message even when every character is printable.
             const entropy = shannonEntropy(text.slice(0, 400));
             if (entropy > 4.5) score -= (entropy - 4.5) * 12;
+            branchFeatures = {
+                readable, scriptCoherence: 0, shape, structure, entropy, digitPenalty,
+                monogram, bigram: bigramDensity, words, longWords,
+                uppercase: /^[A-Z ]{8,}$/.test(trimmed)
+            };
         }
         magicEvidence.scriptFinding = scriptFinding;
 
@@ -1363,7 +1410,14 @@
         // words and still be a description of the input. A result is fit to stand beside a
         // confident answer only when its words mostly read, or it has a real structure.
         const reads = structural || scriptFinding || shortReading || (knownWords >= 2 && knownRatio >= 0.55);
-        return {score, notes, knownWords, knownRatio, structural, scriptFinding, reads};
+        const features = {
+            ...branchFeatures,
+            total, letters, spaces, digits, printable, control,
+            tokens: tokens.length, knownWords, knownRatio, shortWords, shortReading, scriptPath,
+            structural, codeish, documentMarkup, pemEnvelope, scriptFinding,
+            expansion: inputText ? total / Math.max(1, inputText.length) : 1
+        };
+        return {score, notes, knownWords, knownRatio, structural, scriptFinding, reads, features};
     }
 
     // ROT13 with another amount is a Caesar shift, and the amount is exactly the part its author
@@ -1935,9 +1989,11 @@
             }
         }
         // Run-on Morse has no group separators at all; UnMorse segments the stream itself and
-        // returns only its best reading, so one row per bias is the whole candidate.
+        // returns only its best reading, so one row per bias is the whole candidate. A stream
+        // that already has spaces or line breaks is not run-on: segmenting it again throws the
+        // real letter gaps away and invents a second, gibberish reading.
         const runOn = inputText.replace(/\s+/g, "");
-        if (/^[.\-*\u00b7\u2022_\u2013\u2014]+$/.test(runOn) && runOn.length >= 6) {
+        if (!/\s/.test(inputText) && /^[.\-*\u00b7\u2022_\u2013\u2014]+$/.test(runOn) && runOn.length >= 6) {
             for (const bias of ["English", "Digits"]) {
                 out.push({op: "UnMorse Decode", args: [10, "Best only", bias],
                     label: `UnMorse Decode (${bias} bias)`, family: "Morse"});
@@ -2292,8 +2348,304 @@
         return runnerUp ? "Runners-up" : "";
     }
 
+    /* The learned reranker ------------------------------------------------------
+     * A small linear policy over the scorer's own features. It is absent by default: when
+     * `global.CipherFlowMagicModel` is not installed, magicModelDelta returns 0 and every score,
+     * note and row order is exactly what it was before the model existed. The runtime only
+     * nudges the score; the caps, priors and tiers still decide what can become a finding. */
+    const MAGIC_MODEL_MAX_DELTA = 8;
+    const MAGIC_MODEL_FEATURES = [
+        "baseScore", "gain", "inputQuality", "readable", "monogram", "bigram", "words", "shape",
+        "structure", "scriptCoherence", "entropy", "knownWords", "knownRatio", "tokens", "reads",
+        "structural", "scriptFinding", "shortReading", "isDecode", "opPrior", "keyed", "recovered",
+        "stego", "expansion", "knownRatioDecode", "structuralDecode", "wordsDecode", "lettersRatio",
+        "digitsRatio", "spacesRatio"
+    ];
 
-    function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = false) {
+    // One number per MAGIC_MODEL_FEATURES name, in that order. Missing features read as zero so
+    // a rejected or cached score without a bag cannot throw; the delta function rejects those.
+    function magicModelVector(scored, context = {}) {
+        const f = (scored && scored.features) || {};
+        const num = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+        const total = Math.max(1, num(f.total));
+        const isDecode = context.opClass === "decode" ? 1 : 0;
+        const knownRatio = num(f.knownRatio);
+        const expansion = Math.max(1, num(f.expansion, 1));
+        return [
+            num(scored && scored.score) / 100,
+            num(context.gain) / 100,
+            num(context.inputQuality) / 100,
+            num(f.readable),
+            num(f.monogram),
+            num(f.bigram),
+            num(f.words),
+            num(f.shape),
+            num(f.structure),
+            num(f.scriptCoherence),
+            num(f.entropy) / 8,
+            num(f.knownWords) / 10,
+            knownRatio,
+            num(f.tokens) / 20,
+            f.reads ? 1 : 0,
+            f.structural ? 1 : 0,
+            f.scriptFinding ? 1 : 0,
+            f.shortReading ? 1 : 0,
+            isDecode,
+            num(context.opPrior) / 20,
+            context.keyed ? 1 : 0,
+            context.recovered ? 1 : 0,
+            context.stego ? 1 : 0,
+            Math.min(2, Math.max(0, Math.log2(expansion))) / 2,
+            knownRatio * isDecode,
+            (f.structural ? 1 : 0) * isDecode,
+            num(f.words) * isDecode,
+            num(f.letters) / total,
+            num(f.digits) / total,
+            num(f.spaces) / total
+        ];
+    }
+
+    // The model's contribution to one row's score, clamped to a nudge. A missing, malformed or
+    // mismatched model is not an error: it simply contributes nothing.
+    function magicModelDelta(scored, context = {}) {
+        const model = global.CipherFlowMagicModel;
+        if (!scored || !scored.features || !model || model.version !== 1) return 0;
+        const features = model.features;
+        if (!Array.isArray(features) || features.length !== MAGIC_MODEL_FEATURES.length
+            || features.some((name, i) => name !== MAGIC_MODEL_FEATURES[i])) return 0;
+        const {weights, mean, scale} = model;
+        if (!Array.isArray(weights) || weights.length !== MAGIC_MODEL_FEATURES.length) return 0;
+        if (!Array.isArray(mean) || mean.length !== MAGIC_MODEL_FEATURES.length) return 0;
+        if (!Array.isArray(scale) || scale.length !== MAGIC_MODEL_FEATURES.length) return 0;
+        const outputScale = Number(model.outputScale);
+        if (!Number.isFinite(outputScale) || outputScale === 0) return 0;
+        const vector = magicModelVector(scored, context);
+        let dot = Number(model.bias) || 0;
+        for (let i = 0; i < vector.length; i++) {
+            const unit = Number(scale[i]);
+            const standardized = clamp((vector[i] - (Number(mean[i]) || 0)) / (unit || 1), -4, 4);
+            dot += standardized * (Number(weights[i]) || 0);
+        }
+        const delta = clamp(dot * outputScale, -MAGIC_MODEL_MAX_DELTA, MAGIC_MODEL_MAX_DELTA);
+        return Math.round(delta * 10) / 10;
+    }
+
+    /* Input-side features for the cipher-family classifier. Unlike magicModelVector, which
+     * describes a decoded candidate, these describe the ciphertext itself: hashed character
+     * n-grams plus the summary statistics dCode's identifier documents (length, character mix,
+     * entropy, index of coincidence). Training and the page share this exact function, so the
+     * two cannot drift. */
+    const MAGIC_IDENTIFY_BUCKETS = 256;
+    function magicIdentifyFeatures(text, buckets = MAGIC_IDENTIFY_BUCKETS) {
+        const size = Math.max(1, Math.floor(buckets));
+        const value = String(text == null ? "" : text).slice(0, 4000);
+        const lower = value.toLowerCase();
+        const vector = new Float64Array(size + 8);
+        let grams = 0;
+        for (let n = 1; n <= 3; n++) {
+            for (let i = 0; i + n <= lower.length; i++) {
+                let hash = 2166136261;
+                for (let j = 0; j < n; j++) {
+                    hash ^= lower.charCodeAt(i + j);
+                    hash = Math.imul(hash, 16777619);
+                }
+                vector[(hash >>> 0) % size] += 1;
+                grams++;
+            }
+        }
+        if (grams) {
+            for (let i = 0; i < size; i++) vector[i] /= grams;
+        }
+        const length = value.length;
+        const divisor = Math.max(1, length);
+        let letters = 0;
+        let digits = 0;
+        let spaces = 0;
+        let punctuation = 0;
+        const unique = new Set();
+        const letterCounts = new Map();
+        for (const ch of value) {
+            unique.add(ch);
+            if (/\s/.test(ch)) spaces++;
+            else if (/[0-9]/.test(ch)) digits++;
+            else if (/\p{L}/u.test(ch)) {
+                letters++;
+                const key = ch.toLowerCase();
+                letterCounts.set(key, (letterCounts.get(key) || 0) + 1);
+            } else punctuation++;
+        }
+        const letterTotal = [...letterCounts.values()].reduce((sum, n) => sum + n, 0);
+        let coincidence = 0;
+        if (letterTotal > 1) {
+            for (const n of letterCounts.values()) coincidence += n * (n - 1);
+            coincidence /= letterTotal * (letterTotal - 1);
+        }
+        vector[size] = Math.log2(1 + length) / 12;
+        vector[size + 1] = letters / divisor;
+        vector[size + 2] = digits / divisor;
+        vector[size + 3] = punctuation / divisor;
+        vector[size + 4] = spaces / divisor;
+        vector[size + 5] = shannonEntropy(value) / 8;
+        vector[size + 6] = coincidence;
+        vector[size + 7] = unique.size / divisor;
+        return vector;
+    }
+
+    const MAGIC_IDENTIFY_FAMILIES = [
+        "rot", "encoding", "polyalphabetic", "transposition", "morse",
+        "bacon", "tap", "document", "classical", "none"
+    ];
+
+    // Keep these groups in step with familyFor in dev/magic-corpus.mjs. The corpus uses the
+    // same mapping to put a case's own family first, so a drift here would rank the right
+    // family below the classifier's guess.
+    function magicFamilyFor(opName) {
+        const op = String(opName || "");
+        if (/rot|caesar|atbash/i.test(op)) return "rot";
+        if (/base(64|32|85|58|62)|hex|decimal|binary|octal|url|entity|quoted|punycode|charcode/i.test(op)) return "encoding";
+        if (/vigen|beaufort|porta|gronsfeld|affine|enigma|playfair|hill|polybius|trifid|fractionated/i.test(op)) return "polyalphabetic";
+        if (/rail|route|scytale|columnar|transposition|cipher box/i.test(op)) return "transposition";
+        if (/morse/i.test(op)) return "morse";
+        if (/bacon/i.test(op)) return "bacon";
+        if (/tap code/i.test(op)) return "tap";
+        if (/json|pem|jwt|xml|html|url|uri|asn|bson|cbor|protobuf|exif|metadata|document/i.test(op)) return "document";
+        return "classical";
+    }
+
+    /* High-precision structural signatures for the two families where a rule beats the
+     * classifier. These never consult the model: a match is evidence in the text itself.
+     * Returns one entry per matching family; two matches mean the caller must not guess. */
+    function magicIdentifySignatures(text) {
+        const value = String(text == null ? "" : text).trim();
+        if (!value) return [];
+        const found = [];
+        if (magicLooksLikeBase64(value)) found.push({family: "encoding", kind: "base64", confidence: 1});
+        if (magicLooksLikeMorse(value)) found.push({family: "morse", kind: "morse", confidence: 1});
+        return found;
+    }
+
+    // atob accepts the standard alphabet only, so URL-safe input is translated first. The
+    // printability gate keeps binary blobs and accidental letter runs out of the hint.
+    function magicLooksLikeBase64(value) {
+        const compact = value.replace(/\s+/g, "");
+        const standard = /^[A-Za-z0-9+/]+={0,2}$/.test(compact);
+        const urlSafe = /^[A-Za-z0-9_-]+={0,2}$/.test(compact);
+        if (!standard && !urlSafe) return false;
+        if (compact.length % 4 !== 0) return false;
+        const padded = compact.endsWith("=");
+        if (compact.length < (padded ? 8 : 16)) return false;
+        let decoded;
+        try {
+            const body = compact.replace(/-/g, "+").replace(/_/g, "/");
+            const bytes = Uint8Array.from(atob(body), ch => ch.charCodeAt(0));
+            decoded = new TextDecoder("utf-8", {fatal: false}).decode(bytes);
+        } catch {
+            return false;
+        }
+        const chars = [...decoded];
+        if (chars.length < 4) return false;
+        let printable = 0;
+        let letters = 0;
+        for (const ch of chars) {
+            const code = ch.codePointAt(0);
+            if (code === 9 || code === 10 || code === 13) printable++;
+            else if (code >= 0x20 && code !== 0x7f && code !== 0xfffd && !(code >= 0x80 && code <= 0x9f)) printable++;
+            if (/\p{L}/u.test(ch)) letters++;
+        }
+        if (!letters) return false;
+        return printable / chars.length >= 0.85;
+    }
+
+    function magicLooksLikeMorse(value) {
+        if (!/^[.\-\s/|]+$/.test(value)) return false;
+        const groups = value.split(/[\s/|]+/).filter(Boolean);
+        if (groups.length < 3) return false;
+        const symbols = value.replace(/[^.\-]/g, "");
+        if (symbols.length < 5) return false;
+        return symbols.includes(".") && symbols.includes("-");
+    }
+
+    // The model is generated and optional. A missing, malformed or mismatched model is not an
+    // error; the caller simply gets no identification and Magic behaves exactly as it did.
+    function magicIdentify(inputText) {
+        // A structural signature is evidence in the text itself, so it needs no model and
+        // outranks the classifier. Two matches are ambiguous: return nothing rather than
+        // pick one. Model-only results are a silent prior for the ranker, never a hint.
+        const signatures = magicIdentifySignatures(inputText);
+        if (signatures.length > 1) return null;
+        if (signatures.length === 1) {
+            const {family, kind, confidence} = signatures[0];
+            return {family, confidence, scores: {[family]: confidence}, source: "signature", signature: kind};
+        }
+        const model = globalThis.CipherFlowMagicIdentifier;
+        if (!model || model.version !== 1) return null;
+        const buckets = Number(model.buckets);
+        const hidden = Number(model.hidden);
+        const families = model.families;
+        if (buckets !== 256 || !Number.isInteger(hidden) || hidden <= 0) return null;
+        if (!Array.isArray(families) || !families.length) return null;
+        const width = buckets + 8;
+        const classes = families.length;
+        const {mean, scale, w1, b1, w2, b2} = model;
+        if (!Array.isArray(mean) || mean.length !== width) return null;
+        if (!Array.isArray(scale) || scale.length !== width) return null;
+        if (!Array.isArray(w1) || w1.length !== width * hidden) return null;
+        if (!Array.isArray(b1) || b1.length !== hidden) return null;
+        if (!Array.isArray(w2) || w2.length !== hidden * classes) return null;
+        if (!Array.isArray(b2) || b2.length !== classes) return null;
+        const x = magicIdentifyFeatures(inputText, buckets);
+        const z = new Float64Array(width);
+        for (let i = 0; i < width; i++) {
+            const center = Number(mean[i]);
+            const unit = Number(scale[i]);
+            z[i] = clamp((x[i] - (Number.isFinite(center) ? center : 0)) / (unit || 1), -4, 4);
+        }
+        const h = new Float64Array(hidden);
+        for (let k = 0; k < hidden; k++) {
+            let sum = Number(b1[k]) || 0;
+            for (let i = 0; i < width; i++) sum += z[i] * (Number(w1[i * hidden + k]) || 0);
+            h[k] = Math.tanh(sum);
+        }
+        const logits = new Float64Array(classes);
+        let max = -Infinity;
+        for (let c = 0; c < classes; c++) {
+            let sum = Number(b2[c]) || 0;
+            for (let k = 0; k < hidden; k++) sum += h[k] * (Number(w2[k * classes + c]) || 0);
+            logits[c] = sum;
+            if (sum > max) max = sum;
+        }
+        const probs = new Float64Array(classes);
+        let total = 0;
+        for (let c = 0; c < classes; c++) {
+            probs[c] = Math.exp(logits[c] - max);
+            total += probs[c];
+        }
+        const scores = {};
+        let family = families[0];
+        let confidence = -1;
+        for (let c = 0; c < classes; c++) {
+            const probability = total ? probs[c] / total : 0;
+            scores[families[c]] = probability;
+            if (probability > confidence) {
+                confidence = probability;
+                family = families[c];
+            }
+        }
+        return {family, confidence, scores, source: "model"};
+    }
+
+    function magicFamilyPrior(opName, identification) {
+        if (!identification) return 0;
+        const family = identification.family;
+        if (!MAGIC_IDENTIFY_FAMILIES.includes(family) || family === "none") return 0;
+        const confidence = Number(identification.confidence);
+        if (!Number.isFinite(confidence) || confidence < 0.5) return 0;
+        if (magicFamilyFor(opName) !== family) return 0;
+        return Math.min(4, Math.round(4 * confidence));
+    }
+
+
+    function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = false, identification = null) {
         const baseline = magicInputQuality(inputText);
         const best = new Map();
         for (const result of results) {
@@ -2358,6 +2710,60 @@
                     if (recovered) notes.push("recovered key");
                 }
             }
+            // The classifier is a second, input-side prior. It only lifts rows whose operation
+            // belongs to the family the classifier named with at least 0.5 confidence; a wrong
+            // or weak guess leaves every score exactly as it was. Like the operation prior, it
+            // goes through the caps, so it can reorder close rows but cannot lift a scramble
+            // into a finding.
+            const familyPrior = magicFamilyPrior(result.op, identification);
+            let familyApplied = 0;
+            if (familyPrior) {
+                const adjusted = magicApplyCaps(score + familyPrior, {
+                    opName: result.op,
+                    text,
+                    knownWords,
+                    knownRatio: scored.knownRatio || 0,
+                    tokens: (text.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length,
+                    structural,
+                    scriptFinding
+                });
+                const applied = Math.round((adjusted - score) * 10) / 10;
+                if (applied > 0) {
+                    score = adjusted;
+                    familyApplied = applied;
+                    notes.push(`family +${applied}`);
+                }
+            }
+            // The learned policy sees the same evidence as the hand-tuned ranker and adds a
+            // small, capped nudge. It runs after the operation prior and goes through the same
+            // caps, so it can reorder close rows but cannot lift a scramble into a finding.
+            const modelDelta = magicModelDelta(scored, {
+                gain: scored.score - baseline,
+                inputQuality: baseline,
+                opClass: magicOpClass(result.op),
+                opPrior,
+                keyed,
+                recovered,
+                stego,
+                carrier
+            });
+            let appliedDelta = 0;
+            if (modelDelta) {
+                const adjusted = magicApplyCaps(score + modelDelta, {
+                    opName: result.op,
+                    text,
+                    knownWords,
+                    knownRatio: scored.knownRatio || 0,
+                    tokens: (text.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length,
+                    structural,
+                    scriptFinding
+                });
+                appliedDelta = Math.round((adjusted - score) * 10) / 10;
+                if (appliedDelta) {
+                    score = adjusted;
+                    notes.push(`model ${appliedDelta > 0 ? "+" : ""}${appliedDelta}`);
+                }
+            }
             // Different operations routinely land on the same text — two base64 dialects, a decode
             // and its twin. One row per distinct result, keeping whichever scored highest.
             const key = text.trim().replace(/\s+/g, " ").toLowerCase();
@@ -2371,6 +2777,16 @@
                 args: result.args || ops()[result.op]?.defaults || [],
                 score,
                 gain: score - baseline,
+                features: scored.features,
+                matchKey: key,
+                modelDelta: appliedDelta,
+                ...(familyApplied ? {
+                    identification: {
+                        family: identification.family,
+                        confidence: identification.confidence
+                    },
+                    familyPrior: familyApplied
+                } : {}),
                 notes,
                 // A result with a real word, or a recognisable shape, is a finding. One with
                 // neither is a shape that happens to look like language, so it only fills in
@@ -3042,6 +3458,17 @@
         MAGIC_TIER_ORDER,
         magicTierIndex,
         magicTier,
+        MAGIC_MODEL_FEATURES,
+        MAGIC_MODEL_MAX_DELTA,
+        magicModelVector,
+        magicModelDelta,
+        MAGIC_IDENTIFY_BUCKETS,
+        magicIdentifyFeatures,
+        MAGIC_IDENTIFY_FAMILIES,
+        magicFamilyFor,
+        magicIdentify,
+        magicIdentifySignatures,
+        magicFamilyPrior,
         rankMagicResults,
         // Sweeps and dish values (Step 3)
         runSweep,

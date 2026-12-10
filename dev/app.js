@@ -4470,6 +4470,20 @@ function updatePreviewEl(wrap, node) {
     `;
 }
 
+// Labels for the classifier's families. `none` is deliberately absent: a non-answer gets no
+// hint. Keep these readable names in step with MAGIC_IDENTIFY_FAMILIES in the core.
+const MAGIC_IDENTIFY_LABELS = {
+    encoding: "Base64 / encoding",
+    rot: "ROT / Caesar",
+    polyalphabetic: "Vigenère / polyalphabetic",
+    transposition: "transposition",
+    morse: "Morse",
+    bacon: "Bacon",
+    tap: "Tap code",
+    document: "structured document",
+    classical: "classical cipher"
+};
+
 // The Magic node shows its ranking: pick a row to make that candidate the node's output.
 function magicListHtml(node) {
     const live = Boolean(node._magicRunning);
@@ -4479,6 +4493,17 @@ function magicListHtml(node) {
             ? `<pre>Testing the library — rankings appear here as results arrive…</pre>`
             : `<pre>Nothing in the library produced usable output for this input.</pre>`);
     }
+    // The classifier reads the ciphertext alone, so its hint is stable for the whole sweep.
+    // Only a structural signature is trustworthy enough to show: the MLP's top family is
+    // still a silent ranking prior. The hint waits for the sweep to settle, and the 60%
+    // guard stays as a floor in case a future signature reports less than certainty.
+    const identification = node._magicIdentification;
+    const identifyLabel = identification ? MAGIC_IDENTIFY_LABELS[identification.family] : "";
+    const identify = !live && identifyLabel
+        && identification.source === "signature"
+        && Number(identification.confidence) >= 0.6
+        ? `<div class="magic-identify">Looks like <b>${esc(identifyLabel)}</b> · ${Math.round(Number(identification.confidence) * 100)}%</div>`
+        : "";
     // The first row is the finding, not necessarily the highest raw score: findings lead the
     // list even when a near-miss scored higher. Scale against the whole list so a later row
     // cannot draw a bar wider than its track and run over the value beside it.
@@ -4518,8 +4543,47 @@ function magicListHtml(node) {
     // A ranked list with rows marked "(key)" needs to say which key they were run with, since
     // a key that produced nothing is the answer too.
     const keyNote = node._magicKey ? `key “${esc(node._magicKey)}” · ` : "";
-    return `${warning}${topPreview ? `<pre class="magic-top-preview">${esc(topPreview)}</pre>` : ""}<div class="magic-list" title="Ranked by how much each result looks like real output">${rows}</div>
-        <div class="magic-notes">${keyNote}${notes.length ? esc(notes.join(" · ")) : (live ? "updating live — best result so far" : "best result")}</div>`;
+    return `${warning}${identify}${topPreview ? `<pre class="magic-top-preview">${esc(topPreview)}</pre>` : ""}<div class="magic-list" title="Ranked by how much each result looks like real output">${rows}</div>
+        <div class="magic-foot">
+            <div class="magic-notes">${keyNote}${notes.length ? esc(notes.join(" · ")) : (live ? "updating live — best result so far" : "best result")}</div>
+            <button class="mini-btn" data-action="copy-magic" data-node="${node.id}" title="Copy the input, settings and this full ranking as JSON for debugging">${iconFill("copy")}<span>Copy results</span></button>
+        </div>`;
+}
+
+// A copyable snapshot of a Magic run: the exact input, the sweep settings and every ranked
+// row. This is the report to paste into a bug thread; it never leaves the browser unless
+// the user copies it.
+function magicReport(node) {
+    const rows = (node._magic || []).map((row, i) => ({
+        rank: i + 1,
+        tier: row.tier || "",
+        op: row.op,
+        label: row.label || row.op,
+        args: row.args || [],
+        keyed: Boolean(row.keyed),
+        recoveredKey: Boolean(row.recoveredKey),
+        score: Number(row.score) || 0,
+        modelDelta: Number(row.modelDelta) || 0,
+        notes: row.notes || [],
+        preview: row.preview || ""
+    }));
+    const chosen = clamp(Number(node.magicChoice) || 0, 0, Math.max(0, rows.length - 1));
+    return {
+        format: "cipherflow-magic",
+        version: 1,
+        input: node._magicInput || "",
+        inputBytes: node._magicInputBytes ?? null,
+        key: node._magicKey || "",
+        identification: node._magicIdentification || null,
+        settings: node._magicSettings || null,
+        probed: node._magicProbed ?? rows.length,
+        ran: node._magicRan ?? rows.length,
+        live: Boolean(node._magicRunning),
+        warning: node._magicWarning || "",
+        previewChars: MAGIC_PREVIEW_CHARS,
+        chosen: rows[chosen] ? {rank: rows[chosen].rank, op: rows[chosen].op, label: rows[chosen].label} : null,
+        results: rows
+    };
 }
 
 // The Diff card: the verdict, then the two values with every changed character marked.
@@ -6895,7 +6959,16 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const keyArg = argValues[3];
     const key = typeof keyArg === "string" ? keyArg.trim() : "";
     const inputText = utf8(inputBytes).slice(0, 4000);
-    if (!inputBytes.length) return {error: "Magic needs an input", rows: []};
+    if (!inputBytes.length) {
+        node._magicIdentification = null;
+        return {error: "Magic needs an input", rows: []};
+    }
+    // The classifier reads the ciphertext once per sweep. It is a hint for the card and a
+    // small prior for the ranker; without the model it is null and both behave as before.
+    node._magicIdentification = typeof CipherFlowMagic !== "undefined"
+        && typeof CipherFlowMagic.magicIdentify === "function"
+        ? CipherFlowMagic.magicIdentify(inputText)
+        : null;
 
     // A wired File node, or a file attached to the Magic node, is a file input even when the
     // file is text. A text file is swept by both the text stego decoders and the cipher
@@ -6905,6 +6978,11 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const fileInput = Boolean(opts.fileInput);
     const depth = magicSearchDepth(argValues[5]);
     const includeStego = argValues[6] == null ? true : Boolean(argValues[6]);
+    // Keep exactly what this sweep saw so the ranking can be copied as a report that is
+    // enough to reproduce the run, without the graph or the browser.
+    node._magicInput = inputText;
+    node._magicInputBytes = inputBytes.length;
+    node._magicSettings = {topN, scope, includeSlow, includeEncoders, includeStego, depth, fileInput};
     node._magicKey = key;
     // Clear the last sweep before this one starts: a timeout must not leave the previous
     // rows looking like this run's answer, and the counters are what the lab reports when
@@ -6963,11 +7041,14 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
             onRows: rows => {
                 // Rank what has arrived so far on a short throttle. This is a preview of the
                 // answer, not the answer: the final ranking replaces the list below.
-                node._magic = rankMagicResults(rows, inputText, topN, liveMemo, includeEncoders);
+                node._magic = rankMagicResults(rows, inputText, topN, liveMemo, includeEncoders, node._magicIdentification);
                 refreshNodePreview(node);
             }
         });
         settled = true;
+    } catch (error) {
+        node._magicIdentification = null;
+        throw error;
     } finally {
         node._magicRunning = false;
         // A timeout leaves the last live ranking on screen; drop its live dressing now
@@ -6977,9 +7058,12 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     }
     node._magicProbed = sweep.probed;
     node._magicRan = sweep.ran;
-    if (sweep.error) return {error: sweep.error, rows: []};
+    if (sweep.error) {
+        node._magicIdentification = null;
+        return {error: sweep.error, rows: []};
+    }
     const stopped = sweep.cancelled || shouldStop();
-    const ranked = rankMagicResults(sweep.results, inputText, topN, null, includeEncoders);
+    const ranked = rankMagicResults(sweep.results, inputText, topN, null, includeEncoders, node._magicIdentification);
     if (!ranked.length) {
         // No findings and no plausible runners-up: say so without inventing a row. The
         // warning is what the lab checks for the two undecodable benchmark cases.
@@ -15325,6 +15409,14 @@ function onNodeActionClick(ev) {
             }
             copyText(value).then(ok => toast(ok ? "Output copied" : "Could not copy", ok ? "" : "error"));
         }
+    } else if (action === "copy-magic") {
+        ev.stopPropagation();
+        if (node && Array.isArray(node._magic)) {
+            const report = magicReport(node);
+            const count = report.results.length;
+            copyText(JSON.stringify(report, null, 2)).then(ok =>
+                toast(ok ? `Copied ${count} Magic result${count === 1 ? "" : "s"}` : "Could not copy the Magic results", ok ? "" : "error"));
+        }
     } else if (action === "save-node") {
         ev.stopPropagation();
         if (node?._files?.length) {
@@ -15509,9 +15601,6 @@ function endTour() {
     if (tour.el) tour.el.remove();
     tour.el = tour.card = tour.hole = null;
     unloadTourDemo();
-    // The walkthrough is over — finished, skipped or escaped — so the page-count question
-    // may have the foot of the page now.
-    showConsentIfReady();
 }
 function tourKey(ev) {
     if (!tour.open) return;
@@ -15773,17 +15862,6 @@ function kbAssign(action, key) {
     toast(`${binding.label}: ${kbKeyLabel(action)}${clash ? ` · ${clash.label} took ${kbKeyLabel(clash.id)}` : ""}`);
 }
 
-// The Settings switch and the banner answer the same stored choice, so whichever one moves,
-// the other is read from here rather than keeping a copy that can drift.
-function syncAnalyticsSwitch() {
-    const el = $("#analyticsSwitch");
-    if (!el) return;
-    const on = Boolean(window.cipherflowAnalytics?.enabled());
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-checked", String(on));
-    el.title = on ? "Page counts are on. Click to stop counting" : "Page counts are off: click to share them";
-}
-
 function openSettings() {
     const modal = $("#settings");
     if (!modal) return;
@@ -15791,7 +15869,6 @@ function openSettings() {
     kbRenderBindings();
     renderPalettes();
     syncPaletteButtons();
-    syncAnalyticsSwitch();
     modal.hidden = false;
     $("#settingsDone")?.focus();
 }
@@ -15818,15 +15895,6 @@ function initSettings() {
     }
     $("#settingsDone")?.addEventListener("click", closeSettings);
     modal.addEventListener("click", ev => { if (ev.target === modal) closeSettings(); });
-    // Page counts are opt-in. The switch and the banner write the same key the head loader
-    // reads on the next load, and the loader is the only thing that ever inserts the script.
-    $("#analyticsSwitch")?.addEventListener("click", () => {
-        const on = !window.cipherflowAnalytics?.enabled();
-        window.cipherflowAnalytics?.set(on);
-        syncAnalyticsSwitch();
-        toast(on ? "Anonymous page counts on" : "Anonymous page counts off");
-    });
-    syncAnalyticsSwitch();
     $("#kbReset")?.addEventListener("click", () => {
         for (const binding of KB_BINDINGS) kbKeys[binding.id] = binding.def;
         kbAllOn = false;
@@ -15882,38 +15950,7 @@ function initSettings() {
     renderPalettes();
 }
 
-/* The page-count question, asked once in a bar at the foot of the page. Only a build with a
- * GoatCounter code carries the markup, and both answers are stored, so it never comes back;
- * Settings is where either one is changed afterwards. A first visit meets the tour first: the
- * question waits until the walkthrough is finished or skipped, so the two never stack. */
-function showConsentIfReady() {
-    const banner = $("#consent");
-    const api = window.cipherflowAnalytics;
-    if (!banner || !api || api.decided() || tour.open || !tourSeen()) return;
-    banner.hidden = false;
-}
-function initConsent() {
-    const banner = $("#consent");
-    const api = window.cipherflowAnalytics;
-    if (!banner || !api) return;
-    $("#consentYes")?.addEventListener("click", () => {
-        api.set(true);
-        syncAnalyticsSwitch();
-        banner.hidden = true;
-        toast("Anonymous page counts on — thank you");
-    });
-    $("#consentNo")?.addEventListener("click", () => {
-        api.set(false);
-        syncAnalyticsSwitch();
-        banner.hidden = true;
-    });
-    // A returning visitor has already met the tour, so the question is ready now; on a first
-    // visit the tour is still to come and endTour asks instead.
-    showConsentIfReady();
-}
-
 initSettings();
-initConsent();
 function helpOpen() {
     const modal = $("#help");
     return Boolean(modal && !modal.hidden);

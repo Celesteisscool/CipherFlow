@@ -1532,7 +1532,13 @@ select.control { padding-right: 4px; }
 .magic-bar { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--node-accent); }
 .magic-value { flex: 0 0 auto; width: 22px; text-align: right; font-size: 8.2px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .magic-notes { margin-top: 4px; color: var(--faint); font-size: 8.4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The Magic card's report button sits under the list, so the whole ranking can be copied
+ * without confusing it with the generic button that copies only the selected output. */
+.magic-foot { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.magic-foot .magic-notes { margin-top: 0; flex: 1 1 auto; min-width: 0; }
+.magic-foot .mini-btn { flex: 0 0 auto; }
 .magic-warning { margin-top: 6px; color: var(--danger); font-size: 8.6px; overflow-wrap: anywhere; }
+.magic-identify { margin-top: 6px; color: var(--node-accent); font-size: 8.6px; }
 /* Tier headers divide the ranking without boxing it: a small label and a rule to the end. */
 .magic-tier { display: flex; align-items: center; gap: 6px; margin: 5px 2px 1px; color: var(--faint); font-size: 7.8px; letter-spacing: .08em; text-transform: uppercase; }
 .magic-tier::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -4596,38 +4602,7 @@ textarea.note-text {
 .load-guard-cold:hover,
 .load-guard-keep:hover { border-color: var(--line-strong); }
 
-/* --------------------------------------------------------------- page-count consent
-   Asked once, in a bar at the foot of the page. It leaves the canvas usable, so it can wait
-   for an answer instead of blocking the editor; both answers are stored and it never returns.
-   Below the tour, toasts and modals, above the canvas and its controls. */
-.consent {
-    position: fixed;
-    left: 50%;
-    bottom: 22px;
-    transform: translateX(-50%);
-    z-index: 115;
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    width: min(660px, calc(100vw - 32px));
-    padding: 13px 15px;
-    border: 1px solid var(--line-strong);
-    border-radius: 12px;
-    background: var(--panel);
-    box-shadow: var(--shadow);
-    animation: toast-in 150ms ease both;
-}
-.consent[hidden] { display: none; }
-.consent-text { flex: 1; min-width: 0; }
-.consent-text b { display: block; color: var(--ink); font-size: 12.5px; font-weight: 650; }
-.consent-text p { margin: 3px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
-.consent-actions { display: flex; gap: 6px; flex: 0 0 auto; }
-.consent-actions .btn-primary,
-.consent-actions .btn-secondary { padding: 6px 11px; font-size: 11px; }
-@media (max-width: 620px) {
-    .consent { flex-direction: column; align-items: stretch; gap: 10px; }
-    .consent-actions { justify-content: flex-end; }
-}
+
 
 /* Simple CipherFlow — one centred column on top of the editor's tokens and buttons. The
  * stylesheet is concatenated after dev/styles.css in the build, so every colour, palette,

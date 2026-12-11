@@ -4520,7 +4520,8 @@ const MAGIC_IDENTIFY_LABELS = {
     bacon: "Bacon",
     tap: "Tap code",
     document: "structured document",
-    classical: "classical cipher"
+    classical: "classical cipher",
+    symbol: "symbol cipher"
 };
 // A signature knows more than its family: hex, binary, URL encoding and Base64 all map to
 // `encoding`, so the hint names the shape that actually matched instead of always saying
@@ -4532,7 +4533,8 @@ const MAGIC_SIGNATURE_LABELS = {
     url: "URL encoding",
     morse: "Morse",
     bacon: "Bacon",
-    tap: "Tap code"
+    tap: "Tap code",
+    "symbol-groups": "3-symbol groups"
 };
 
 // The Magic node shows its ranking: pick a row to make that candidate the node's output.

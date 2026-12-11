@@ -34,6 +34,8 @@ body {
 
 /* ---------------------------------------------------------------- header */
 .simple-head {
+    position: relative;
+    z-index: 40;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -740,7 +742,8 @@ body {
     text-transform: uppercase;
 }
 
-#encoderCount {
+#encoderCount,
+#decoderCount {
     color: var(--faint);
     font-size: 10px;
     font-weight: 500;
@@ -752,6 +755,152 @@ body {
 
 .encode-row {
     grid-template-columns: 24px minmax(0, 1fr) 16px;
+}
+
+.result-row.decoder-row {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.simple-answer.answer-searching .decoder-tools {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+}
+
+/* The settings tray a decoder row opens: every argument the operation takes, prefilled from
+   its defaults, then one Decode button that runs it on the text box. */
+.decoder-config {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 9px;
+    background: var(--panel);
+}
+
+.decoder-config-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.decoder-config-title {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.decoder-config-close {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.decoder-config-close:hover,
+.decoder-config-close:focus-visible {
+    background: var(--panel-2);
+    color: var(--ink);
+}
+
+.decoder-fields {
+    display: grid;
+    gap: 8px;
+}
+
+.decoder-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+.decoder-field-check {
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+}
+
+.decoder-field input[type="text"],
+.decoder-field input[type="number"],
+.decoder-field select {
+    width: 100%;
+    height: 32px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel-2);
+    color: var(--ink);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 400;
+}
+
+.decoder-field input[type="text"]:hover,
+.decoder-field input[type="number"]:hover,
+.decoder-field select:hover {
+    border-color: var(--line-strong);
+}
+
+.decoder-field input[type="text"]:focus-visible,
+.decoder-field input[type="number"]:focus-visible,
+.decoder-field select:focus-visible,
+.decoder-field input[type="checkbox"]:focus-visible {
+    border-color: var(--accent);
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 1px;
+}
+
+.decoder-field.arg-off {
+    opacity: 0.55;
+}
+
+.decoder-toggle,
+.decoder-suggest {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+}
+
+.decoder-toggle input,
+.decoder-suggest input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.decoder-toggle select {
+    flex: none;
+    width: auto;
+    max-width: 45%;
+}
+
+.decoder-config-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.decoder-config-actions .btn-primary {
+    height: 32px;
+    padding: 0 16px;
+    border-radius: 7px;
+    font-size: 11.5px;
 }
 
 .encode-static {
@@ -1162,10 +1311,107 @@ body {
     }
 }
 
+/* ---------------------------------------------------------------- motion */
+/* Quiet entrances only: the page settles once, then just the content that appears moves.
+ * Every animation is short and ends at the resting state, so nothing drifts or loops. */
+@keyframes rise-in {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes row-in {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes pop-in {
+    from { opacity: 0; transform: translateY(-5px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+}
+
+.simple-head {
+    animation: rise-in 380ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+main > .simple-card {
+    animation: rise-in 420ms cubic-bezier(0.2, 0.7, 0.2, 1) 50ms backwards;
+}
+
+.simple-foot {
+    animation: fade-in 500ms ease 120ms backwards;
+}
+
+/* These only exist after a run, so their entrance plays when they are unhidden rather than
+   on every render. */
+.simple-answer:not([hidden]),
+.run-progress:not([hidden]) {
+    animation: rise-in 300ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+.tab-panel:not([hidden]) {
+    animation: fade-in 180ms ease backwards;
+}
+
+.simple-settings:not([hidden]) {
+    transform-origin: top right;
+    animation: pop-in 170ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+.decoder-config:not([hidden]) {
+    transform-origin: top center;
+    animation: pop-in 190ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+/* Lists are re-rendered often; the class is only added when a list first fills, so typing
+   and live sweeps do not replay the entrance. */
+.result-list.rows-in > li,
+.file-row.row-in {
+    animation: row-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 18ms);
+}
+
+/* Quiet control transitions: colour and border ease, a press settles by one pixel. */
+.simple-shell button,
+.simple-shell .btn-primary,
+.simple-shell .btn-secondary,
+.simple-shell .drop-zone,
+.simple-shell .file-row,
+.simple-shell .result-row,
+.simple-shell .tabs [role="tab"] {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease,
+        box-shadow 140ms ease, filter 140ms ease, transform 110ms ease;
+}
+
+.simple-shell button:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+#simpleText,
+.field input {
+    transition: border-color 140ms ease, box-shadow 160ms ease;
+}
+
+.answer-bar,
+.result-bar {
+    transition: width 480ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* The theme icon is replaced on every switch; a short fade keeps the swap from snapping. */
+#simpleTheme svg {
+    animation: fade-in 200ms ease backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
     * {
         scroll-behavior: auto !important;
         animation-duration: 0.01ms !important;
+        animation-delay: 0ms !important;
         animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }

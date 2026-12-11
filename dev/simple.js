@@ -15,6 +15,7 @@ const SHOW_FIRST = 10;
 const SHOW_MAX = 40;
 const ENCODER_COMMON = CipherFlowMagic.MAGIC_COMMON_ENCODERS;
 const ENCODER_MATCH_MAX = 20;
+const DECODER_MATCH_MAX = 20;
 const THEME_KEY = "cipherflow.theme.v1";
 const PALETTE_KEY = "cipherflow.palette.v1";
 // The same eight colour themes the editor's Settings offers, with the same ids, so a choice
@@ -41,6 +42,18 @@ const strictDecoder = new TextDecoder("utf-8", {fatal: true});
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+// Replay the one-shot row entrance on a list. The class is removed again so a later
+// re-render (typing, a live sweep) does not animate rows that were already there.
+const rowTimers = new WeakMap();
+function replayRows(list) {
+    if (!list) return;
+    list.classList.remove("rows-in");
+    void list.offsetWidth;
+    list.classList.add("rows-in");
+    clearTimeout(rowTimers.get(list));
+    rowTimers.set(list, setTimeout(() => list.classList.remove("rows-in"), 700));
+}
 
 const SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.1 5.1l1.4 1.4M17.5 17.5l1.4 1.4M18.9 5.1l-1.4 1.4M6.5 17.5l-1.4 1.4"/></svg>`;
 const MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.2A8.4 8.4 0 1 1 8.8 4a6.6 6.6 0 0 0 11.2 11.2z"/></svg>`;
@@ -74,6 +87,13 @@ let encodeResult = null;
 let encodeSearch = "";
 let encodeFiltered = [];
 let encoderAll = null;
+let decoderSearch = "";
+let decoderFiltered = [];
+let decoderAll = null;
+// The decoder row whose settings tray is open: {op, values}. Values are the operation's
+// argument list, so the tray starts from the same defaults Magic uses and only changes what
+// the reader sets here.
+let decoderConfig = null;
 let decodeTab = "text";
 let saveTimer = 0;
 let hydrating = true;
@@ -209,6 +229,7 @@ function setRunningChrome(on) {
     $("#fileInput").disabled = on;
     $("#dropZone").disabled = on;
     $("#encoderSearch").disabled = on;
+    $("#decoderSearch").disabled = on;
     for (const button of $$("[data-depth], [data-direction], [data-tab]")) button.disabled = on;
     renderFiles();
     updateRunState();
@@ -241,6 +262,7 @@ function applyTab(name) {
     $("#panelText").hidden = name !== "text";
     $("#panelFiles").hidden = name !== "files";
     updateTabMarks();
+    renderDecoderList();
 }
 
 function setTab(name) {
@@ -281,6 +303,7 @@ function setDirection(next) {
     $("#tabFiles").hidden = encode;
     $("#depthField").hidden = encode;
     $("#encodePanel").hidden = !encode;
+    $("#decoderPanel").hidden = encode;
     if (encode) {
         if (was !== "encode") decodeTab = activeTab;
         applyTab("text");
@@ -291,6 +314,7 @@ function setDirection(next) {
     updateRunState();
     updateFileChrome();
     renderResult();
+    renderDecoderList();
     scheduleSave();
 }
 
@@ -347,12 +371,13 @@ function updateFileChrome() {
 
 function renderFiles() {
     const list = $("#fileList");
+    const known = new Set($$(".file-row", list).map(row => row.dataset.fileId));
     list.innerHTML = "";
     for (const entry of files) {
         const selected = entry.id === selectedFile;
         const state = entry.sweeping ? "busy" : entry.result ? "done" : "";
         const row = document.createElement("li");
-        row.className = `file-row${selected ? " on" : ""}`;
+        row.className = `file-row${selected ? " on" : ""}${known.has(String(entry.id)) ? "" : " row-in"}`;
         row.dataset.fileId = String(entry.id);
         row.innerHTML = `
             <button type="button" class="file-pick" data-pick-id="${entry.id}" aria-pressed="${selected}" title="Use ${escapeHtml(entry.name)}">
@@ -461,7 +486,6 @@ function newResult(bytes, inputText, options = {}) {
         showMore: false,
         stale: false,
         settled: false,
-        includedText: Boolean(options.includedText),
         error: "",
         bakeError: "",
         answer: null,
@@ -622,7 +646,7 @@ function resultRowHtml(row, index, selected, best) {
     const score = Math.max(0, Number(row.score) || 0);
     const width = Math.min(100, Math.max(3, Math.round(100 * score / Math.max(1, best))));
     const args = argSummary(row);
-    return `<li>
+    return `<li style="--i:${Math.min(index, 8)}">
         <button type="button" class="result-row${selected ? " on" : ""}" data-row-index="${index}" aria-pressed="${selected}">
             <span class="result-rank">${index + 1}</span>
             <span class="result-main">
@@ -654,7 +678,7 @@ function sortedEncodeRows(rows) {
 function encodeRowHtml(row, index, selected) {
     const args = argSummary(row);
     const length = row.length || (row.text || "").length;
-    return `<li>
+    return `<li style="--i:${Math.min(index, 8)}">
         <button type="button" class="result-row encode-row${selected ? " on" : ""}" data-encode-index="${index}" aria-pressed="${selected}">
             <span class="result-rank">${index + 1}</span>
             <span class="result-main">
@@ -668,12 +692,13 @@ function encodeRowHtml(row, index, selected) {
 
 function encodeStaticHtml(row, index) {
     const args = argSummary(row);
-    return `<li class="encode-static"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></li>`;
+    return `<li class="encode-static" style="--i:${Math.min(index, 8)}"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></li>`;
 }
 
 function renderEncodeList() {
     const panel = $("#encodePanel");
     const encode = direction === "encode";
+    const wasHidden = panel.hidden;
     panel.hidden = !encode;
     if (!encode) {
         $("#encoderList").innerHTML = "";
@@ -701,10 +726,13 @@ function renderEncodeList() {
     }
     encodeFiltered = fresh ? list : [];
     const chosen = fresh && current === encodeResult ? encodeResult.selectedKey : "";
-    $("#encoderList").innerHTML = list
+    const listEl = $("#encoderList");
+    const listWasEmpty = !listEl.childElementCount;
+    listEl.innerHTML = list
         .map((row, index) => fresh ? encodeRowHtml(row, index, rowKey(row) === chosen) : encodeStaticHtml(row, index))
         .join("");
-    $("#encoderList").hidden = !list.length;
+    listEl.hidden = !list.length;
+    if (list.length && (wasHidden || listWasEmpty)) replayRows(listEl);
     const count = $("#encoderCount");
     if (!libraryReady) count.textContent = "";
     else if (hasResult) count.textContent = query
@@ -723,8 +751,352 @@ function renderEncodeList() {
     $("#encoderEmpty").textContent = message;
 }
 
+// Every operation that is not an encoder is searchable here. The list is built once from the
+// catalogue; the query only filters it, so typing stays cheap even with hundreds of entries.
+function decoderCatalogue() {
+    if (!libraryReady || !meta) return [];
+    if (!decoderAll) {
+        decoderAll = Object.keys(meta.ops || {}).filter(name => {
+            const info = meta.ops[name];
+            if (!info || info.flowControl || name === "Magic") return false;
+            return CipherFlowMagic.magicOpClass(name) !== "encode";
+        }).sort((a, b) => a.localeCompare(b));
+    }
+    return decoderAll;
+}
+
+function renderDecoderList() {
+    const panel = $("#decoderPanel");
+    if (!panel) return;
+    const show = direction === "decode" && activeTab === "text";
+    const wasHidden = panel.hidden;
+    panel.hidden = !show;
+    const query = decoderSearch.trim().toLowerCase();
+    const head = $("#decoderHead");
+    if (!show || !query) {
+        // The tray belongs to a row in the list; when the list is gone so is it.
+        closeDecoderConfig();
+        if (head) head.hidden = true;
+        $("#decoderList").innerHTML = "";
+        $("#decoderList").hidden = true;
+        $("#decoderCount").textContent = "";
+        $("#decoderEmpty").hidden = true;
+        decoderFiltered = [];
+        return;
+    }
+    if (head) head.hidden = false;
+    const all = decoderCatalogue();
+    const list = all.filter(name => name.toLowerCase().includes(query)).slice(0, DECODER_MATCH_MAX);
+    decoderFiltered = list;
+    const listEl = $("#decoderList");
+    const listWasEmpty = !listEl.childElementCount;
+    listEl.innerHTML = list.map((name, index) => {
+        const note = meta?.ops?.[name]?.category || "";
+        return `<li style="--i:${Math.min(index, 8)}"><button type="button" class="result-row decoder-row" data-decoder-op="${escapeHtml(name)}"><span class="result-main"><span class="result-op">${escapeHtml(name)}</span>${note ? `<span class="result-preview">${escapeHtml(note)}</span>` : ""}</span></button></li>`;
+    }).join("");
+    listEl.hidden = !list.length;
+    if (list.length && (wasHidden || listWasEmpty)) replayRows(listEl);
+    $("#decoderCount").textContent = !libraryReady
+        ? ""
+        : `${list.length} match${list.length === 1 ? "" : "es"}`;
+    let message = "";
+    if (!list.length && libraryReady) message = `No decoder matches “${decoderSearch.trim()}”.`;
+    $("#decoderEmpty").hidden = !message;
+    $("#decoderEmpty").textContent = message;
+}
+
+// A typed decoder query takes over the answer card: show the matching decoders instead of
+// Magic's answer and rankings until the query is cleared or a decoder is chosen.
+function applyDecoderSearchMode() {
+    const active = direction === "decode" && activeTab === "text" && Boolean(decoderSearch.trim()) && Boolean(current);
+    $("#answerCard").classList.toggle("answer-searching", active);
+    if (!active) return;
+    for (const id of [
+        "answerBody", "answerError", "retryBtn", "answerWarning", "resultsHead",
+        "resultList", "resultsPending", "resultsEmpty", "showMore"
+    ]) {
+        const element = $(`#${id}`);
+        if (element) element.hidden = true;
+    }
+}
+
+function copyDecoderValue(value) {
+    if (value && typeof value === "object") return JSON.parse(JSON.stringify(value));
+    return value;
+}
+
+// A row with no arguments has nothing to set, so it runs on the click; one with arguments
+// opens the tray under the list instead of running blind defaults.
+function decoderHasSettings(info) {
+    return (info?.args || []).some(arg => arg.type !== "label");
+}
+
+function decoderArgIsEmpty(value) {
+    if (value == null || value === "") return true;
+    return typeof value === "object" && !value.string;
+}
+
+function closeDecoderConfig() {
+    decoderConfig = null;
+    const form = $("#decoderConfig");
+    if (form) {
+        form.hidden = true;
+        form.replaceChildren();
+    }
+    for (const row of $$("#decoderList [data-decoder-op]")) row.classList.remove("on");
+}
+
+function openDecoderConfig(name) {
+    if (running || !libraryReady) return;
+    const info = meta?.ops?.[name];
+    if (!info) return;
+    if (!decoderHasSettings(info)) {
+        void runManualDecode(name);
+        return;
+    }
+    // Clicking the open row again keeps whatever has been typed rather than resetting it.
+    if (decoderConfig?.op === name) {
+        $("#decoderConfig")?.scrollIntoView({block: "nearest"});
+        return;
+    }
+    const values = Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+    const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
+        ? CipherFlowMagic.magicKeyArgIndex(info)
+        : -1;
+    const key = $("#textKey").value;
+    if (keyAt >= 0 && key && decoderArgIsEmpty(values[keyAt])) values[keyAt] = key;
+    decoderConfig = {op: name, values};
+    for (const row of $$("#decoderList [data-decoder-op]")) {
+        row.classList.toggle("on", row.dataset.decoderOp === name);
+    }
+    renderDecoderConfig();
+    const form = $("#decoderConfig");
+    form?.scrollIntoView({block: "nearest"});
+    form?.querySelector("input:not([disabled]), select:not([disabled]), textarea")?.focus({preventScroll: true});
+}
+
+function makeDecoderControl(arg, value, onChange) {
+    if (arg.type === "boolean") {
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = Boolean(value);
+        input.addEventListener("change", () => onChange(input.checked));
+        return input;
+    }
+    if (arg.type === "option" || arg.type === "argSelector") {
+        const select = document.createElement("select");
+        for (const opt of Array.isArray(arg.value) ? arg.value : []) {
+            const optionValue = typeof opt === "object" ? (arg.type === "argSelector" ? opt.name : opt.value) : opt;
+            const optionLabel = typeof opt === "object" ? (opt.name ?? opt.value) : opt;
+            const option = document.createElement("option");
+            option.value = String(optionValue ?? "");
+            option.textContent = String(optionLabel ?? "");
+            select.appendChild(option);
+        }
+        select.value = String(value ?? "");
+        if (select.value === "" && select.options.length) select.selectedIndex = 0;
+        select.addEventListener("change", () => onChange(select.value));
+        return select;
+    }
+    if (arg.type === "toggleString") {
+        const wrap = document.createElement("span");
+        wrap.className = "decoder-toggle";
+        const input = document.createElement("input");
+        input.type = "text";
+        input.spellcheck = false;
+        const current = value && typeof value === "object"
+            ? value
+            : {string: "", option: (arg.toggleValues || ["Hex"])[0]};
+        input.value = current.string ?? "";
+        const select = document.createElement("select");
+        for (const opt of arg.toggleValues || ["Hex"]) {
+            const option = document.createElement("option");
+            option.value = opt;
+            option.textContent = opt;
+            select.appendChild(option);
+        }
+        select.value = current.option || (arg.toggleValues || ["Hex"])[0];
+        input.addEventListener("input", () => onChange({string: input.value, option: select.value}));
+        select.addEventListener("change", () => onChange({string: input.value, option: select.value}));
+        wrap.append(input, select);
+        return wrap;
+    }
+    if (arg.type === "editableOption" || arg.type === "editableOptionShort" || arg.type === "populateOption") {
+        const wrap = document.createElement("span");
+        wrap.className = "decoder-suggest";
+        const input = document.createElement("input");
+        input.type = "text";
+        input.spellcheck = false;
+        input.value = String(value ?? "");
+        const listId = `decoder-arg-${String(arg.name || "value").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Math.random().toString(36).slice(2, 7)}`;
+        const list = document.createElement("datalist");
+        list.id = listId;
+        for (const opt of Array.isArray(arg.value) ? arg.value : []) {
+            const optionValue = typeof opt === "object" ? (opt.value ?? opt.name) : opt;
+            const option = document.createElement("option");
+            option.value = String(optionValue ?? "");
+            option.label = String(typeof opt === "object" ? (opt.name ?? opt.value) : opt);
+            list.appendChild(option);
+        }
+        input.setAttribute("list", listId);
+        input.addEventListener("input", () => onChange(input.value));
+        wrap.append(input, list);
+        return wrap;
+    }
+    if (arg.type === "number" || arg.type === "range") {
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = String(arg.step ?? "any");
+        if (arg.min !== undefined) input.min = String(arg.min);
+        if (arg.max !== undefined) input.max = String(arg.max);
+        input.value = value == null ? "" : String(value);
+        input.addEventListener("input", () => onChange(input.value === "" ? "" : Number(input.value)));
+        return input;
+    }
+    const input = document.createElement("input");
+    input.type = "text";
+    input.spellcheck = false;
+    // populateMultiOption is an array of rotor lists; there is no one-line form for it, so it
+    // keeps the operation's default and is shown as read-only rather than guessed at.
+    if (arg.type === "populateMultiOption") {
+        input.value = "";
+        input.placeholder = "Uses the default";
+        input.disabled = true;
+        input.dataset.fixed = "1";
+        return input;
+    }
+    input.value = String(value ?? "");
+    input.addEventListener("input", () => onChange(input.value));
+    return input;
+}
+
+// An argSelector can switch other arguments off for a mode (AES turns the GCM fields off for
+// CBC, for example). The row a mode disables stays in place, greyed, so the tray does not jump
+// around as the mode changes.
+function syncDecoderArgAvailability(info, rows, values) {
+    for (const entry of rows) {
+        entry.row.classList.remove("arg-off");
+        for (const el of entry.row.querySelectorAll("input, select, textarea, button")) {
+            if (!el.dataset.fixed) el.disabled = false;
+        }
+    }
+    (info.args || []).forEach((arg, index) => {
+        if (arg.type !== "argSelector") return;
+        const selected = (arg.value || []).find(opt => (opt.name ?? opt.value) === values[index]);
+        for (const off of selected?.off || []) {
+            const entry = rows.find(candidate => Number(candidate.row.dataset.argIndex) === off);
+            if (!entry) continue;
+            for (const el of entry.row.querySelectorAll("input, select, textarea, button")) el.disabled = true;
+            entry.row.classList.add("arg-off");
+        }
+    });
+}
+
+function renderDecoderConfig() {
+    const form = $("#decoderConfig");
+    if (!form) return;
+    if (!decoderConfig) {
+        form.hidden = true;
+        form.replaceChildren();
+        return;
+    }
+    const info = meta?.ops?.[decoderConfig.op];
+    if (!info) {
+        closeDecoderConfig();
+        return;
+    }
+    form.hidden = false;
+    form.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "decoder-config-head";
+    const title = document.createElement("span");
+    title.className = "decoder-config-title";
+    title.textContent = `Configure ${decoderConfig.op}`;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "decoder-config-close";
+    close.setAttribute("aria-label", "Close decoder settings");
+    close.textContent = "×";
+    close.addEventListener("click", () => closeDecoderConfig());
+    head.append(title, close);
+
+    const fields = document.createElement("div");
+    fields.className = "decoder-fields";
+    const rows = [];
+    (info.args || []).forEach((arg, index) => {
+        if (arg.type === "label") return;
+        const row = document.createElement("label");
+        row.className = "decoder-field";
+        row.dataset.argIndex = String(index);
+        const name = document.createElement("span");
+        name.textContent = arg.name || `Argument ${index + 1}`;
+        row.appendChild(name);
+        const control = makeDecoderControl(arg, decoderConfig.values[index], written => {
+            decoderConfig.values[index] = written;
+            syncDecoderArgAvailability(info, rows, decoderConfig.values);
+        });
+        row.appendChild(control);
+        if (arg.type === "boolean") row.classList.add("decoder-field-check");
+        rows.push({row, arg});
+        fields.appendChild(row);
+    });
+    syncDecoderArgAvailability(info, rows, decoderConfig.values);
+
+    const actions = document.createElement("div");
+    actions.className = "decoder-config-actions";
+    const run = document.createElement("button");
+    run.type = "submit";
+    run.className = "btn-primary";
+    run.textContent = "Decode";
+    run.disabled = running;
+    actions.appendChild(run);
+
+    form.append(head, fields, actions);
+}
+
+// Run one chosen operation on the whole input, with its defaults (and the typed key when the
+// operation takes one). This is the escape hatch beside Magic: no sweep, no ranking, just the
+// decoder the reader picked. `presetArgs` comes from the settings tray.
+async function runManualDecode(name, presetArgs = null) {
+    if (running || !libraryReady) return;
+    const info = meta?.ops?.[name];
+    if (!info) return;
+    const bytes = encoder.encode($("#simpleText").value);
+    if (!bytes.length) return;
+    ensureEngine();
+    const args = Array.isArray(presetArgs)
+        ? presetArgs.map(copyDecoderValue)
+        : Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+    if (!Array.isArray(presetArgs)) {
+        const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
+            ? CipherFlowMagic.magicKeyArgIndex(info)
+            : -1;
+        const key = $("#textKey").value;
+        if (keyAt >= 0 && key) args[keyAt] = key;
+    }
+    closeDecoderConfig();
+    decoderSearch = "";
+    $("#decoderSearch").value = "";
+    renderDecoderList();
+    const row = {op: name, args, label: name, score: undefined, preview: "", manual: true};
+    if (textResult) revokeAnswer(textResult);
+    const result = newResult(bytes, decoder.decode(bytes), {sourceType: "text"});
+    result.rows = [row];
+    result.selectedKey = rowKey(row);
+    result.selectedCache = row;
+    result.settled = true;
+    result.manual = true;
+    textResult = result;
+    current = result;
+    applyTab("text");
+    renderResult();
+    await bakeSelected(result, runToken);
+}
+
 function renderResult() {
     const card = $("#answerCard");
+    const wasHidden = card.hidden;
     if (!current) {
         card.hidden = true;
         renderEncodeList();
@@ -861,12 +1233,15 @@ function renderResult() {
     } else {
         $("#resultsHead").hidden = false;
         $("#resultList").hidden = false;
+        const list = $("#resultList");
+        const listWasEmpty = !list.childElementCount;
         const visible = result.rows.slice(0, result.showMore ? SHOW_MAX : SHOW_FIRST);
         const best = result.rows.reduce((max, item) => Math.max(max, Number(item.score) || 0), 0) || 1;
         const chosen = row ? rowKey(row) : "";
-        $("#resultList").innerHTML = visible
+        list.innerHTML = visible
             .map((item, index) => resultRowHtml(item, index, rowKey(item) === chosen, best))
             .join("");
+        if (visible.length && (wasHidden || listWasEmpty)) replayRows(list);
         $("#resultCount").textContent = result.rows.length
             ? `${result.rows.length} result${result.rows.length === 1 ? "" : "s"}`
             : "";
@@ -875,6 +1250,7 @@ function renderResult() {
         $("#showMore").hidden = result.showMore || result.rows.length <= SHOW_FIRST;
     }
     renderEncodeList();
+    applyDecoderSearchMode();
     updateTabMarks();
 }
 
@@ -883,14 +1259,12 @@ function markResultStale(result) {
     result.stale = true;
 }
 
-// A text edit invalidates the text answer, the encode answer and every file answer
-// that was swept in a queue that also carried the text. The files keep their own
-// result; only the batch relationship makes the text relevant to them.
+// A text edit invalidates the two text answers only: file answers are swept from the
+// file and its own key, so changing the text box does not make them stale.
 function markTextInputStale() {
     if (running) return;
     markResultStale(textResult);
     markResultStale(encodeResult);
-    for (const entry of files) if (entry.result?.includedText) markResultStale(entry.result);
     renderResult();
 }
 
@@ -1218,7 +1592,6 @@ function fileItem(entry) {
 async function startQueue(items, mode) {
     if (running || !libraryReady || !items.length) return;
     const token = ++runToken;
-    const withText = items.some(item => item.type === "text");
     for (const item of items) {
         if (item.type === "text") {
             revokeAnswer(textResult);
@@ -1230,7 +1603,7 @@ async function startQueue(items, mode) {
         }
         item.result = null;
     }
-    queue = {items, current: null, mode, withText};
+    queue = {items, current: null, mode};
     current = null;
     $("#runProgress").dataset.probed = "";
     $("#runProgress").dataset.ran = "";
@@ -1253,8 +1626,7 @@ async function startQueue(items, mode) {
                 item.entry.result = newResult(item.bytes, item.inputText, {
                     fileInput: true,
                     sourceType: "file",
-                    label: item.entry.name,
-                    includedText: withText
+                    label: item.entry.name
                 });
                 item.entry.sweeping = true;
                 item.result = item.entry.result;
@@ -1440,6 +1812,8 @@ function startTextRun() {
     void startQueue([textItem()], "text");
 }
 
+// The Files tab sweeps files only, and the Text tab sweeps text only: a run belongs to
+// the tab it was started from, so a filled-in text box is never pulled into a file sweep.
 function startSelectedRun() {
     if (running) {
         stopRun();
@@ -1447,18 +1821,12 @@ function startSelectedRun() {
     }
     const entry = selectedEntry();
     if (!entry || !entry.bytes) return;
-    const items = [];
-    if ($("#simpleText").value.trim()) items.push(textItem());
-    items.push(fileItem(entry));
-    void startQueue(items, "selected");
+    void startQueue([fileItem(entry)], "selected");
 }
 
 function startAllRun() {
     if (running || !files.length) return;
-    const items = [];
-    if ($("#simpleText").value.trim()) items.push(textItem());
-    for (const entry of files) items.push(fileItem(entry));
-    void startQueue(items, "all");
+    void startQueue(files.map(fileItem), "all");
 }
 
 function selectRow(row) {
@@ -1546,6 +1914,7 @@ async function loadCatalogue() {
         updateRunState();
         updateFileChrome();
         renderEncodeList();
+        renderDecoderList();
     } catch (err) {
         setLibraryStatus("The operation library could not be loaded. Check the connection and reload.", "error");
         window.__simpleError = String(err && err.message || err);
@@ -1675,6 +2044,31 @@ function init() {
         if (!button || direction !== "encode" || !encodeResult) return;
         const row = encodeFiltered[Number(button.dataset.encodeIndex)];
         if (row) selectRow(row);
+    });
+    $("#decoderSearch").addEventListener("input", () => {
+        decoderSearch = $("#decoderSearch").value;
+        closeDecoderConfig();
+        renderDecoderList();
+        renderResult();
+    });
+    $("#decoderList").addEventListener("click", ev => {
+        const button = ev.target.closest("[data-decoder-op]");
+        if (!button || direction !== "decode") return;
+        openDecoderConfig(button.dataset.decoderOp);
+    });
+    $("#decoderConfig").addEventListener("submit", ev => {
+        ev.preventDefault();
+        if (!decoderConfig || running) return;
+        const {op, values} = decoderConfig;
+        closeDecoderConfig();
+        void runManualDecode(op, values);
+    });
+    $("#decoderConfig").addEventListener("keydown", ev => {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeDecoderConfig();
+        $("#decoderSearch").focus();
     });
     $("#runSelectedBtn").addEventListener("click", ev => {
         if (running) {

@@ -28,7 +28,7 @@
 </script>
 <title>CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
-<meta name="cipherflow-version" content="1.1.0.5">
+<meta name="cipherflow-version" content="1.1.0.6">
 <link rel="stylesheet" href="assets/simple.css">
 <noscript><style>.simple-shell{display:none !important}</style></noscript>
 </head>
@@ -154,6 +154,14 @@
             <p class="answer-error" id="answerError" role="alert" hidden></p>
             <button class="btn-secondary answer-retry" id="retryBtn" type="button" hidden>Retry</button>
             <div class="answer-warning" id="answerWarning" role="status" hidden></div>
+            <div class="encode-tools decoder-tools" id="decoderPanel">
+                <label class="sr-only" for="decoderSearch">Search decoders</label>
+                <input id="decoderSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Magic didnt find your cipher? Search here to use any cipher we have">
+                <div class="encode-head" id="decoderHead" hidden><span>Decoders</span><span id="decoderCount"></span></div>
+                <ul class="result-list encode-list" id="decoderList" aria-label="Decoders"></ul>
+                <p class="encode-empty" id="decoderEmpty" role="status" hidden></p>
+                <form class="decoder-config" id="decoderConfig" hidden></form>
+            </div>
             <div class="results-head" id="resultsHead"><span>Results</span><span id="resultCount"></span></div>
             <ol class="result-list" id="resultList"></ol>
             <p class="results-pending" id="resultsPending" role="status" hidden>Testing the library — rankings appear here as results arrive…</p>
@@ -165,7 +173,7 @@
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.5</span></p>
+            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.6</span></p>
             <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>

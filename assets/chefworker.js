@@ -50,6 +50,18 @@
         // sweep. Nothing extra is posted: the row hitches a ride on a message that was
         // being sent anyway.
         let carried = null;
+        // A symbol-fingerprint candidate asks for lookalike folding: NFKC makes the micro sign
+        // and Greek mu one character, and lowercasing makes capital thorn match þ. The probe
+        // has to bake the text the candidate was written for, not the raw spelling.
+        const foldInput = buffer => {
+            try {
+                const text = new TextDecoder("utf-8", {fatal: false}).decode(buffer)
+                    .normalize("NFKC").toLowerCase();
+                return new TextEncoder().encode(text).buffer;
+            } catch (err) {
+                return buffer;
+            }
+        };
         for (let i = 0; i < list.length; i++) {
             const candidate = list[i];
             // One message per candidate lets a timed-out sweep name the operation it was
@@ -58,14 +70,15 @@
             carried = null;
             const started = Date.now();
             try {
-                const res = await self.chef.bake(source.slice(0), [{op: candidate.op, args: candidate.args || []}], {returnType: "string"});
+                const candidateInput = candidate.fold ? foldInput(source) : source;
+                const res = await self.chef.bake(candidateInput.slice(0), [{op: candidate.op, args: candidate.args || []}], {returnType: "string"});
                 // A failed operation leaves the dish as the untouched input and sets
                 // res.error; reading that dish as output would invent a result. This is
                 // why every image extractor that refused a file used to appear as a
                 // Magic row: the probe scored the input image as if it were text.
                 const failure = res && res.error;
                 if (failure) {
-                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String(failure.displayStr || failure).slice(0, 200), ms: Date.now() - started});
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", fold: candidate.fold === true, ok: false, error: String(failure.displayStr || failure).slice(0, 200), ms: Date.now() - started});
                 } else {
                     // Score the raw value, not the presentation: image, archive and chart
                     // operations present themselves as markup, which would otherwise look
@@ -79,7 +92,7 @@
                     if (!text && res && typeof res.result === "string") text = res.result;
                     // The arguments come back with the result: a swept candidate is not always the
                     // operation's default, and the host needs the exact ones to bake the pick.
-                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: true, text: text.slice(0, MAGIC_RESULT_CHARS), length: text.length, kind: res && res.type, ms: Date.now() - started});
+                    results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", fold: candidate.fold === true, ok: true, text: text.slice(0, MAGIC_RESULT_CHARS), length: text.length, kind: res && res.type, ms: Date.now() - started});
                 }
             } catch (err) {
                 results.push({op: candidate.op, args: candidate.args || [], label: candidate.label || "", ok: false, error: String((err && err.message) || err).slice(0, 200), ms: Date.now() - started});

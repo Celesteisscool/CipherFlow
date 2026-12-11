@@ -17,7 +17,7 @@ import {testFixture} from "./browser-test.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const MANIFEST = path.join(ROOT, "dev/stego/fixtures/manifest.json");
-const BASE = (process.env.CIPHERFLOW_LIVE_BASE || "https://celesteisscool.github.io/CipherFlow").replace(/\/+$/, "");
+const BASE = (process.env.CIPHERFLOW_LIVE_BASE || "https://cipherflow.org").replace(/\/+$/, "");
 const CACHE_BUST = Date.now();
 const BOOT_TIMEOUT = 120_000;
 

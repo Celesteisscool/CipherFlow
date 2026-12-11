@@ -18,6 +18,15 @@ Source code: https://github.com/Celesteisscool/CipherFlow
 Bundled third-party code
 ------------------------
 
+SCOWL word lists
+  The common English word list embedded in dev/magic-core.js is derived from
+  SCOWL (Spell Checker Oriented Word Lists) 2020.12.07, the English 35 level
+  with the American and British spelling lists merged, filtered to plain
+  lowercase words of three letters or more. Copyright 2000-2018 by Kevin Atkinson
+  and the copyright holders named in LICENSES/SCOWL.txt, which carries the
+  permission notice and the notices of the source lists. Used and redistributed
+  under that permission.
+
 CyberChef 11.5.0
   Copyright GCHQ and the CyberChef contributors.
   Apache License 2.0. The engine, worker and operation modules under assets/

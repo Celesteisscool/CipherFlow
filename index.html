@@ -28,7 +28,7 @@
 </script>
 <title>CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
-<meta name="cipherflow-version" content="1.1.0.6">
+<meta name="cipherflow-version" content="1.1.0.7">
 <link rel="stylesheet" href="assets/simple.css">
 <noscript><style>.simple-shell{display:none !important}</style></noscript>
 </head>
@@ -173,10 +173,13 @@
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.6</span></p>
+            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.7</span></p>
             <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>
+    <button class="back-to-top" id="backToTop" type="button" title="Back to top" aria-label="Back to top" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
 </div>
 <script src="assets/magic-identify.js"></script>
 <script src="assets/magic-core.js"></script>

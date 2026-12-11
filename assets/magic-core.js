@@ -4988,6 +4988,8 @@
                                             // with a stray number can "read" by accident
         ["Decode text", -25],               // a generic text decoder reads almost anything, so its
                                             // rows sit at 0.75× until the text itself earns more
+        ["Strings", -75],                  // it prints a "Total found" line over any input, which
+                                            // the scorer reads as words; keep it at 0.25×
         ["ROT18", 2],                       // restores digits as well as letters; beats its ROT13 twin
         ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
         ["Parse UDP", MAGIC_REPORT_PRIOR],                  // a packet-field table, not a message

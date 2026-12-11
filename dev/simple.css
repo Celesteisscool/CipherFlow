@@ -1170,6 +1170,52 @@ body {
     color: var(--danger);
 }
 
+/* ---------------------------------------------------------------- back to top */
+.back-to-top {
+    position: fixed;
+    right: calc(22px + env(safe-area-inset-right, 0px));
+    bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+}
+
+.back-to-top:hover {
+    border-color: var(--accent);
+    background: var(--panel-2);
+    color: var(--accent);
+}
+
+.back-to-top svg {
+    width: 17px;
+    height: 17px;
+}
+
+.back-to-top:not([hidden]):not(.is-leaving) {
+    animation: pop-in 170ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+.back-to-top.is-leaving {
+    animation: pop-out 160ms cubic-bezier(0.4, 0, 0.7, 0.2) forwards;
+    pointer-events: none;
+}
+
+@media (max-width: 600px) {
+    .back-to-top {
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+}
+
 /* ---------------------------------------------------------------- footer */
 .simple-foot {
     display: flex;
@@ -1332,6 +1378,11 @@ body {
 @keyframes pop-in {
     from { opacity: 0; transform: translateY(-5px) scale(0.985); }
     to { opacity: 1; transform: none; }
+}
+
+@keyframes pop-out {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(-5px) scale(0.985); }
 }
 
 .simple-head {

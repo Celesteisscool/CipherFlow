@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.1.0.6">
+<meta name="cipherflow-version" content="1.1.0.7">
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4706,7 +4706,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.6">CipherFlow · v1.1.0.6</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.7">CipherFlow · v1.1.0.7</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -4997,7 +4997,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.1.0.6">CipherFlow v1.1.0.6</span>
+            <span class="settings-version" title="CipherFlow version 1.1.0.7">CipherFlow v1.1.0.7</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -10974,6 +10974,8 @@ globalThis.CipherFlowMagicIdentifier = {
                                             // with a stray number can "read" by accident
         ["Decode text", -25],               // a generic text decoder reads almost anything, so its
                                             // rows sit at 0.75× until the text itself earns more
+        ["Strings", -75],                  // it prints a "Total found" line over any input, which
+                                            // the scorer reads as words; keep it at 0.25×
         ["ROT18", 2],                       // restores digits as well as letters; beats its ROT13 twin
         ["JWT Decode", 12],                 // refuses anything that is not a JWT; its claims are data
         ["Parse UDP", MAGIC_REPORT_PRIOR],                  // a packet-field table, not a message

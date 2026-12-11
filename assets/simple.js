@@ -1921,6 +1921,50 @@ async function loadCatalogue() {
     }
 }
 
+function initBackToTop() {
+    const button = $("#backToTop");
+    if (!button) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const leaveMs = 160;
+    let ticking = false;
+    let hideTimer = 0;
+    const show = () => {
+        if (hideTimer) {
+            clearTimeout(hideTimer);
+            hideTimer = 0;
+        }
+        button.classList.remove("is-leaving");
+        button.hidden = false;
+    };
+    const hide = () => {
+        if (button.hidden || hideTimer) return;
+        if (reduce.matches) {
+            button.hidden = true;
+            return;
+        }
+        button.classList.add("is-leaving");
+        hideTimer = setTimeout(() => {
+            hideTimer = 0;
+            button.classList.remove("is-leaving");
+            button.hidden = true;
+        }, leaveMs);
+    };
+    const sync = () => {
+        ticking = false;
+        if (window.scrollY < Math.max(320, window.innerHeight * 0.7)) hide();
+        else show();
+    };
+    window.addEventListener("scroll", () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(sync);
+    }, {passive: true});
+    sync();
+    button.addEventListener("click", () => {
+        window.scrollTo({top: 0, behavior: reduce.matches ? "auto" : "smooth"});
+    });
+}
+
 function init() {
     const saved = restoreState();
     $("#simpleVersion").textContent = VERSION;
@@ -1948,6 +1992,7 @@ function init() {
             $("#simpleSettingsBtn").focus();
         }
     });
+    initBackToTop();
 
     for (const button of $$("[data-direction]")) {
         button.addEventListener("click", () => setDirection(button.dataset.direction));

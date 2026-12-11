@@ -868,6 +868,9 @@ const simpleHtml = `<!doctype html>
             <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>
+    <button class="back-to-top" id="backToTop" type="button" title="Back to top" aria-label="Back to top" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
 </div>
 <script src="assets/magic-identify.js"></script>
 <script src="assets/magic-core.js"></script>

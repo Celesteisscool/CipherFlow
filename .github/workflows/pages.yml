@@ -3,6 +3,12 @@ name: Deploy to GitHub Pages
 # The branch-based Pages builder stopped creating deployments for main, so the
 # site is published from this workflow instead: it uploads the repository root
 # (index.html + assets/) as the site artifact on every push to main.
+#
+# Upload and deploy run in separate jobs on purpose. Right after the upload
+# finalizes, the artifact listing can briefly come back empty, and deploy-pages
+# then fails with "No artifacts named github-pages". The job boundary gives the
+# artifact service time to settle, which is why the Pages docs require the
+# deploy job to list the build job under needs.
 
 on:
   push:
@@ -19,25 +25,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+
   deploy:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      - name: Upload the site
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: .
-
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

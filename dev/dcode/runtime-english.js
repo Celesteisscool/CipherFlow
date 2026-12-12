@@ -1,6 +1,6 @@
 /* English word evidence (shared runtime) ----------------------------------------
  * Decoders that must choose between unspaced readings need more than letter pairs:
- * "KRAMPUSSAYSRELAX" and a scramble can have the same vowel ratio. This compact
+ * A decoded phrase and a scramble can have the same vowel ratio. This compact
  * common-word lexicon lets a decoder count the words a reading actually hides. It is
  * the same vocabulary Magic uses for its dictionary evidence, copied here because
  * worker operation bodies cannot import from the host page. Keep the two in step when

@@ -4733,20 +4733,25 @@
     }
 
     /* A decoded phrase can arrive as one long run of letters: Triliteral's named tables have
-     * no space, so "KRAMPUSSAYSRELAX" is a correct decode but one unrecognizable token. Find
-     * the dictionary words hidden in the run and space them for scoring only — the raw text
-     * is still what the row previews and the node outputs. Two words covering at least 40% of
-     * the run is enough evidence to try; a lone accidental "THE" in a scramble is not. */
+     * no space, and a Polybius or Tap decode drops the separators it was given, so a correct
+     * decode can be a single unrecognizable token. Find the dictionary words hidden in the run
+     * and space them for scoring only — the raw text is still what the row previews and the
+     * node outputs. Two words covering at least 40% of the run is enough evidence to try; a
+     * lone accidental "THE" in a scramble is not. Eight letters is the shortest run that can
+     * still hold two ordinary words, and a run that short has to tile completely: one
+     * accidental dictionary word inside random letters must not turn a scramble into a
+     * reading. */
     function magicSpacedRun(text) {
         const run = String(text || "").trim();
-        if (!/^[A-Za-z]{12,80}$/.test(run)) return null;
+        if (!/^[A-Za-z]{8,80}$/.test(run)) return null;
         const lower = run.toLowerCase();
+        if (run.length < 12) return magicShortSpacedRun(run, lower);
         const chunks = [];
         let i = 0, words = 0, covered = 0;
         const knownAt = at => {
             for (let len = Math.min(10, lower.length - at); len >= 3; len--) {
-                // Require a real stem here: "USS" must not count as "us" plus a plural and
-                // cut a correct reading into KRAMP / USS / AYS / RELAX.
+                // Require a real stem here: a short fragment must not count as a word plus its
+                // plural and cut a correct reading apart.
                 if (magicKnownWord(lower.slice(at, at + len), 3)) return len;
             }
             return 0;
@@ -4761,12 +4766,34 @@
                 continue;
             }
             const start = i++;
-            // Collect the unknown letters up to the next known word, keeping a proper noun
-            // such as KRAMPUS in one piece ahead of the words that follow it.
+            // Collect the unknown letters up to the next known word, keeping a leading proper
+            // noun in one piece ahead of the words that follow it.
             while (i < lower.length && !knownAt(i)) i++;
             chunks.push(run.slice(start, i));
         }
         return words >= 2 && covered / run.length >= 0.4 ? chunks.join(" ") : null;
+    }
+
+    /* A short run has no room for a proper noun or a fragment, so every letter must belong to a
+     * known word. Longest-match greedy can also eat a letter that belongs to the next word,
+     * because the stem rule accepts forms that are not words on their own, so the split comes
+     * from a tiny exhaustive tiling instead: exact coverage first, then the fewest pieces. */
+    function magicShortSpacedRun(run, lower) {
+        const n = lower.length;
+        const best = new Array(n + 1).fill(null);
+        best[n] = {pieces: 0, split: []};
+        for (let at = n - 1; at >= 0; at--) {
+            for (let len = Math.min(10, n - at); len >= 3; len--) {
+                if (!magicKnownWord(lower.slice(at, at + len), 3)) continue;
+                const rest = best[at + len];
+                if (!rest) continue;
+                const pieces = rest.pieces + 1;
+                if (!best[at] || pieces < best[at].pieces) {
+                    best[at] = {pieces, split: [run.slice(at, at + len), ...rest.split]};
+                }
+            }
+        }
+        return best[0] && best[0].pieces >= 2 ? best[0].split.join(" ") : null;
     }
 
     /* Morse and some other encoders drop punctuation, so a contraction can arrive without its

@@ -1812,6 +1812,50 @@ select.control { padding-right: 4px; }
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 13%, transparent);
 }
+/* Magic's Key argument is a list: one field per key, each with the same small X used for
+ * join rows. A second key is what turns the keyed part of a sweep into one run per key. */
+.magic-key-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.magic-key-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.magic-key-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.magic-key-row .magic-key-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+}
+.magic-key-remove {
+    margin-left: 0;
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--muted);
+}
+.magic-key-remove svg {
+    width: 11px;
+    height: 11px;
+}
+.magic-key-remove:hover {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+    background: color-mix(in srgb, var(--danger) 8%, var(--panel-2));
+}
+.magic-key-add {
+    margin-top: 4px;
+    height: 24px;
+}
 /* A switch case: a small heading, then the value it matches and the value it hands on. Both
  * halves take a wire, so each one's port sits on the card's left edge like any other input.
  * The fields are mono so a cipher value reads the same here as it does on the wire. */
@@ -3264,6 +3308,76 @@ a.icon-button:hover { color: var(--ink); }
 .stat-dot.fail { background: var(--danger); }
 .stat-dot.probe { background: var(--accent); }
 .stat-dot.skip { background: var(--warn); }
+/* Pair check: a compact bench above the Magic list. The same list holds the inputs and
+ * the keys; each value is paired with every other value in both directions. The panel
+ * only takes vertical space while it is open, and its own list scrolls if a run is long. */
+.lab-pairs {
+    flex: 0 1 auto;
+    max-height: 54%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 19px 12px;
+    border-bottom: 1px solid var(--line);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+}
+.lab-pairs[hidden], .lab-pair-results[hidden], #labPairOpen[hidden] { display: none; }
+.lab-pairs-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.lab-pairs-copy { flex: 1; min-width: 190px; }
+.lab-pairs-title { color: var(--ink); font-size: 11px; font-weight: 680; }
+.lab-pairs-sub { margin-top: 2px; color: var(--faint); font-size: 9px; line-height: 1.45; }
+.lab-pairs-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lab-pair-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 7px; }
+.lab-pair-value { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+.lab-pair-letter {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin-top: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel-2);
+    color: var(--accent);
+    font-size: 8.5px;
+    font-weight: 800;
+}
+textarea.lab-pair-input {
+    min-height: 42px;
+    height: 42px;
+    max-height: 150px;
+    padding: 5px 7px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+}
+/* A real close control rather than a faint × character: the button is visible before
+ * hover, and the row's letter stays readable beside it. */
+.lab-pair-remove {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin-top: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel-2);
+    color: var(--muted);
+}
+.lab-pair-remove svg { width: 10px; height: 10px; stroke: currentColor; }
+.lab-pair-remove:hover {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+    background: var(--danger-soft);
+}
+.lab-pair-remove:disabled { opacity: .45; cursor: default; }
+.lab-pair-status { min-height: 12px; color: var(--faint); font-size: 9px; line-height: 1.45; }
+.lab-pair-results { display: flex; flex-direction: column; }
 .lab-list-wrap { flex: 1; min-height: 0; overflow: hidden; }
 .lab-list { height: 100%; overflow-y: auto; padding: 7px 12px 20px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .test-row { border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent); border-radius: 7px; }
@@ -3295,6 +3409,7 @@ a.icon-button:hover { color: var(--ink); }
 .test-kind { flex: 0 0 auto; color: var(--faint); font-size: 8px; border: 1px solid var(--line); border-radius: 3px; padding: 1px 4px; }
 .test-kind.kat { color: var(--success); border-color: color-mix(in srgb, var(--success) 32%, var(--line)); }
 .test-kind.probe { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+.test-kind.magic { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 34%, var(--line)); }
 .test-time { width: 45px; text-align: right; color: var(--faint); font-size: 8.5px; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .test-chevron { width: 13px; height: 13px; color: var(--faint); flex: 0 0 auto; transition: transform 130ms ease; }
 .test-row.open .test-chevron { transform: rotate(90deg); }
@@ -4881,10 +4996,116 @@ body {
 }
 
 .field > label,
-.field > .label {
+.field > .label,
+.field-head > label {
     color: var(--muted);
     font-size: 11px;
     font-weight: 600;
+}
+
+.field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+/* The swap control belongs to the key label, so it stays a quiet text-sized button rather
+ * than competing with Run. */
+.swap-btn {
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.swap-btn:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: var(--panel-2);
+    color: var(--ink);
+}
+
+.swap-btn:focus-visible {
+    border-color: var(--accent);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.swap-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.field-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.key-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.key-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.key-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.key-remove {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.key-remove svg {
+    width: 13px;
+    height: 13px;
+}
+
+.key-remove:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+    background: color-mix(in srgb, var(--danger) 8%, var(--panel-2));
+}
+
+.key-remove:focus-visible {
+    border-color: var(--accent);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.key-remove:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* The plus sits beside Swap and adds one more key row under the first. */
+.key-add {
+    font-size: 13px;
+    line-height: 1.15;
 }
 
 .field input {

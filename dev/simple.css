@@ -275,10 +275,116 @@ body {
 }
 
 .field > label,
-.field > .label {
+.field > .label,
+.field-head > label {
     color: var(--muted);
     font-size: 11px;
     font-weight: 600;
+}
+
+.field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+/* The swap control belongs to the key label, so it stays a quiet text-sized button rather
+ * than competing with Run. */
+.swap-btn {
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.swap-btn:hover:not(:disabled) {
+    border-color: var(--line-strong);
+    background: var(--panel-2);
+    color: var(--ink);
+}
+
+.swap-btn:focus-visible {
+    border-color: var(--accent);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.swap-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.field-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.key-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.key-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.key-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.key-remove {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.key-remove svg {
+    width: 13px;
+    height: 13px;
+}
+
+.key-remove:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+    background: color-mix(in srgb, var(--danger) 8%, var(--panel-2));
+}
+
+.key-remove:focus-visible {
+    border-color: var(--accent);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.key-remove:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* The plus sits beside Swap and adds one more key row under the first. */
+.key-add {
+    font-size: 13px;
+    line-height: 1.15;
 }
 
 .field input {

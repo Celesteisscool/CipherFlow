@@ -384,10 +384,11 @@ ${css}
             <div class="lab-title-wrap">
                 <div class="lab-kicker"><span id="labKickerIcon"></span> Verification lab</div>
                 <h2 class="lab-title">Every operation, checked</h2>
-                <p class="lab-sub">Known-answer vectors from CyberChef's own test suite where they exist, live probes through the engine everywhere else, and graph-wiring integration checks. Nothing leaves this page.</p>
+                <p class="lab-sub">Known-answer vectors from CyberChef's own test suite where they exist, live probes through the engine everywhere else, graph-wiring checks, and a Magic sweep with one row per cipher that has a text test vector. Nothing leaves this page.</p>
                 <div class="lab-tabs">
                     <button class="lab-tab on" data-labtab="ops">Operations</button>
                     <button class="lab-tab" data-labtab="wiring">Graph wiring</button>
+                    <button class="lab-tab" data-labtab="magic">Magic</button>
                 </div>
             </div>
             <button class="icon-button lab-close" id="labClose" title="Close"></button>
@@ -396,6 +397,7 @@ ${css}
             <button class="btn-primary" id="labRun">Run all checks</button>
             <button class="btn-secondary" id="labRunVisible" disabled>Run visible</button>
             <button class="btn-secondary" id="labRetry" disabled>Retry failures</button>
+            <button class="btn-secondary" id="labPairOpen" hidden>Pair check</button>
             <button class="btn-secondary" id="labStop" disabled>Stop</button>
             <button class="btn-secondary" id="labCopy">Copy report</button>
             <button class="btn-secondary" id="labClear" disabled>Clear</button>
@@ -409,6 +411,7 @@ ${css}
                 <option value="dcode">Recreated ops</option>
                 <option value="stego">Steganography</option>
                 <option value="probes">Live probes</option>
+                <option value="magic" hidden>Magic ciphers</option>
                 <option value="skip">Not auto-run</option>
             </select>
         </div>
@@ -426,7 +429,23 @@ ${css}
             </div>
         </div>
         <div class="lab-summary" id="labSummary"></div>
-        <div class="lab-list-wrap"><div class="lab-list" id="labList"></div></div>
+        <div class="lab-pairs" id="labPairs" hidden>
+            <div class="lab-pairs-head">
+                <div class="lab-pairs-copy">
+                    <div class="lab-pairs-title">Pair check</div>
+                    <div class="lab-pairs-sub">Every value is tried as the input, with every other value as the Magic key, in both directions. The same list is both the inputs and the keys. Use the × beside a value to remove it.</div>
+                </div>
+                <div class="lab-pairs-actions">
+                    <button class="btn-secondary" id="labPairAdd" type="button">Add value</button>
+                    <button class="btn-primary" id="labPairRun" type="button" disabled>Check pairs</button>
+                    <button class="btn-secondary" id="labPairClear" type="button" disabled>Clear results</button>
+                </div>
+            </div>
+            <div class="lab-pair-values" id="labPairValues"></div>
+            <div class="lab-pair-status" id="labPairStatus"></div>
+            <div class="lab-pair-results" id="labPairResults" hidden></div>
+        </div>
+        <div class="lab-list-wrap"><div class="lab-list" id="labList"></div><div class="lab-list" id="magicList" hidden></div></div>
         <div class="integration-wrap" id="integrationWrap" hidden></div>
     </div>
 </div>
@@ -505,7 +524,7 @@ ${css}
                 <summary><h3>Magic</h3></summary>
                 <p><b>Magic</b> lives in the <b>Graph</b> section of the node list (the wand icon). It is not a recipe: it finds the single operation that best explains the input, ranks the results, and sends the row you click downstream. Typed or computed text is swept by the cipher library — every Caesar shift, the Affine and Rail Fence key spaces, keyspace variants, and keyed ciphers when a Key is set. A text file adds the text steganography decoders; a binary file is swept only by the extractors that read its carrier, so the two kinds never mix.</p>
                 <p><b>How it decides.</b> Each result is scored on how much it reads like real output: printable characters, English letter frequencies, common letter pairs, dictionary words, word shape and sentence structure. For non-Latin text, Unicode script coherence, shape, structure and entropy are judged instead; no language label is added. Code and configuration need two independent signals, and JSON must carry real strings. File signatures, PEM envelopes, documents, URLs, email and IP addresses, and timestamps count as structure. A refusal, an operation's error, or a result with nothing visible in it is dropped, and analysis or chart reports are not findings. Rows carry a tier — <b>Confirmed</b>, <b>Likely</b>, <b>Possible</b> or <b>Runners-up</b> — and only Confirmed or Likely clears the warning. <b>Show top</b> is the number of rows the card lists, up to 100: the list is sorted strictly by score, and findings, runners-up and the next decodes fill the count. Every operation node is swept by default, including analysis, chart, generator, brute-force and slow operations; the toggles can still leave slow operations or encoders out. Encoders sit below the decodes, capped at 20; conversions named <b>To …</b> cap at 15.</p>
-                <p><b>Options and stopping.</b> <b>Search depth</b> is a 1–10 slider. 1 stops after the base pass; 2 adds the deep families only when the ranking is weak; 3–5 always add the ROT, encoding, transposition, Vigenère/Beaufort and Morse/Bacon/Tap families; 6–9 add operation-config sweeps for operations with at most 8, 16, 32 or 64 combinations; and 10 is exhaustive — every dropdown value and toggle of every eligible operation, with full combinations up to 256 and one-argument-at-a-time coverage above that. The seven options are <b>Show top</b>, <b>Scope</b> (all modules, only loaded modules or only the core set), <b>Include slow operations</b>, <b>Key</b>, <b>Include encoders</b>, <b>Search depth</b> and <b>Include stego</b>. The sweep has no total time cap: the card reports progress and ranks rows as they arrive, and the graph's <b>Run</b> button becomes <b>Stop</b> while it runs. Stopping keeps the rows found so far with a Stopped warning. Every operation node is probed by default, including analysis and chart operations and brute-force tables, except <b>Syntax highlighter</b>, <b>ROT47 Brute Force</b>, <b>Convert to NATO alphabet</b>, <b>To HTML Entity</b>, <b>Generate Lorem Ipsum</b>, <b>Numberwang</b>, <b>From UNIX Timestamp</b>, <b>Convert data units</b>, <b>CSV to JSON</b> and <b>DNS over HTTPS</b>. DNS over HTTPS needs a network lookup and can stall a sweep, so it is never probed. Operations whose output changes between runs — random generators, key generation, random salts or IVs, the clock, shuffles and the colour-palette randomiser — are never probed, and neither is any checksum operation. Turn <b>Include slow operations</b> off to leave the slow and network operations out.</p>
+                <p><b>Options and stopping.</b> <b>Search depth</b> is a 1–10 slider. 1 stops after the base pass; 2 adds the deep families only when the ranking is weak; 3–5 always add the ROT, encoding, transposition, Vigenère/Beaufort and Morse/Bacon/Tap families; 6–9 add operation-config sweeps for operations with at most 8, 16, 32 or 64 combinations; and 10 is exhaustive — every dropdown value and toggle of every eligible operation, with full combinations up to 256 and one-argument-at-a-time coverage above that. The seven options are <b>Show top</b>, <b>Scope</b> (all modules, only loaded modules or only the core set), <b>Include slow operations</b>, <b>Key</b>, <b>Include encoders</b>, <b>Search depth</b> and <b>Include stego</b>. The sweep has no total time cap: the card reports progress and ranks rows as they arrive, and the graph's <b>Run</b> button becomes <b>Stop</b> while it runs. Stopping keeps the rows found so far with a Stopped warning. Every operation node is probed by default, including analysis and chart operations and brute-force tables, except <b>Syntax highlighter</b>, <b>ROT47 Brute Force</b>, <b>Convert to NATO alphabet</b>, <b>To HTML Entity</b>, <b>Generate Lorem Ipsum</b>, <b>Numberwang</b>, <b>From UNIX Timestamp</b>, <b>Convert data units</b>, <b>CSV to JSON</b>, <b>Automated Validation Test Op</b>, <b>Bombe</b>, <b>Multiple Bombe</b>, <b>Colossus</b>, <b>Raw Inflate</b> and <b>DNS over HTTPS</b>. Raw Inflate has no header or checksum and can inflate arbitrary text into an unbounded buffer, and DNS over HTTPS needs a network lookup that can stall a sweep, so neither is ever probed. Operations whose output changes between runs — random generators, key generation, random salts or IVs, the clock, shuffles and the colour-palette randomiser — are never probed, and neither is any checksum operation. Turn <b>Include slow operations</b> off to leave the slow and network operations out.</p>
             </details>
             <details class="help-section">
                 <summary><h3>Steganalysis, all local</h3></summary>
@@ -774,9 +793,20 @@ const simpleHtml = `<!doctype html>
                 <textarea id="simpleText" rows="8" spellcheck="false" placeholder="Paste ciphertext, encoded text, or anything you want Magic to explain…"></textarea>
                 <div class="simple-meta"><span id="byteCount">0 bytes</span><span id="byteWarn" class="warn" hidden>Only the first 4,000 bytes are swept.</span></div>
                 <div class="field">
-                    <label for="textKey">Key (optional)</label>
-                    <input id="textKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
-                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                    <div class="field-head">
+                        <label for="textKey">Key (optional)</label>
+                        <span class="field-tools">
+                            <button class="swap-btn" id="swapTextKey" type="button" aria-label="Swap the text and the key" title="Swap the text box and this key">Swap</button>
+                            <button class="swap-btn key-add" id="addTextKey" type="button" aria-label="Add another key" title="Add another key">+</button>
+                        </span>
+                    </div>
+                    <div class="key-list" id="textKeyList">
+                        <div class="key-row">
+                            <input id="textKey" data-text-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                            <button class="key-remove" data-key-remove type="button" title="Remove this key" aria-label="Remove this key"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        </div>
+                    </div>
+                    <p class="hint">Used by keyed ciphers and password-protected steganography. A second key re-runs only the keyed ciphers, once with each key.</p>
                 </div>
                 <div class="field" id="depthField">
                     <span class="label" id="depthLabel">Search depth</span>

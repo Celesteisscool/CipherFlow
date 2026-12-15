@@ -20,6 +20,16 @@ const TESTPLAN = JSON.parse(fs.readFileSync(new URL("./testplan.json", import.me
 const CC_TESTS = JSON.parse(fs.readFileSync(new URL("./cc-tests.json", import.meta.url), "utf8"));
 const OUT = new URL("../assets/magic-corpus.json", import.meta.url);
 const SAMPLE = "Attack at dawn. Meet me by the old bridge.";
+// Sentence samples for the cipher coverage rows. They are letters and spaces so the code
+// tables and keyboard ciphers can carry a real message, not their own alphabet or name.
+const COVERAGE_SAMPLES = [
+    "ATTACKATDAWNMEETMEBYTHEOLDBRIDGE",
+    "ATTACK AT DAWN AND WAIT FOR THE SIGNAL",
+    "ATTACK AT DAWN. MEET ME BY THE OLD BRIDGE.",
+    "HELLO WORLD",
+    "HELLO",
+    "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG"
+];
 // Every keyspace case is critical (it is the only case for its arguments), so the pool is
 // kept whole instead of sampled: dropping one would leave that keyspace unmeasured.
 const TARGETS = {cc: 80, dcode: 90, roundtrip: 30, keyspace: 60};
@@ -35,6 +45,11 @@ const warnings = [];
 const warn = message => warnings.push(message);
 const cases = [];
 const seen = new Set();
+// Every eligible case, before the corpus sample: the Magic tab turns this into one
+// check per cipher operation, so a family the 120-case benchmark samples lightly is
+// still represented by its own row.
+const coverage = [];
+const coverageSeen = new Set();
 
 function slug(value) {
     return String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "case";
@@ -48,7 +63,7 @@ function looksText(value, max) {
 // variant sweeps, so such a case can never be found by the feature under test. The same is
 // true of tests whose expected output is an error message or a result shorter than Magic's
 // eight-character floor. Those are filtered here rather than counted as failures.
-const ANSWER_ERROR = /^(?:invalid|incorrect|error|failed|cannot|can't|could not|unable|no valid|no key|not a valid|key should|must be|unsupported|malformed|unknown|expected|the key|the value|the values|offset|the input|the output|the data|the file)\b|\binvalid character\b|\bmust consist\b|\bcould not be decoded\b|\bis not a valid\b|\bhas to be\b/i;
+const ANSWER_ERROR = /^(?:invalid|incorrect|error|failed|cannot|can't|could not|unable|no valid|no key|not a valid|key should|must be|unsupported|malformed|unknown|expected|the key|the value|the values|offset|the input|the output|the data|the file)\b|\binvalid character\b|\bis not a [a-z0-9-]+ character\b|\bmust consist\b|\bcould not be decoded\b|\bis not a valid\b|\bhas to be\b/i;
 function looksLikeAnswer(value) {
     if (!looksText(value, 1200)) return false;
     const trimmed = String(value).trim();
@@ -70,29 +85,54 @@ const sameArgs = (a, b) => JSON.stringify(stableArgs(a || [])) === JSON.stringif
 // their own operation tests already cover them. Keyspace cases are purpose-built targets
 // and stay regardless of their family label.
 const SELECTED_FAMILIES = new Set(["rot", "encoding", "transposition", "polyalphabetic", "morse", "bacon", "tap", "document"]);
+// These are decoders, but they are not ciphers and their outputs are utilities, email
+// headers or analysis reports rather than a message Magic can rank. The cipher list leaves
+// them out instead of counting their non-message output as a failed identification.
+const COVERAGE_EXCLUDE = new Set([
+    "Defang IP Addresses",
+    "MIME Decoding",
+    "From Case Insensitive Regex",
+    "MIC Yellow Dots Decode"
+]);
 const DEEP_OPS = new Set([
     "Affine Cipher Decode", "Rail Fence Cipher Decode", "ROT13", "ROT47", "ROT8000", "ROT18",
     "From Base64", "From Base32", "From Base85", "From Base58", "From Base62",
     "From Morse Code", "Morse Decode", "UnMorse Decode",
     "Bacon Cipher Decode", "Tap Code Decode"
 ]);
+function addCoverageCase(item) {
+    if (!item.op || !OPS[item.op] || COVERAGE_EXCLUDE.has(item.op)) return false;
+    if (!looksText(item.input, 4000) || !looksText(item.expect, 1200)) return false;
+    if (item.input === item.expect || !/[A-Za-z]/.test(item.expect)) return false;
+    const entry = {
+        id: item.id || slug(`${item.source}-${item.op}-${coverage.length}`),
+        name: item.name || item.id || item.op,
+        family: item.family || familyFor(item.op),
+        source: item.source,
+        input: item.input,
+        expect: item.expect,
+        op: item.op,
+        args: item.args || [],
+        critical: Boolean(item.critical),
+        coverageRank: Number.isFinite(item.coverageRank) ? item.coverageRank : undefined
+    };
+    const coverageKey = entry.op + "\u0000" + entry.input + "\u0000" + entry.expect;
+    if (coverageSeen.has(coverageKey)) return false;
+    coverageSeen.add(coverageKey);
+    coverage.push(entry);
+    return true;
+}
 function addCase(item, force = false) {
+    if (!item.op || COVERAGE_EXCLUDE.has(item.op)) return false;
     if (!looksText(item.input, 4000) || !looksLikeAnswer(item.expect)) return false;
-    if (!item.op || !OPS[item.op]) return false;
+    if (!OPS[item.op]) return false;
     // An operation that hands its input back unchanged is not a decode at all.
     if (item.input === item.expect) return false;
     const family = item.family || familyFor(item.op);
-    if (item.source !== "keyspace" && !SELECTED_FAMILIES.has(family)) return false;
     const args = item.args || [];
     if (item.source !== "keyspace" && args.length
         && !sameArgs(args, OPS[item.op].defaults || []) && !DEEP_OPS.has(item.op)) return false;
-    const key = item.input + "\u0000" + item.expect;
-    // A keyspace case is the only case for its arguments and is marked critical, so it may
-    // claim a pair an earlier source already holds: the selection step prefers it and drops
-    // the duplicate, instead of losing the keyspace case before it can be sampled.
-    if (!force && seen.has(key)) return false;
-    seen.add(key);
-    cases.push({
+    const entry = {
         id: item.id || slug(`${item.source}-${item.op}-${cases.length}`),
         name: item.name || item.id || item.op,
         family: item.family || familyFor(item.op),
@@ -102,7 +142,21 @@ function addCase(item, force = false) {
         op: item.op,
         args: item.args || [],
         critical: Boolean(item.critical)
-    });
+    };
+    // The sampled benchmark keeps its own family filter; the coverage list keeps every
+    // accepted case so one cipher cannot disappear because the sample skipped it.
+    if (item.source === "keyspace" || SELECTED_FAMILIES.has(family)) {
+        const key = item.input + "\u0000" + item.expect;
+        // A keyspace case is the only case for its arguments and is marked critical, so it
+        // may claim a pair an earlier source already holds: the selection step prefers it
+        // and drops the duplicate, instead of losing the keyspace case before it can be
+        // sampled.
+        if (force || !seen.has(key)) {
+            seen.add(key);
+            cases.push(entry);
+        }
+    }
+    addCoverageCase(entry);
     return true;
 }
 
@@ -211,6 +265,34 @@ for (const pair of allPairs()) {
     } catch (err) {
         warn(`dcode pair ${pair.id} threw: ${err.message}`);
         continue;
+    }
+    // The pair's own sample is sometimes only an alphabet or the cipher's name. A sentence
+    // roundtrip gives the ranking a real message to find and is the case the tab prefers.
+    // The samples are tried in the pairs' own argument configuration; a pair that cannot
+    // encode a phrase simply contributes none of these.
+    // Magic runs each operation with its defaults (plus the key and the finite deep
+    // keyspaces). A message generated with a different table, separator or layout cannot
+    // be reproduced by that sweep, so it is not a fair cipher row.
+    const sampleArgs = dcodeArgs(dcodeSpecs.get(pair.decode), pair.args);
+    if (!sameArgs(sampleArgs, OPS[pair.decode]?.defaults || [])) continue;
+    for (let sampleIndex = 0; sampleIndex < COVERAGE_SAMPLES.length; sampleIndex++) {
+        const sample = COVERAGE_SAMPLES[sampleIndex];
+        try {
+            const encodedSample = dcodeCall(pair.encode, sample, pair.args);
+            const decodedSample = dcodeCall(pair.decode, encodedSample, pair.args);
+            if (decodedSample !== sample) continue;
+            addCoverageCase({
+                id: `dcode-pair-message-${slug(pair.id)}-${slug(sample)}`,
+                name: `${pair.encode} → ${pair.decode}: ${sample}`,
+                family: familyFor(pair.decode),
+                source: "coverage",
+                input: encodedSample,
+                expect: sample,
+                op: pair.decode,
+                args: sampleArgs,
+                coverageRank: sampleIndex
+            });
+        } catch { /* this phrase is outside the pair's alphabet */ }
     }
     if (pair.expected && decoded !== pair.expected) {
         warn(`dcode pair ${pair.id} decoded to a different value than its expected output`);
@@ -467,6 +549,41 @@ const selected = [
     ...pickEven(bySource("dcode"), TARGETS.dcode),
     ...pickEven(bySource("roundtrip"), TARGETS.roundtrip)
 ];
+
+/* One representative case per cipher operation, for the Magic tab. The benchmark samples
+ * families so one run stays under half an hour; the tab is the complete list, so every
+ * operation the corpus can produce a text vector for appears once. */
+function cipherCaseScore(item) {
+    const words = (String(item.expect).match(/[A-Za-z][A-Za-z'’-]{2,}/g) || []).length;
+    const defaults = OPS[item.op]?.defaults || [];
+    return (item.critical ? 12 : 0) +
+        (sameArgs(item.args || [], defaults) ? 4 : 0) +
+        (item.source === "keyspace" ? 2 : 0) +
+        (Number.isFinite(item.coverageRank) ? 10 - item.coverageRank : 0) +
+        Math.min(6, words) +
+        (/\s/.test(String(item.expect).trim()) ? 1 : 0) -
+        Math.max(0, String(item.input).length - 1200) / 1000;
+}
+const cipherGroups = new Map();
+for (const item of coverage) {
+    const list = cipherGroups.get(item.op) || [];
+    list.push(item);
+    cipherGroups.set(item.op, list);
+}
+const ciphers = [];
+for (const [op, list] of cipherGroups) {
+    list.sort((a, b) => cipherCaseScore(b) - cipherCaseScore(a) ||
+        String(a.input).length - String(b.input).length ||
+        String(a.id).localeCompare(String(b.id)));
+    const pick = list[0];
+    ciphers.push({
+        ...pick,
+        // A base64 or JWT reads on the shallow pass, so Auto stays there. The classical
+        // ciphers need the deep families; the benchmark already proves depth 5 finds them.
+        depth: pick.family === "encoding" || pick.family === "document" ? 2 : 5
+    });
+}
+ciphers.sort((a, b) => a.family.localeCompare(b.family) || a.op.localeCompare(b.op));
 const final = [];
 const finalSeen = new Set();
 for (const item of selected) {
@@ -480,10 +597,11 @@ final.sort((a, b) => (b.critical ? 1 : 0) - (a.critical ? 1 : 0) ||
 
 fs.mkdirSync(new URL("../assets/", import.meta.url), {recursive: true});
 fs.writeFileSync(OUT, JSON.stringify({
-    version: 1,
+    version: 2,
     generated: new Date().toISOString(),
     sample: SAMPLE,
-    cases: final
+    cases: final,
+    ciphers
 }, null, 2) + "\n");
 
 const countBy = key => final.reduce((map, item) => {
@@ -491,6 +609,7 @@ const countBy = key => final.reduce((map, item) => {
     return map;
 }, {});
 console.log(`wrote ${final.length} cases to assets/magic-corpus.json`);
+console.log(`  ciphers: ${ciphers.length} operations across ${new Set(ciphers.map(item => item.family)).size} families`);
 console.log(`  sources: ${JSON.stringify(countBy("source"))}`);
 console.log(`  families: ${JSON.stringify(countBy("family"))}`);
 console.log(`  keyspace critical: ${final.filter(item => item.critical).length}`);

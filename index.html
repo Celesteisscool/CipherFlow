@@ -28,7 +28,7 @@
 </script>
 <title>CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
-<meta name="cipherflow-version" content="1.1.0.8">
+<meta name="cipherflow-version" content="1.1.0.9">
 <link rel="stylesheet" href="assets/simple.css">
 <noscript><style>.simple-shell{display:none !important}</style></noscript>
 </head>
@@ -83,9 +83,20 @@
                 <textarea id="simpleText" rows="8" spellcheck="false" placeholder="Paste ciphertext, encoded text, or anything you want Magic to explain…"></textarea>
                 <div class="simple-meta"><span id="byteCount">0 bytes</span><span id="byteWarn" class="warn" hidden>Only the first 4,000 bytes are swept.</span></div>
                 <div class="field">
-                    <label for="textKey">Key (optional)</label>
-                    <input id="textKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
-                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                    <div class="field-head">
+                        <label for="textKey">Key (optional)</label>
+                        <span class="field-tools">
+                            <button class="swap-btn" id="swapTextKey" type="button" aria-label="Swap the text and the key" title="Swap the text box and this key">Swap</button>
+                            <button class="swap-btn key-add" id="addTextKey" type="button" aria-label="Add another key" title="Add another key">+</button>
+                        </span>
+                    </div>
+                    <div class="key-list" id="textKeyList">
+                        <div class="key-row">
+                            <input id="textKey" data-text-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                            <button class="key-remove" data-key-remove type="button" title="Remove this key" aria-label="Remove this key"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+                        </div>
+                    </div>
+                    <p class="hint">Used by keyed ciphers and password-protected steganography. A second key re-runs only the keyed ciphers, once with each key.</p>
                 </div>
                 <div class="field" id="depthField">
                     <span class="label" id="depthLabel">Search depth</span>
@@ -173,7 +184,7 @@
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.8</span></p>
+            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.9</span></p>
             <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>

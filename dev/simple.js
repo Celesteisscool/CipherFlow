@@ -224,7 +224,10 @@ function updateRunState() {
 function setRunningChrome(on) {
     running = on;
     $("#simpleText").disabled = on;
-    $("#textKey").disabled = on;
+    for (const input of $$("#textKeyList [data-text-key]")) input.disabled = on;
+    for (const button of $$("#textKeyList [data-key-remove]")) button.disabled = on;
+    $("#swapTextKey").disabled = on;
+    $("#addTextKey").disabled = on;
     $("#filesKey").disabled = on;
     $("#fileInput").disabled = on;
     $("#dropZone").disabled = on;
@@ -1290,18 +1293,20 @@ function markDepthStale() {
 }
 
 /* ---------------------------------------------------------------- persistence */
-// Only the inputs a reload can reproduce are stored: the text, the two keys, the
-// direction and the depth. File bytes, names, answers and rows never are.
+// Only the inputs a reload can reproduce are stored: the text, its keys (the file key
+// too), the direction and the depth. File bytes, names, answers and rows never are.
 function saveState() {
     clearTimeout(saveTimer);
     saveTimer = 0;
     const text = $("#simpleText");
     if (!text) return;
+    const keys = textKeys();
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
             version: 1,
             text: text.value,
-            textKey: $("#textKey").value,
+            textKey: keys[0] || "",
+            textKeys: keys,
             filesKey: $("#filesKey").value,
             direction,
             depth
@@ -1471,6 +1476,8 @@ function restoreState() {
         return {
             text: typeof saved.text === "string" ? saved.text : "",
             textKey: typeof saved.textKey === "string" ? saved.textKey : "",
+            textKeys: (Array.isArray(saved.textKeys) ? saved.textKeys : [saved.textKey])
+                .filter(key => typeof key === "string"),
             filesKey: typeof saved.filesKey === "string" ? saved.filesKey : "",
             direction: saved.direction === "encode" ? "encode" : "decode",
             depth: saved.depth === "thorough" ? "thorough" : "quick"
@@ -1564,6 +1571,56 @@ function applySweep(result, sweep) {
     if (result === current) renderResult();
 }
 
+// Every key typed under the text box, in order, trimmed and without blanks or repeats. The
+// first is the single key the encode direction and the manual decoders still use.
+function textKeys() {
+    const out = [];
+    for (const input of $$("#textKeyList [data-text-key]")) {
+        const key = input.value.trim();
+        if (key && !out.includes(key)) out.push(key);
+    }
+    return out;
+}
+
+const KEY_REMOVE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+function addTextKey(value = "") {
+    const row = document.createElement("div");
+    row.className = "key-row";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.dataset.textKey = "";
+    input.placeholder = "Another key (optional)";
+    input.setAttribute("aria-label", "Additional key");
+    input.value = value;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "key-remove";
+    remove.dataset.keyRemove = "";
+    remove.title = "Remove this key";
+    remove.setAttribute("aria-label", "Remove this key");
+    remove.innerHTML = KEY_REMOVE_ICON;
+    row.append(input, remove);
+    $("#textKeyList").append(row);
+    return input;
+}
+
+// Any key row can go, but the page still needs one primary box for Swap and the manual
+// decoders. The first remaining row takes the id, and removing the last row leaves an empty
+// one behind, so the control never disappears.
+function ensureTextKey() {
+    let first = $("#textKeyList [data-text-key]");
+    if (!first) first = addTextKey();
+    const current = $("#textKey");
+    if (current && current !== first) current.removeAttribute("id");
+    first.id = "textKey";
+    first.removeAttribute("aria-label");
+    first.placeholder = "Passphrase, password or key";
+    return first;
+}
+
 function textItem() {
     const bytes = encoder.encode($("#simpleText").value).slice(0, SWEEP_BYTES);
     return {
@@ -1571,7 +1628,7 @@ function textItem() {
         bytes,
         inputText: decoder.decode(bytes),
         fileInput: false,
-        key: $("#textKey").value,
+        key: textKeys(),
         entry: null,
         result: null
     };
@@ -2009,8 +2066,37 @@ function init() {
         markTextInputStale();
         scheduleSave();
     });
-    $("#textKey").addEventListener("input", () => {
+    $("#textKeyList").addEventListener("input", ev => {
+        if (!ev.target.matches("[data-text-key]")) return;
         markTextKeyStale();
+        scheduleSave();
+    });
+    $("#addTextKey").addEventListener("click", () => {
+        addTextKey().focus();
+        scheduleSave();
+    });
+    // Every key row has an X. Removing the primary row promotes the next key; removing the
+    // last row leaves one empty box so the control itself is never gone.
+    $("#textKeyList").addEventListener("click", ev => {
+        const button = ev.target.closest("[data-key-remove]");
+        if (!button || running) return;
+        button.closest(".key-row")?.remove();
+        ensureTextKey();
+        markTextKeyStale();
+        scheduleSave();
+    });
+    // A ciphertext pasted into the key box, or the key pasted into the text box, is one click
+    // from where it belongs; the byte count, the stale marks and the saved state follow it.
+    $("#swapTextKey").addEventListener("click", () => {
+        const text = $("#simpleText");
+        const key = $("#textKey");
+        const previous = text.value;
+        text.value = key.value;
+        key.value = previous;
+        updateTextMeta();
+        growText();
+        updateRunState();
+        markTextInputStale();
         scheduleSave();
     });
     $("#filesKey").addEventListener("input", () => {
@@ -2019,7 +2105,9 @@ function init() {
     });
     if (saved) {
         text.value = saved.text;
-        $("#textKey").value = saved.textKey;
+        const keys = saved.textKeys.length ? saved.textKeys : [saved.textKey];
+        $("#textKey").value = keys[0] || "";
+        for (const key of keys.slice(1)) addTextKey(key);
         $("#filesKey").value = saved.filesKey;
     }
     growText();

@@ -554,12 +554,7 @@
         "Bcrypt", "Bcrypt compare", "Scrypt", "Argon2", "RSA Sign", "RSA Verify",
         "Bombe", "Colossus", "Multiple Bombe", "Optical Character Recognition",
         "Yara Rules", "Detect File Type", "Extract Files", "Scan for Embedded Files",
-        "Magic",
-        // A raw deflate stream has no header or checksum, so arbitrary text can inflate into an
-        // unbounded buffer. On the 24-byte hex input this one never returned inside the probe's
-        // 120 s budget and cost a sweep 331 of its 666 candidates; a decoder that can consume the
-        // whole sweep is not safe to offer as a guess.
-        "Raw Inflate"
+        "Magic"
     ]);
 
     // Catalogue entries that are useful as nodes but never as Magic rows: Syntax highlighter
@@ -571,6 +566,11 @@
     // DNS over HTTPS is also in MAGIC_SKIP, but this is the list that keeps Include slow
     // operations from bringing it back.
     const MAGIC_SWEEP_EXCLUDE = new Set([
+        // A raw deflate stream has no header or checksum, so arbitrary text can inflate into an
+        // unbounded buffer. On the 24-byte hex input this one never returned inside the probe's
+        // 120 s budget and cost a sweep 331 of its 666 candidates; a decoder that can consume the
+        // whole sweep is not safe to offer as a guess, even with Include slow operations on.
+        "Raw Inflate",
         "Syntax highlighter",
         "ROT47 Brute Force",
         "Convert to NATO alphabet",
@@ -580,6 +580,16 @@
         "From UNIX Timestamp",
         "Convert data units",
         "CSV to JSON",
+        // CyberChef's own parameter-validation fixture. Its success path prints the argument
+        // table and its failure path prints "Non Empty Toggle String cannot be empty"; neither
+        // is ever a decode, and the failure line reads like prose to the scorer.
+        "Automated Validation Test Op",
+        // The Bombe family needs a crib, rotor wiring and a plugboard that Magic has no fields
+        // for. Its default run only returns validation text ("Crib cannot be empty", "Rotor
+        // wiring must be 26 unique upper-case letters"), which the scorer can mistake for prose.
+        "Bombe",
+        "Multiple Bombe",
+        "Colossus",
         "DNS over HTTPS"
     ]);
 
@@ -4740,9 +4750,15 @@
      * lone accidental "THE" in a scramble is not. Eight letters is the shortest run that can
      * still hold two ordinary words, and a run that short has to tile completely: one
      * accidental dictionary word inside random letters must not turn a scramble into a
-     * reading. */
+     * reading. Longer runs need 60% coverage: two short words in a 12-letter scramble used to
+     * clear the old 40% bar and outrank a real decode. */
     function magicSpacedRun(text) {
-        const run = String(text || "").trim();
+        let run = String(text || "").trim();
+        // A block decode pads its tail with one repeated letter: Bacon's case translation writes
+        // an A for every non-letter in the cover, so a correct message can arrive with a long
+        // run of A's attached. Padding is not part of the message and must not count against
+        // the tiling coverage. A real word almost never ends in four of the same letter.
+        run = run.replace(/([A-Za-z])\1{3,}$/, "");
         if (!/^[A-Za-z]{8,80}$/.test(run)) return null;
         const lower = run.toLowerCase();
         if (run.length < 12) return magicShortSpacedRun(run, lower);
@@ -4771,7 +4787,7 @@
             while (i < lower.length && !knownAt(i)) i++;
             chunks.push(run.slice(start, i));
         }
-        return words >= 2 && covered / run.length >= 0.4 ? chunks.join(" ") : null;
+        return words >= 2 && covered / run.length >= 0.6 ? chunks.join(" ") : null;
     }
 
     /* A short run has no room for a proper noun or a fragment, so every letter must belong to a
@@ -4799,6 +4815,16 @@
     /* Morse and some other encoders drop punctuation, so a contraction can arrive without its
      * apostrophe ("youre"). These are the forms a reader still recognizes; ambiguous spellings
      * that are already dictionary words ("well", "were", "wed") are left to the dictionary. */
+    /* Puzzle plaintexts often name the cipher itself ("GRONSFELD", "DCODE MORSE"). Those
+     * names are not in SCOWL, so without this set a correct decode of a cipher name is treated
+     * as a scramble and loses to a wrong row that happens to tile into short English words. */
+    const MAGIC_CIPHER_WORDS = new Set([
+        "dcode", "morse", "gronsfeld", "vigenere", "caesar", "atbash", "bacon",
+        "polybius", "playfair", "bifid", "trifid", "enigma", "scytale", "columnar",
+        "railfence", "affine", "beaufort", "porta", "hill", "a1z26", "adfgvx", "adfgx",
+        "trithemius", "rot13", "rot47", "rot18"
+    ]);
+
     const MAGIC_CONTRACTIONS = new Map(Object.entries({
         youre: "you", youve: "you", youll: "you", youd: "you",
         theyre: "they", theyve: "they", theyll: "they", theyd: "they",
@@ -4836,6 +4862,7 @@
         if (bare === "a" || bare === "i") return true;
         if (bare) forms.push(bare);
         const knownForm = form => {
+            if (MAGIC_CIPHER_WORDS.has(form)) return true;
             if (MAGIC_COMMON_WORDS.has(form)) return true;
             const stems = [
                 form.replace(/ies$/, "y"),
@@ -4935,11 +4962,19 @@
 
     // Warnings and instructions that operations print instead of data. They are full English
     // sentences, so the statistics alone would rank them highly.
-    const MAGIC_MESSAGE_START = /^(error|sorry|invalid|unknown|cannot|can't|could not|couldn't|unable|failed|malformed|unsupported|no valid|no matches|nothing|you can only|you need|you must|must supply|please|enter |insert |try |unexpected|this operation|incorrect|expected|not |requires?|missing|input|output|the input|the output|the key|the values|key should|incorrect hash|the data|the file)\b/i;
+    // Only openings that are unambiguously a tool's complaint. Ordinary prose opens with
+    // "Please", "Not", "The input" or "Missing" often enough that treating those as a
+    // warning rejected real decodes (a base64 sentence saying "do not be late", a Bifid
+    // message beginning "Please deliver…"). The narrower refusal test below handles the
+    // short, punctuation-free forms those words usually take.
+    const MAGIC_MESSAGE_START = /^(error|exception|invalid|unsupported|malformed|cannot|can't|could not|couldn't|unable|failed|no valid|no matches|you can only|you need|you must|must supply|this operation|incorrect hash|key should)\b/i;
     // Phrasing that is only ever an operation talking, so it is rejected at any length — a unit
     // list can run to a thousand characters of perfectly good English and still be a complaint.
-    const MAGIC_MESSAGE_ANY = /\b(one of the following|must be one of|is not a valid|not a valid|does not appear to be|must in the format|invalid key length|invalid nonce length|no key (entered|provided)|exceeds the maximum|must be at least|must be at most|must be less than|is not supported|could not be decoded|cannot be decoded|failed to decode)\b/i;
-    const MAGIC_MESSAGE_PHRASE = /\b(does not|doesn't|do not|is not in|is not a\b|is not an\b|are not|was not|must be|must in\b|must contain|must match|appear to be|appears to be|not a valid|is not valid|not enough|need at least|need \d+ (bytes|bits|characters|arguments?)|could not|cannot|can't|unable to|failed to|must supply|must use|each row|out of range|too small|too large|please (enter|provide|specify|supply)|is required|are required|is unsupported|not supported|no match|no key|no input|no data|no valid|invalid|unsupported|malformed|truncated|overflow|underflow|ambiguous|not found|unknown|missing|unexpected|0 bytes|\d+ bytes long)\b/i;
+    const MAGIC_MESSAGE_ANY = /\b(one of the following|must be one of|is not a valid|not a valid|does not appear to be|must in the format|invalid key length|invalid nonce length|no key (entered|provided)|exceeds the maximum|must be at least|must be at most|must be less than|is not supported|could not be decoded|cannot be decoded|failed to decode|cannot appear in (?:the )?alphabet|not in (?:the )?encoding scheme)\b/i;
+    // The phrases a validation failure uses and a sentence almost never does. Bare "do not",
+    // "is not", "missing", "invalid" and "unknown" are ordinary English and must not be
+    // here: they were rejecting whole decoded messages before a word of prose could be read.
+    const MAGIC_MESSAGE_PHRASE = /\b(one of the following|must be one of|is not a valid|not a valid|does not appear to be|must in the format|invalid (?:key|nonce|iv|salt|length|character|byte|hex|base64)|no key (?:entered|provided)|exceeds the maximum|must be (?:at least|at most|less than|greater than|a multiple of|exactly|specified|supplied|present)|must contain only|must match (?:the|this|that)\b|must supply|must use|each row|out of range|please (?:enter|provide|specify|supply)|is unsupported|not supported|could not be decoded|cannot be decoded|failed to decode|need at least|need \d+ (?:bytes|bits|characters|arguments?)|0 bytes|\d+ bytes long|(?:the )?(?:values?|keys?|arguments?|parameters?|inputs?|outputs?) must be (?:numbers?|numeric|integers?|a number|an integer|specified|supplied|present|unique|valid)|cannot be empty)\b/i;
 
     // A labelled record ("Date: …", "Path name: …", "Textual representation: …") is a
     // parser's report about the input, not a message behind it.
@@ -5117,7 +5152,10 @@
         [/(column first|column then row)/i, 2],
         [/irregular/i, 2],
         [/\bcomplete\b/i, 1],
-        [/no j\b/i, 1]
+        [/no j\b/i, 1],
+        // Scytale exposes the same key two ways; prefer "letters per turn", the spelling the
+        // operation documents, when both variants land on identical text.
+        [/\bturns?\)$/i, 1]
     ];
 
     function magicVariantCommonness(row) {
@@ -5171,7 +5209,15 @@
         }
         if (rule === "short") {
             const floor = scriptFinding ? 4 : 8;
-            return text.trim().length < floor ? Math.min(score, 20) : score;
+            const trimmed = text.trim();
+            if (trimmed.length >= floor) return score;
+            // A single real word of five letters or more is a reading, not a fragment. The
+            // short cap exists so "NaN" and "08:30" cannot outrank a decoded sentence on
+            // legibility alone; it was also pinning HELLO and CIPHER from one-word Bacon, hex,
+            // A1Z26 and Polybius puzzles below every piece of ROT noise. Digits, punctuation
+            // and shorter words keep the cap.
+            if (knownWords >= 1 && /^[A-Za-z]{5,}$/.test(trimmed)) return score;
+            return Math.min(score, 20);
         }
         return score;
     }
@@ -5221,6 +5267,43 @@
             const inFlat = flat(inputText), outFlat = flat(text);
             if (inFlat.length >= 8 && outFlat.length > inFlat.length && outFlat.includes(inFlat)) {
                 return {score: -500, notes: ["contains the input"]};
+            }
+            // Transposing already-readable prose can put the same words into another readable
+            // order. That is the input rearranged, not a message behind it. The discriminator is
+            // the input, not word boundaries: an input that already reads as prose has nothing
+            // to hide from a letter-preserving transposition. A real transposition ciphertext is
+            // letter soup, so this gate never opens for it, and a hidden Bacon message has a
+            // different letter multiset entirely. Filler X's may be added, but every input letter
+            // survives a transposition.
+            const inputBagWords = String(inputText).toLowerCase().match(/[a-z]{2,}/g) || [];
+            // An encoding escape is a container, not a rearrangement. Quoted-printable turns
+            // every space into `=20`, and a soft line break is `=` plus the newline; its
+            // letters survive, so the bag test alone called the decoded sentence a
+            // transposition of its own encoded form. URL escapes and entities do the same.
+            const escapedInput = /(?:=[0-9A-F]{2}|=\r?\n|%[0-9A-F]{2}|&#\d+;|&[a-z]+;|\\u[0-9a-f]{4})/i.test(inputText);
+            if (inputBagWords.length >= 12 && !escapedInput) {
+                const knownInput = inputBagWords.filter(word => magicKnownWord(word)).length;
+                if (knownInput / inputBagWords.length >= 0.5) {
+                    const letters = value => {
+                        const bag = new Map();
+                        for (const ch of String(value).toLowerCase()) {
+                            if (ch >= "a" && ch <= "z") bag.set(ch, (bag.get(ch) || 0) + 1);
+                        }
+                        return bag;
+                    };
+                    const inputBag = letters(inputText);
+                    const outputBag = letters(text);
+                    let inputLetters = 0, outputLetters = 0, matched = 0;
+                    for (const [ch, count] of inputBag) {
+                        inputLetters += count;
+                        matched += Math.min(count, outputBag.get(ch) || 0);
+                    }
+                    for (const count of outputBag.values()) outputLetters += count;
+                    if (inputLetters >= 40 && outputLetters >= inputLetters
+                        && matched >= inputLetters * 0.98) {
+                        return {score: -500, notes: ["rearrangement of the input"]};
+                    }
+                }
             }
         }
         const total = text.length;
@@ -5468,6 +5551,23 @@
             structural = true;
             notes.push("file signature");
         }
+        // An operation that turns a transposition into the complete A-Z alphabet has exposed its
+        // ordering key, not produced a scramble. The alphabet has no dictionary words, so without
+        // this the correct row loses to any wrong row that happens to look like text.
+        // A decoder that hands back the whole alphabet or code table has exposed the
+        // table itself, not produced a scramble. The plain A-Z case is the Keyed Caesar
+        // ordering; the alphanumeric and telephone tables are what Decabit, Quadoo and
+        // DTMF decode to. They carry no dictionary words, so without this the correct row
+        // loses to any short ROT noise.
+        const alphabetTable = trimmed.replace(/\s+/g, "").toUpperCase();
+        if (alphabetTable === "ABCDEFGHIJKLMNOPQRSTUVWXYZ" ||
+            alphabetTable === "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" ||
+            alphabetTable === "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" ||
+            alphabetTable === "0123456789ABCD*#") {
+            score = Math.max(score, 60);
+            structural = true;
+            notes.push("complete alphabet");
+        }
         if (/^https?:\/\/[^\s]+$/i.test(trimmed)) { score += 10; structural = true; notes.push("URL"); }
         // The old pattern accepted any run of punctuation, so a ROT47 scramble containing one
         // @ and ending in .xx was a "valid email" and therefore a Confirmed finding. Require
@@ -5541,9 +5641,10 @@
         // confident answer only when its words mostly read, or it has a real structure.
         // A single dictionary word is a reading in its own right: a one-word answer such as
         // PATIENCE has no second word to corroborate it, but it is still real text, not a
-        // scramble. Only words of the length the short-result cap already allows count here.
+        // scramble. Five letters is the shortest answer the short-result cap now admits
+        // (HELLO); anything shorter is an article-sized fragment.
         const singleReading = !scriptPath && tokens.length === 1 && knownWords === 1
-            && trimmed.length >= 8;
+            && trimmed.length >= 5;
         const reads = structural || scriptFinding || shortReading || singleReading
             || (knownWords >= 2 && knownRatio >= 0.55);
         const features = {
@@ -5620,17 +5721,34 @@
             (/\bkey(?:word)?$/i.test(String(arg.name || "")) || /passphrase|password|secret/i.test(String(arg.name || ""))));
     }
 
+    /* Several keys are a list, never a second sweep: the keyed ciphers run once per key while
+     * the unkeyed pass stays a single try. Trimmed, empty entries dropped, exact repeats gone,
+     * order kept, so the first key stays the primary one the rest of the page passes on. */
+    function magicKeyList(value) {
+        const list = Array.isArray(value) ? value : [value];
+        const out = [];
+        for (const entry of list) {
+            const key = typeof entry === "string" ? entry.trim() : "";
+            if (key && !out.includes(key)) out.push(key);
+        }
+        return out;
+    }
+
     // With a key in hand the keyed ciphers stop being unguessable: a Vigenère or Beaufort decode
     // with the right key lands on text, which is exactly the evidence the scorer looks for. The
     // keyed pass is added beside the ordinary one rather than replacing it, so a cryptogram that
-    // never needed a key still finds its answer, and both fill one ranking.
+    // never needed a key still finds its answer, and both fill one ranking. A second key adds a
+    // second keyed row, labelled with the key it used, and nothing else runs again.
     function magicKeyedVariants(name, meta, key) {
-        if (!key) return [];
+        const keys = magicKeyList(key);
+        if (!keys.length) return [];
         const index = magicKeyArgIndex(meta);
         if (index < 0) return [];
-        const args = (meta.defaults || []).slice();
-        args[index] = key;
-        return [{op: name, args, label: `${name} (key)`, keyed: true}];
+        return keys.map((value, i) => {
+            const args = (meta.defaults || []).slice();
+            args[index] = value;
+            return {op: name, args, label: `${name} (key${i ? ` ${i + 1}` : ""})`, keyed: true};
+        });
     }
 
     /* Polyalphabetic key recovery ----------------------------------------------- */
@@ -5692,12 +5810,12 @@
      * never repeated here. */
     const MAGIC_POLY_FAMILIES = ["Vigenère Decode", "Beaufort Cipher Decode", "Variant Beaufort Cipher Decode"];
     function magicPolyalphabeticVariants(inputText, userKey = "") {
-        const own = String(userKey || "").trim().toUpperCase();
+        const own = magicKeyList(userKey).map(key => key.toUpperCase());
         const out = [];
         const add = (name, key, label, recovered = false) => {
             const meta = ops()[name];
             if (!meta || !Array.isArray(meta.defaults)) return;
-            if (own && String(key).toUpperCase() === own) return;
+            if (own.includes(String(key).toUpperCase())) return;
             const args = meta.defaults.slice();
             args[0] = key;
             out.push({op: name, args, label: `${name} (${label})`, family: "Polyalphabetic",
@@ -5863,18 +5981,20 @@
             }
         }
         const out = [];
+        const keys = magicKeyList(key);
         for (const args of variants) {
             out.push({op: name, args: args.slice()});
-            if (key && keyAt >= 0) {
+            if (keyAt < 0) continue;
+            keys.forEach((value, i) => {
                 const withKey = args.slice();
-                withKey[keyAt] = key;
-                out.push({op: name, args: withKey, label: `${name} (key)`, keyed: true});
-            }
+                withKey[keyAt] = value;
+                out.push({op: name, args: withKey, label: `${name} (key${i ? ` ${i + 1}` : ""})`, keyed: true});
+            });
         }
         return out;
     }
 
-    function magicBaseCandidates(scope, includeSlow = true, key = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = true, includeStego = true) {
+    function magicBaseCandidates(scope, includeSlow = true, keys = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = true, includeStego = true) {
         const textFile = fileInput && carrier === "text";
         const loaded = loadedModuleSet();
         const out = [];
@@ -5888,7 +6008,7 @@
             if (!includeSlow && MAGIC_SKIP.has(name)) continue;
             if (scope === "Core module only" && meta.module !== "Default") continue;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
-            const stego = magicStegoCandidates(name, meta, key, carrier);
+            const stego = magicStegoCandidates(name, meta, keys, carrier);
             if (stego) {
                 // A file is the carrier a stego extractor was built for, and a typed or computed
                 // value is not one. A text file is still text, so it also goes on to the cipher
@@ -5904,7 +6024,7 @@
             // the keyed row, which is the one that says what was done to get there. The named
             // Triliteral tables come before its automatic candidate for the same reason: the
             // duplicate row should name the table that actually reads the input.
-            out.push(...magicKeyedVariants(name, meta, key));
+            out.push(...magicKeyedVariants(name, meta, keys));
             out.push(...magicTriliteralVariants(name, meta));
             out.push({op: name, args: meta.defaults || []});
             out.push(...magicAffineVariants(name));
@@ -5983,8 +6103,12 @@
     // characters to decode. This keeps an ordinary sentence from becoming twenty Base64 attempts.
     function magicAlphabetFits(text, spec) {
         const set = magicAlphabetSet(spec);
+        // Ascii85/Z85 input may carry the optional <~ ~> envelope, which is framing rather
+        // than alphabet. From Base85 removes it itself, so leave it out of the gate too.
+        let value = String(text).trim();
+        if (value.startsWith("<~") && value.endsWith("~>")) value = value.slice(2, -2);
         let significant = 0;
-        for (const ch of text) {
+        for (const ch of value) {
             if (/\s/.test(ch)) continue;
             if (!set.has(ch)) return false;
             significant++;
@@ -6174,6 +6298,23 @@
         return out;
     }
 
+    // A1Z26's delimiter is part of how the puzzle is written, not a cipher choice. The base
+    // pass runs the default Space form, so a comma- or colon-separated message used to need the
+    // depth-6 configuration sweep. The operation's six delimiters are its whole format space;
+    // the deep pass tries the five the base candidate does not.
+    const MAGIC_A1Z26_DELIMITERS = ["Comma", "Semi-colon", "Colon", "Line feed", "CRLF"];
+    function magicA1Z26Variants(inputText) {
+        if (!/[\s,;:]/.test(inputText)) return [];
+        if (!/^[\s,;:0-9]+$/.test(inputText)) return [];
+        if ((inputText.match(/[0-9]/g) || []).length < 2) return [];
+        return MAGIC_A1Z26_DELIMITERS.map(delimiter => ({
+            op: "A1Z26 Cipher Decode",
+            args: [delimiter],
+            label: `A1Z26 Cipher Decode (${delimiter})`,
+            family: "A1Z26"
+        }));
+    }
+
     function magicTapVariants(inputText) {
         const compact = inputText.replace(/\s+/g, "");
         let format = "";
@@ -6249,6 +6390,7 @@
         return [
             ...magicMorseVariants(inputText),
             ...magicBaconVariants(inputText),
+            ...magicA1Z26Variants(inputText),
             ...magicTapVariants(inputText)
         ];
     }
@@ -6434,7 +6576,7 @@
     // Whether a probed row came from the keyed pass. The worker echoes the candidate's label, so
     // the label is the dependable mark even if a field is dropped on the way back.
     function magicResultIsKeyed(result) {
-        return Boolean(result.keyed) || / \(key\)$/.test(String(result.label || ""));
+        return Boolean(result.keyed) || / \(key(?: \d+)?\)$/.test(String(result.label || ""));
     }
 
     // The input's own quality, measured the same way as a result. An input that is itself noise
@@ -6453,21 +6595,37 @@
      * stop — so a real message that merely mentions a word such as "invalid" is kept. */
     const MAGIC_REFUSAL = [
         /^(?:error|exception)\b/i,
-        /^(?:invalid|unsupported|malformed|truncated|unexpected)\b/i,
+        /^(?:invalid|unsupported|malformed|truncated|unexpected|unknown|unrecognized|unrecognised|ambiguous|out of range)\b/i,
         // "Missing argument: Key" is a refusal; "missing pieces of the map are in the attic" is a
         // message, so only the message's technical vocabulary counts here.
-        /^(?:missing|required) (?:argument|input|option|key|parameter|field|value|data)\b/i,
+        /^(?:missing|required) (?:argument|input|option|key|parameter|field|values?|data)\b/i,
+        // PGP Decrypt returns this as output instead of throwing: "Enter the private key of
+        // the recipie". It is an instruction for help, not a decoded message.
+        /^(?:please )?enter\b.{0,40}\b(?:key|password|passphrase|address|IPv6|host|domain|URL)\b/i,
+        /^incorrect (?:number|amount|length|size|type|format|value|key|input|output|hash|password|sample|argument|parameter|data|file|encoding|character|byte|packet|version|checksum|signature)s?\b/i,
+        /^(?:the )?values?\b.{0,40}\bmust be (?:defined|set|specified|supplied|provided|numbers?|numeric|integers?|positive|negative|unique|valid|within)\b/i,
         /^not (?:a valid|valid|enough|supported)\b/i,
-        /^no (?:valid|matching|suitable)\b/i,
+        /^not (?:a |an )?(?:valid |supported |recognized |recognised )?(?:handshake|ssh|tls|packet|data|file|format|certificate|image)\b/i,
+        /^no (?:valid|matching|suitable|match)\b/i,
+        /^triplet too large\b/i,
+        /^input length is less than\b/i,
+        // Binary decoders label their complaint: "XPRESS: truncated Huffman table".
+        /^[A-Z][A-Z0-9 .+\/_-]{1,24}:\s/,
         // "Letter H is not included in LS47", and the same shape from other table ciphers.
         /\b(?:is|are) not (?:included|supported|allowed|recognised|recognized) in\b/i,
+        /\b(?:is|are) not in (?:the )?(?:key|alphabet|table|pool)\b/i,
+        /\bis not an? base\d+ (?:character|digit|value)\b/i,
         /\bdoes not (?:fit|match|correspond)\b/i,
         // dCode's table ciphers return this as data rather than throwing: "Char 'l' at position
         // 6 not in alphabet". At depth 10, every config is probed, so an uncatalogued complaint
-        // must not become a finding.
-        /^char(?:acter)?\b.*\bnot in\b/i,
+        // must not become a finding. CyberChef likewise writes an OperationError's message into
+        // the dish as ordinary string output, so "Value 0110 is not in the encoding scheme" and
+        // "The all-zero group char cannot appear in the alphabet" arrive with no error flag.
+        /^(?:char(?:acter)?|value|symbol|digit|byte|letter)\b.*\bnot in\b/i,
         /\bnot in (?:the )?alphabet\b/i,
-        /\b(?:the )?(?:key|alphabet|input|ciphertext|plaintext|password|word|text) must (?:be|contain|have)\b/i
+        /\bcannot appear in (?:the )?alphabet\b/i,
+        /\b(?:the )?(?:key|alphabet|input|ciphertext|plaintext|password|word|text) must (?:be|contain|consist|have)\b/i,
+        /^(?:the )?(?:file|data|input|output) (?:is|was) (?:truncated|corrupt|corrupted|invalid|malformed|unsupported)\b/i
     ];
 
     function magicIsRefusal(text) {
@@ -7179,9 +7337,14 @@
      */
     const MAGIC_CHUNKS = 4;
     const MAGIC_CHUNK_MIN = 80;
-    const MAGIC_POOL_IDLE_MS = 60000;
+    const MAGIC_POOL_IDLE_MS = 5 * 60000;
     let magicPool = [];
     let magicPoolTimer = 0;
+    // A sweep, or a lab batch, holds the pool open. The idle timer must never stop a worker
+    // in the middle of a probe: on a slow machine one sweep can outlive the timer armed by
+    // the previous one, and terminating it there forces the rest of the sweep back onto the
+    // primary engine and starts the next sweep from cold again.
+    let magicPoolHolds = 0;
     let magicRunToken = 0;
 
     // A user stop owns the sweep: bump the token first so every in-flight worker knows its
@@ -7200,9 +7363,20 @@
         }
         magicPool = [];
     }
+    // Hold the warm engines across a whole lab batch, or just one sweep. Nested holds are
+    // counted because a batch can wrap several sweeps.
+    function holdMagicPool() {
+        magicPoolHolds++;
+        clearTimeout(magicPoolTimer);
+        magicPoolTimer = 0;
+    }
+    function releaseMagicPool() {
+        magicPoolHolds = Math.max(0, magicPoolHolds - 1);
+        if (!magicPoolHolds) touchMagicPool();
+    }
     function touchMagicPool() {
         clearTimeout(magicPoolTimer);
-        magicPoolTimer = setTimeout(stopMagicPool, MAGIC_POOL_IDLE_MS);
+        magicPoolTimer = magicPoolHolds ? 0 : setTimeout(stopMagicPool, MAGIC_POOL_IDLE_MS);
     }
     async function magicPoolEngine(index, modules) {
         while (magicPool.length <= index) magicPool.push(new ChefEngine());
@@ -7220,6 +7394,14 @@
         return Math.min(MAGIC_CHUNKS, Math.ceil(count / MAGIC_CHUNK_MIN));
     }
     async function probeMagic(input, candidates, modules, chunks, onProgress) {
+        holdMagicPool();
+        try {
+            return await probeMagicInner(input, candidates, modules, chunks, onProgress);
+        } finally {
+            releaseMagicPool();
+        }
+    }
+    async function probeMagicInner(input, candidates, modules, chunks, onProgress) {
         const total = candidates.length;
         const size = Math.max(1, Math.ceil(total / chunks));
         const slices = [];
@@ -7295,7 +7477,6 @@
             stopMagicPool();
             throw failure.reason;
         }
-        touchMagicPool();
         // A newer sweep would have been caught by the token check above; this one owns the node.
         // The scorer expects catalogue order, so merge the slices back by their original index
         // before ranking. A parallel sweep then produces the same rows, in the same order, as
@@ -7383,7 +7564,9 @@
         if (!inputBytes.length) {
             return {results: [], cancelled: false, probed: 0, ran: 0, error: "Magic needs an input"};
         }
-        const key = typeof options.key === "string" ? options.key.trim() : "";
+        // One key or several: only the keyed candidates multiply, so a second key costs one
+        // extra keyed row per keyed cipher rather than a second sweep.
+        const keys = magicKeyList(options.key);
         const scope = String(options.scope || "Everything (loads every module)");
         // Every operation is swept by default. The two include options are opt-outs; an
         // omitted option must mean "include", not "skip".
@@ -7391,14 +7574,15 @@
         const includeEncoders = options.includeEncoders == null ? true : Boolean(options.includeEncoders);
         const includeStego = options.includeStego == null ? true : Boolean(options.includeStego);
         const fileInput = Boolean(options.fileInput);
-        // A large carrier is copied into every pool worker as a slice. When the host asks for
-        // one chunk, the whole sweep stays on the primary engine and the carrier is copied once.
-        const maxChunks = Math.max(1, Math.floor(Number(options.maxChunks) || 0));
+        // A large carrier is copied into every pool worker as a slice. Zero (the default)
+        // means auto: use the warm pool whenever there is enough work. A host can pass 1 to
+        // keep a sweep on the primary engine, for a carrier too large to copy four times.
+        const maxChunks = Math.max(0, Math.floor(Number(options.maxChunks) || 0));
         const depth = magicSearchDepth(options.depth == null ? 5 : options.depth);
         const buffer = inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength);
         const inputText = utf8(inputBytes).slice(0, 4000);
         const carrier = magicCarrierKind(inputBytes);
-        const baseCandidates = magicBaseCandidates(scope, includeSlow, key, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
+        const baseCandidates = magicBaseCandidates(scope, includeSlow, keys, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
         if (!baseCandidates.length) {
             return {
                 results: [], cancelled: false, probed: 0, ran: 0,
@@ -7447,7 +7631,7 @@
             const chunks = maxChunks ? Math.min(maxChunks, magicChunkCount(candidates.length)) : magicChunkCount(candidates.length);
             // Only key-filled rows are called out in the status: the Caesar variants carry a
             // label of their own and were not run with any key.
-            const keyed = key ? candidates.filter(c => c.keyed).length : 0;
+            const keyed = keys.length ? candidates.filter(c => c.keyed).length : 0;
             paintStatus({stage, family, total: candidates.length, chunks, keyed, probed, ran: completed}, true);
             const stageBase = completed;
             const result = await probeMagic(buffer, candidates, modulesFor(candidates), chunks, progress => {
@@ -7468,7 +7652,7 @@
         if (wantsDeep) {
             const baseSeen = new Set(baseCandidates.map(magicCandidateKey));
             deepCandidates = magicDedupeCandidates(
-                magicDeepCandidates(buffer, carrier, key, fileInput, scope, includeSlow, includeStego, includeEncoders),
+                magicDeepCandidates(buffer, carrier, keys, fileInput, scope, includeSlow, includeStego, includeEncoders),
                 baseSeen
             );
             if (deepCandidates.length) {
@@ -7714,6 +7898,7 @@
         MAGIC_TRILITERAL_VARIANTS,
         magicTriliteralVariants,
         magicKeyArgIndex,
+        magicKeyList,
         magicKeyedVariants,
         MAGIC_COMMON_POLY_KEYS,
         magicRecoverVigenereKeys,
@@ -7743,6 +7928,8 @@
         MAGIC_TAP_ALPHABETS,
         magicMorseVariants,
         magicBaconVariants,
+        MAGIC_A1Z26_DELIMITERS,
+        magicA1Z26Variants,
         magicTapVariants,
         magicSymbolVariants,
         magicDeepCandidates,
@@ -7790,6 +7977,8 @@
         cancel: cancelMagicSweep,
         cancelMagicSweep,
         stopMagicPool,
+        holdMagicPool,
+        releaseMagicPool,
         normalizeEngineResult,
         dishBytes,
         dishFiles,

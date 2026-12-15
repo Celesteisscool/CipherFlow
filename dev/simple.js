@@ -94,6 +94,12 @@ let decoderAll = null;
 // argument list, so the tray starts from the same defaults Magic uses and only changes what
 // the reader sets here.
 let decoderConfig = null;
+// The Encode direction gets the same tray, filled from the arguments a result was made with
+// or from the operation's defaults before the first run.
+let encodeConfig = null;
+// The encoder rows as last drawn, so a settings button addresses the row it sits on whether
+// that row is a catalogue entry or a result.
+let encodeShown = [];
 let decodeTab = "text";
 let saveTimer = 0;
 let hydrating = true;
@@ -678,10 +684,16 @@ function sortedEncodeRows(rows) {
     });
 }
 
+const CONFIG_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.5 5h6M12.5 5h1M2.5 11h1M7.5 11h5"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>';
+
+function encodeConfigButton(row, index) {
+    return `<button type="button" class="encode-config-btn" data-encode-config="${index}" title="Change the parameters for ${escapeHtml(row.op)}" aria-label="Change the parameters for ${escapeHtml(row.op)}">${CONFIG_ICON}</button>`;
+}
+
 function encodeRowHtml(row, index, selected) {
     const args = argSummary(row);
     const length = row.length || (row.text || "").length;
-    return `<li style="--i:${Math.min(index, 8)}">
+    return `<li class="encode-item" style="--i:${Math.min(index, 8)}">
         <button type="button" class="result-row encode-row${selected ? " on" : ""}" data-encode-index="${index}" aria-pressed="${selected}">
             <span class="result-rank">${index + 1}</span>
             <span class="result-main">
@@ -690,12 +702,16 @@ function encodeRowHtml(row, index, selected) {
             </span>
             <span class="result-check" aria-hidden="true">${selected ? "✓" : ""}</span>
         </button>
+        ${encodeConfigButton(row, index)}
     </li>`;
 }
 
 function encodeStaticHtml(row, index) {
     const args = argSummary(row);
-    return `<li class="encode-static" style="--i:${Math.min(index, 8)}"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></li>`;
+    return `<li class="encode-item" style="--i:${Math.min(index, 8)}">
+        <button type="button" class="encode-static" data-encode-name="${escapeHtml(row.op)}" title="Choose the parameters for ${escapeHtml(row.op)}"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></button>
+        ${encodeConfigButton(row, index)}
+    </li>`;
 }
 
 function renderEncodeList() {
@@ -704,14 +720,17 @@ function renderEncodeList() {
     const wasHidden = panel.hidden;
     panel.hidden = !encode;
     if (!encode) {
+        closeEncoderConfig();
         $("#encoderList").innerHTML = "";
         $("#encoderEmpty").hidden = true;
         encodeFiltered = [];
+        encodeShown = [];
         return;
     }
     const query = encodeSearch.trim().toLowerCase();
-    const hasResult = Boolean(encodeResult);
-    const fresh = Boolean(encodeResult && encodeResult.rows.length);
+    // A manual encode leaves one row on the answer card, but the list itself stays the
+    // catalogue so the reader can pick another encoder and change its settings.
+    const fresh = Boolean(encodeResult && encodeResult.rows.length && !encodeResult.manual);
     const all = fresh
         ? sortedEncodeRows(encodeResult.rows)
         : encoderCatalogue().map(item => ({op: item.op, args: item.args, label: item.op, text: "", length: 0}));
@@ -728,6 +747,7 @@ function renderEncodeList() {
         list = ENCODER_COMMON.filter(name => names.has(name)).map(name => ({op: name, args: [], label: name, text: "", length: 0}));
     }
     encodeFiltered = fresh ? list : [];
+    encodeShown = list;
     const chosen = fresh && current === encodeResult ? encodeResult.selectedKey : "";
     const listEl = $("#encoderList");
     const listWasEmpty = !listEl.childElementCount;
@@ -738,16 +758,16 @@ function renderEncodeList() {
     if (list.length && (wasHidden || listWasEmpty)) replayRows(listEl);
     const count = $("#encoderCount");
     if (!libraryReady) count.textContent = "";
-    else if (hasResult) count.textContent = query
+    else if (fresh) count.textContent = query
         ? `${list.length} match${list.length === 1 ? "" : "es"} of ${encodeResult.rows.length}`
         : `${encodeResult.rows.length} of ${encodeResult.probed || encodeResult.rows.length} encoders produced text`;
     else count.textContent = `${encoderCatalogue().length} encoders${query ? ` · ${list.length} match${list.length === 1 ? "" : "es"}` : ""}`;
     let message = "";
-    if (hasResult && !list.length && !running) {
+    if (fresh && !list.length && !running) {
         message = query ? `No encoder matches “${encodeSearch.trim()}”.` : "No encoder produced text for this input.";
-    } else if (!hasResult && query && !list.length) {
+    } else if (!fresh && query && !list.length) {
         message = `No encoder matches “${encodeSearch.trim()}”.`;
-    } else if (!hasResult && !query && !list.length && libraryReady) {
+    } else if (!fresh && !query && !list.length && libraryReady) {
         message = "No encoders are available.";
     }
     $("#encoderEmpty").hidden = !message;
@@ -839,43 +859,80 @@ function decoderArgIsEmpty(value) {
     return typeof value === "object" && !value.string;
 }
 
-function closeDecoderConfig() {
-    decoderConfig = null;
-    const form = $("#decoderConfig");
+function configState(kind) {
+    return kind === "encode" ? encodeConfig : decoderConfig;
+}
+
+function setConfigState(kind, value) {
+    if (kind === "encode") encodeConfig = value;
+    else decoderConfig = value;
+}
+
+function configForm(kind) {
+    return $(kind === "encode" ? "#encoderConfig" : "#decoderConfig");
+}
+
+function closeConfig(kind) {
+    setConfigState(kind, null);
+    const form = configForm(kind);
     if (form) {
         form.hidden = true;
         form.replaceChildren();
     }
-    for (const row of $$("#decoderList [data-decoder-op]")) row.classList.remove("on");
+    if (kind === "decode") {
+        for (const row of $$("#decoderList [data-decoder-op]")) row.classList.remove("on");
+    }
 }
 
-function openDecoderConfig(name) {
+function closeDecoderConfig() {
+    closeConfig("decode");
+}
+
+function closeEncoderConfig() {
+    closeConfig("encode");
+}
+
+function openConfig(kind, name, presetArgs = null) {
     if (running || !libraryReady) return;
     const info = meta?.ops?.[name];
     if (!info) return;
     if (!decoderHasSettings(info)) {
-        void runManualDecode(name);
+        void (kind === "encode" ? runManualEncode(name) : runManualDecode(name));
         return;
     }
     // Clicking the open row again keeps whatever has been typed rather than resetting it.
-    if (decoderConfig?.op === name) {
-        $("#decoderConfig")?.scrollIntoView({block: "nearest"});
+    if (!presetArgs && configState(kind)?.op === name) {
+        configForm(kind)?.scrollIntoView({block: "nearest"});
         return;
     }
-    const values = Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
-    const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
-        ? CipherFlowMagic.magicKeyArgIndex(info)
-        : -1;
-    const key = $("#textKey").value;
-    if (keyAt >= 0 && key && decoderArgIsEmpty(values[keyAt])) values[keyAt] = key;
-    decoderConfig = {op: name, values};
-    for (const row of $$("#decoderList [data-decoder-op]")) {
-        row.classList.toggle("on", row.dataset.decoderOp === name);
+    const values = Array.isArray(presetArgs)
+        ? presetArgs.map(copyDecoderValue)
+        : Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+    if (!Array.isArray(presetArgs)) {
+        const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
+            ? CipherFlowMagic.magicKeyArgIndex(info)
+            : -1;
+        const key = $("#textKey").value.trim();
+        if (keyAt >= 0 && key && decoderArgIsEmpty(values[keyAt])) values[keyAt] = key;
     }
-    renderDecoderConfig();
-    const form = $("#decoderConfig");
+    setConfigState(kind, {op: name, values});
+    if (kind === "decode") {
+        for (const row of $$("#decoderList [data-decoder-op]")) {
+            row.classList.toggle("on", row.dataset.decoderOp === name);
+        }
+    }
+    renderConfig(kind);
+    const form = configForm(kind);
     form?.scrollIntoView({block: "nearest"});
     form?.querySelector("input:not([disabled]), select:not([disabled]), textarea")?.focus({preventScroll: true});
+}
+
+function openDecoderConfig(name) {
+    openConfig("decode", name);
+}
+
+function openEncoderConfig(name, presetArgs = null) {
+    openConfig("encode", name, presetArgs);
 }
 
 function makeDecoderControl(arg, value, onChange) {
@@ -995,17 +1052,18 @@ function syncDecoderArgAvailability(info, rows, values) {
     });
 }
 
-function renderDecoderConfig() {
-    const form = $("#decoderConfig");
+function renderConfig(kind) {
+    const config = configState(kind);
+    const form = configForm(kind);
     if (!form) return;
-    if (!decoderConfig) {
+    if (!config) {
         form.hidden = true;
         form.replaceChildren();
         return;
     }
-    const info = meta?.ops?.[decoderConfig.op];
+    const info = meta?.ops?.[config.op];
     if (!info) {
-        closeDecoderConfig();
+        closeConfig(kind);
         return;
     }
     form.hidden = false;
@@ -1015,13 +1073,13 @@ function renderDecoderConfig() {
     head.className = "decoder-config-head";
     const title = document.createElement("span");
     title.className = "decoder-config-title";
-    title.textContent = `Configure ${decoderConfig.op}`;
+    title.textContent = `Configure ${config.op}`;
     const close = document.createElement("button");
     close.type = "button";
     close.className = "decoder-config-close";
-    close.setAttribute("aria-label", "Close decoder settings");
+    close.setAttribute("aria-label", `Close ${kind === "encode" ? "encoder" : "decoder"} settings`);
     close.textContent = "×";
-    close.addEventListener("click", () => closeDecoderConfig());
+    close.addEventListener("click", () => closeConfig(kind));
     head.append(title, close);
 
     const fields = document.createElement("div");
@@ -1035,27 +1093,71 @@ function renderDecoderConfig() {
         const name = document.createElement("span");
         name.textContent = arg.name || `Argument ${index + 1}`;
         row.appendChild(name);
-        const control = makeDecoderControl(arg, decoderConfig.values[index], written => {
-            decoderConfig.values[index] = written;
-            syncDecoderArgAvailability(info, rows, decoderConfig.values);
+        const control = makeDecoderControl(arg, config.values[index], written => {
+            config.values[index] = written;
+            syncDecoderArgAvailability(info, rows, config.values);
         });
         row.appendChild(control);
         if (arg.type === "boolean") row.classList.add("decoder-field-check");
         rows.push({row, arg});
         fields.appendChild(row);
     });
-    syncDecoderArgAvailability(info, rows, decoderConfig.values);
+    syncDecoderArgAvailability(info, rows, config.values);
 
     const actions = document.createElement("div");
     actions.className = "decoder-config-actions";
     const run = document.createElement("button");
     run.type = "submit";
     run.className = "btn-primary";
-    run.textContent = "Decode";
+    run.textContent = kind === "encode" ? "Encode" : "Decode";
     run.disabled = running;
     actions.appendChild(run);
 
     form.append(head, fields, actions);
+}
+
+function renderDecoderConfig() {
+    renderConfig("decode");
+}
+
+// Run one chosen encoder on the whole text with the settings from its tray. The encoder list
+// stays the catalogue afterwards, so another encoder can be tried without another sweep.
+// `presetArgs` comes from the settings tray.
+async function runManualEncode(name, presetArgs = null) {
+    if (running || !libraryReady) return;
+    const info = meta?.ops?.[name];
+    if (!info) return;
+    const source = $("#simpleText").value;
+    if (!source.trim()) return;
+    ensureEngine();
+    const args = Array.isArray(presetArgs)
+        ? presetArgs.map(copyDecoderValue)
+        : Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+    if (!Array.isArray(presetArgs)) {
+        const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
+            ? CipherFlowMagic.magicKeyArgIndex(info)
+            : -1;
+        const key = $("#textKey").value.trim();
+        if (keyAt >= 0 && key && decoderArgIsEmpty(args[keyAt])) args[keyAt] = key;
+    }
+    closeEncoderConfig();
+    const bytes = encoder.encode(source);
+    const row = {op: name, args, label: name, score: undefined, preview: "", manual: true};
+    if (encodeResult) revokeAnswer(encodeResult);
+    const result = newResult(bytes, source, {sourceType: "text"});
+    result.depth = 0;
+    result.rows = [row];
+    result.selectedKey = rowKey(row);
+    result.selectedCache = row;
+    result.settled = true;
+    result.probed = 1;
+    result.ran = 1;
+    result.manual = true;
+    encodeResult = result;
+    current = result;
+    applyTab("text");
+    renderResult();
+    await bakeSelected(result, runToken);
 }
 
 // Run one chosen operation on the whole input, with its defaults (and the typed key when the
@@ -1771,6 +1873,7 @@ async function startQueue(items, mode) {
 
 async function startEncodeRun() {
     if (running || !libraryReady || !$("#simpleText").value.trim()) return;
+    closeEncoderConfig();
     const token = ++runToken;
     const bytes = encoder.encode($("#simpleText").value).slice(0, SWEEP_BYTES);
     revokeAnswer(encodeResult);
@@ -2170,11 +2273,29 @@ function init() {
     });
     $("#encoderSearch").addEventListener("input", () => {
         encodeSearch = $("#encoderSearch").value;
+        closeEncoderConfig();
         renderEncodeList();
     });
     $("#encoderList").addEventListener("click", ev => {
+        if (direction !== "encode") return;
+        const settings = ev.target.closest("[data-encode-config]");
+        if (settings) {
+            const index = Number(settings.dataset.encodeConfig);
+            const item = encodeShown[index];
+            if (!item) return;
+            // A result row's settings start from the arguments it was made with; a catalogue
+            // row starts from the defaults, so the typed key can still fill the key argument.
+            const result = encodeFiltered[index];
+            openEncoderConfig(item.op, result ? result.args : null);
+            return;
+        }
+        const pick = ev.target.closest("[data-encode-name]");
+        if (pick) {
+            openEncoderConfig(pick.dataset.encodeName);
+            return;
+        }
         const button = ev.target.closest("[data-encode-index]");
-        if (!button || direction !== "encode" || !encodeResult) return;
+        if (!button || !encodeResult) return;
         const row = encodeFiltered[Number(button.dataset.encodeIndex)];
         if (row) selectRow(row);
     });
@@ -2202,6 +2323,20 @@ function init() {
         ev.stopPropagation();
         closeDecoderConfig();
         $("#decoderSearch").focus();
+    });
+    $("#encoderConfig").addEventListener("submit", ev => {
+        ev.preventDefault();
+        if (!encodeConfig || running) return;
+        const {op, values} = encodeConfig;
+        closeEncoderConfig();
+        void runManualEncode(op, values);
+    });
+    $("#encoderConfig").addEventListener("keydown", ev => {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeEncoderConfig();
+        $("#encoderSearch").focus();
     });
     $("#runSelectedBtn").addEventListener("click", ev => {
         if (running) {

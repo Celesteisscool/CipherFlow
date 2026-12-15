@@ -825,6 +825,7 @@ const simpleHtml = `<!doctype html>
                     <div class="encode-head"><span>Encoders</span><span id="encoderCount"></span></div>
                     <ul class="result-list encode-list" id="encoderList" aria-label="Encoders"></ul>
                     <p class="encode-empty" id="encoderEmpty" role="status" hidden></p>
+                    <form class="decoder-config encode-config" id="encoderConfig" hidden></form>
                 </div>
             </div>
 

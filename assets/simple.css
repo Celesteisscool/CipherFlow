@@ -5584,6 +5584,49 @@ body {
     grid-template-columns: 24px minmax(0, 1fr) 16px;
 }
 
+/* Every encoder row carries its own settings button: the main part picks or runs the encoder,
+   the button opens the tray with that encoder's arguments. */
+.encode-item {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.encode-item > .result-row,
+.encode-item > .encode-static {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.encode-config-btn {
+    flex: none;
+    display: grid;
+    width: 30px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.encode-config-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.encode-config-btn:hover,
+.encode-config-btn:focus-visible {
+    border-color: var(--line-strong);
+    color: var(--ink);
+}
+
+.encode-config-btn:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 1px;
+}
+
 .result-row.decoder-row {
     grid-template-columns: minmax(0, 1fr);
 }
@@ -5735,12 +5778,27 @@ body {
     grid-template-columns: 24px minmax(0, 1fr);
     align-items: center;
     gap: 8px;
+    width: 100%;
     padding: 8px 9px;
     border: 1px solid var(--line);
     border-radius: 8px;
     background: var(--panel-2);
+    color: var(--ink);
+    font-family: inherit;
     font-size: 11.5px;
     font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.encode-static:hover,
+.encode-static:focus-visible {
+    border-color: var(--line-strong);
+}
+
+.encode-static:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    outline-offset: 1px;
 }
 
 .encode-empty {

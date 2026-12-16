@@ -831,10 +831,28 @@ const simpleHtml = `<!doctype html>
 
             <div class="tab-panel" id="panelFiles" role="tabpanel" aria-labelledby="tabFiles" hidden>
                 <input id="fileInput" type="file" multiple hidden>
-                <button class="drop-zone" id="dropZone" type="button"><span class="drop-full">Drop files here, or <b>choose files</b></span><span class="drop-short">Choose files</span></button>
+                <div class="file-drop-row">
+                    <button class="drop-zone" id="dropZone" type="button"><span class="drop-full">Drop files here, or <b>choose files</b></span><span class="drop-short">Choose files</span></button>
+                    <button class="btn-secondary paste-files-btn" id="pasteFilesBtn" type="button" title="Paste an image or copied file from the clipboard (Ctrl+V)" aria-label="Paste an image or copied file from the clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1.5"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/></svg>Paste</button>
+                </div>
                 <p class="simple-error" id="fileError" role="status" hidden></p>
-                <ul class="file-list" id="fileList"></ul>
-                <p class="empty-files" id="emptyFiles">No files yet. Drop one above.</p>
+                <p class="paste-status" id="pasteStatus" role="status" hidden></p>
+                <div class="file-queue-layout" id="fileQueueLayout">
+                    <div class="file-queue-main">
+                        <ul class="file-list" id="fileList"></ul>
+                        <p class="empty-files" id="emptyFiles">No files yet. Drop or paste one above.</p>
+                    </div>
+                    <aside class="file-inspector" id="fileInspector" aria-labelledby="fileInspectorTitle" hidden>
+                        <div class="file-inspector-head">
+                            <div class="file-inspector-title">
+                                <p class="file-inspector-kicker">File inspector</p>
+                                <h3 class="file-inspector-name" id="fileInspectorTitle"></h3>
+                            </div>
+                            <button type="button" class="file-inspector-close" id="fileInspectorClose" title="Close inspector" aria-label="Close file inspector">×</button>
+                        </div>
+                        <div class="file-inspector-body" id="fileInspectorBody"></div>
+                    </aside>
+                </div>
                 <div class="field">
                     <label for="filesKey">Key for these files (optional)</label>
                     <input id="filesKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">

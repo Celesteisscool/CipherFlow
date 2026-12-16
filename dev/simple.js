@@ -13,6 +13,13 @@ const SWEEP_BYTES = 4000;
 const RENDER_CHARS = 64 * 1024;
 const SHOW_FIRST = 10;
 const SHOW_MAX = 40;
+const INSPECT_WINDOW = 64 * 1024;
+const INSPECT_STRINGS = 8;
+const VIEWER_MAX_PIXELS = 8 * 1024 * 1024;
+const VIEWER_MAX_SIDE = 4096;
+const VIEWER_MAX_ZOOM_PX = 20000;
+const VIEWER_ZOOM_LEVELS = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+const VIEWER_CHANNELS = {red: 0, green: 1, blue: 2, alpha: 3};
 const ENCODER_COMMON = CipherFlowMagic.MAGIC_COMMON_ENCODERS;
 const ENCODER_MATCH_MAX = 20;
 const DECODER_MATCH_MAX = 20;
@@ -72,6 +79,10 @@ const EXT_MIME = {
 let files = [];
 let fileSeq = 0;
 let selectedFile = null;
+let inspectedId = null;
+let viewerToken = 0;
+let viewerState = null;
+let viewerPendingUrl = "";
 let direction = "decode";
 let activeTab = "text";
 let depth = "quick";
@@ -107,6 +118,10 @@ let keyboardRun = false;
 let copyText = "";
 let copyTimer = 0;
 let downloadData = null;
+let pastedImageSeq = 0;
+let pastedFileSeq = 0;
+let pasteStatusTimer = 0;
+let clipboardBusy = false;
 
 function formatSize(n) {
     const size = Number(n) || 0;
@@ -348,6 +363,22 @@ function showFileError(message) {
     error.hidden = !message;
 }
 
+function setPasteStatus(message, autoClear = Boolean(message)) {
+    const status = $("#pasteStatus");
+    if (!status) return;
+    clearTimeout(pasteStatusTimer);
+    pasteStatusTimer = 0;
+    status.textContent = message;
+    status.hidden = !message;
+    if (message && autoClear) {
+        pasteStatusTimer = setTimeout(() => {
+            pasteStatusTimer = 0;
+            status.hidden = true;
+            status.textContent = "";
+        }, 6000);
+    }
+}
+
 function updateTabMarks() {
     const textBusy = running && queue?.current?.type === "text";
     const fileBusy = running && files.some(entry => entry.sweeping);
@@ -363,6 +394,8 @@ function updateFileChrome() {
     const entry = selectedEntry();
     const runSelected = $("#runSelectedBtn");
     const runAll = $("#runAllFilesBtn");
+    const pasteBtn = $("#pasteFilesBtn");
+    if (pasteBtn) pasteBtn.disabled = running || clipboardBusy;
     if (running) {
         runSelected.disabled = false;
         runSelected.classList.add("stop");
@@ -380,10 +413,15 @@ function updateFileChrome() {
 
 function renderFiles() {
     const list = $("#fileList");
+    if (inspectedId != null && !files.some(entry => entry.id === inspectedId)) {
+        inspectedId = null;
+        resetInspectorViewer();
+    }
     const known = new Set($$(".file-row", list).map(row => row.dataset.fileId));
     list.innerHTML = "";
     for (const entry of files) {
         const selected = entry.id === selectedFile;
+        const inspected = entry.id === inspectedId;
         const state = entry.sweeping ? "busy" : entry.result ? "done" : "";
         const row = document.createElement("li");
         row.className = `file-row${selected ? " on" : ""}${known.has(String(entry.id)) ? "" : " row-in"}`;
@@ -394,11 +432,13 @@ function renderFiles() {
                 <span class="file-copy"><span class="file-name">${escapeHtml(entry.name)}</span><span class="file-size">${formatSize(entry.size)}</span></span>
             </button>
             ${state ? `<span class="file-state ${state}" aria-hidden="true"></span>` : ""}
+            <button type="button" class="file-inspect${inspected ? " on" : ""}" data-inspect-id="${entry.id}" aria-expanded="${inspected}" aria-controls="fileInspector" title="Inspect ${escapeHtml(entry.name)}" aria-label="Inspect ${escapeHtml(entry.name)}">Inspect</button>
             <button type="button" class="file-remove" data-remove-id="${entry.id}" aria-label="Remove ${escapeHtml(entry.name)}" title="Remove">×</button>`;
         for (const button of row.querySelectorAll("button")) button.disabled = running;
         list.append(row);
     }
     updateFileChrome();
+    syncInspectorChrome();
 }
 
 function escapeHtml(value) {
@@ -414,8 +454,9 @@ function selectFile(id) {
 }
 
 async function addFiles(list) {
-    if (running) return;
+    if (running) return {added: 0, refused: 0};
     const incoming = [...(list || [])];
+    setPasteStatus("");
     const refused = [];
     let added = 0;
     for (const file of incoming) {
@@ -449,12 +490,182 @@ async function addFiles(list) {
         renderFiles();
         renderResult();
     }
+    return {added, refused: refused.length};
+}
+
+/* ---------------------------------------------------------------- clipboard paste */
+function isEditableTarget(target) {
+    if (!target || !(target instanceof Element)) return false;
+    if (target.isContentEditable) return true;
+    return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
+}
+
+function clipboardFilesFrom(data) {
+    const filesOut = [...(data.files || [])].filter(Boolean);
+    if (filesOut.length) return filesOut;
+    return [...(data.items || [])]
+        .filter(item => item.kind === "file")
+        .map(item => item.getAsFile())
+        .filter(Boolean);
+}
+
+function clipboardHasPlainText(data) {
+    try {
+        if (data.getData("text/plain")) return true;
+    } catch { /* types still carries the answer */ }
+    return [...(data.types || [])].some(type => String(type).toLowerCase() === "text/plain");
+}
+
+function isClipboardFileType(type) {
+    const clean = String(type || "").toLowerCase().split(";")[0].trim();
+    if (!clean) return false;
+    if (clean.startsWith("image/")) return true;
+    return !clean.startsWith("text/") && clean !== "application/x-moz-file";
+}
+
+function extensionForClipboard(mime, fallbackName = "") {
+    const clean = String(mime || "").toLowerCase().split(";")[0].trim();
+    if (clean === "image/svg+xml") return "svg";
+    if (clean === "image/avif") return "avif";
+    if (clean === "image/heic" || clean === "image/heif") return "heic";
+    if (clean.startsWith("text/")) return "txt";
+    const known = extensionForMime(clean);
+    if (known !== "bin") return known;
+    const match = /\.([a-z0-9]{1,8})$/i.exec(String(fallbackName || ""));
+    return match ? match[1].toLowerCase() : "bin";
+}
+
+function isGenericClipboardImageName(name) {
+    const base = String(name || "").trim().toLowerCase();
+    return !base || base === "blob" || base === "image" ||
+        /^image(?:\s*\(\d+\))?\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg|tiff?)$/.test(base);
+}
+
+function clipboardFileName(raw, mime) {
+    const clean = String(raw || "").trim();
+    const cleanMime = String(mime || "").toLowerCase();
+    if (cleanMime.startsWith("image/")) {
+        if (isGenericClipboardImageName(clean)) {
+            return `pasted-image-${++pastedImageSeq}.${extensionForClipboard(cleanMime, clean)}`;
+        }
+        return clean;
+    }
+    if (!clean || clean.toLowerCase() === "blob") {
+        return `pasted-file-${++pastedFileSeq}.${extensionForClipboard(cleanMime, clean)}`;
+    }
+    return clean;
+}
+
+function clipboardFile(file) {
+    if (!file || typeof file.arrayBuffer !== "function") return null;
+    const raw = String(file.name || "").trim();
+    const mime = String(file.type || mimeForName(raw) || "").toLowerCase();
+    const name = clipboardFileName(raw, mime);
+    if (raw && name === raw) return file;
+    const type = file.type || mime;
+    try {
+        return new File([file], name, {type, lastModified: file.lastModified || Date.now()});
+    } catch {
+        return {name, type, size: file.size, arrayBuffer: () => file.arrayBuffer()};
+    }
+}
+
+function clipboardBlobFile(blob, mime) {
+    const type = String(mime || blob.type || "").toLowerCase();
+    const name = clipboardFileName("", type);
+    try {
+        return new File([blob], name, {type});
+    } catch {
+        return {name, type, size: blob.size, arrayBuffer: () => blob.arrayBuffer()};
+    }
+}
+
+async function addClipboardFiles(list) {
+    if (running || direction !== "decode") return {added: 0, refused: 0};
+    const prepared = [];
+    for (const item of list || []) {
+        const file = clipboardFile(item);
+        if (file) prepared.push(file);
+    }
+    if (!prepared.length) return {added: 0, refused: 0};
+    const result = await addFiles(prepared);
+    if (result.added) {
+        setPasteStatus(result.added === 1
+            ? "Pasted 1 file from the clipboard."
+            : `Pasted ${result.added} files from the clipboard.`);
+    }
+    return result;
+}
+
+function pasteTextIntoTextTab(text) {
+    if (running || direction !== "decode" || typeof text !== "string" || !text) return;
+    const area = $("#simpleText");
+    area.value = text;
+    updateTextMeta();
+    growText();
+    updateRunState();
+    setTab("text");
+    markTextInputStale();
+    scheduleSave();
+    area.focus();
+}
+
+async function pasteFromClipboard() {
+    if (running || direction !== "decode" || clipboardBusy) return;
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== "function") {
+        setPasteStatus("This browser cannot read the clipboard. Press Ctrl+V on the page, or choose files instead.");
+        return;
+    }
+    clipboardBusy = true;
+    updateFileChrome();
+    setPasteStatus("Reading the clipboard…", false);
+    try {
+        const entries = await navigator.clipboard.read();
+        const pending = [];
+        let text = "";
+        for (const item of entries || []) {
+            const types = Array.isArray(item.types) ? item.types : [];
+            const imageType = types.find(type => String(type).toLowerCase().startsWith("image/"));
+            const fileType = imageType || types.find(isClipboardFileType);
+            if (fileType) {
+                const blob = await item.getType(fileType);
+                pending.push(clipboardBlobFile(blob, fileType));
+                continue;
+            }
+            const textType = types.find(type => String(type).toLowerCase().split(";")[0].trim() === "text/plain");
+            if (!text && textType) {
+                const blob = await item.getType(textType);
+                text = await blob.text();
+            }
+        }
+        if (pending.length) {
+            const result = await addClipboardFiles(pending);
+            if (!result.added && !result.refused) setPasteStatus("");
+        } else if (text) {
+            setPasteStatus("");
+            pasteTextIntoTextTab(text);
+        } else {
+            setPasteStatus("The clipboard has no image or file to paste.");
+        }
+    } catch (err) {
+        const denied = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
+        const empty = err && (err.name === "NotFoundError" || err.name === "DataError");
+        setPasteStatus(denied
+            ? "Clipboard access was blocked. Press Ctrl+V on the page, or choose a file instead."
+            : empty
+                ? "The clipboard has no image or file to paste."
+                : "Could not read the clipboard. Press Ctrl+V on the page, or choose a file instead.");
+    } finally {
+        clipboardBusy = false;
+        updateFileChrome();
+    }
 }
 
 function removeFile(id) {
     if (running) return;
     const index = files.findIndex(entry => entry.id === id);
     if (index < 0) return;
+    if (inspectedId === id) closeInspector();
     const [entry] = files.splice(index, 1);
     revokeAnswer(entry.result);
     if (selectedFile === id) {
@@ -464,6 +675,886 @@ function removeFile(id) {
     syncCurrent();
     renderFiles();
     renderResult();
+}
+
+/* ---------------------------------------------------------------- file inspector */
+// Quick facts are computed from bounded byte windows: the first and last 64 KB for
+// strings, and format headers walked with small caps so a large file cannot block the page.
+const INSPECT_TYPE_NAMES = {
+    "image/png": "PNG image", "image/jpeg": "JPEG image", "image/gif": "GIF image",
+    "image/bmp": "BMP image", "image/webp": "WebP image", "image/tiff": "TIFF image",
+    "image/x-icon": "Icon image", "image/x-tga": "TGA image",
+    "audio/wav": "WAV audio", "audio/mpeg": "MP3 audio", "audio/ogg": "Ogg audio",
+    "audio/flac": "FLAC audio", "audio/mp4": "MP4 audio", "audio/aac": "AAC audio",
+    "audio/opus": "Opus audio", "text/plain": "Plain text", "text/csv": "CSV text",
+    "application/json": "JSON data", "application/xml": "XML data",
+    "application/pdf": "PDF document", "application/zip": "ZIP archive",
+    "application/gzip": "Gzip archive", "application/x-tar": "TAR archive"
+};
+
+function inspectText(bytes, offset, length) {
+    let out = "";
+    const start = Math.max(0, offset);
+    const end = Math.min(bytes.length, start + length);
+    for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+}
+
+function inspectU16BE(bytes, offset) {
+    return (bytes[offset] << 8) | bytes[offset + 1];
+}
+
+function inspectU16LE(bytes, offset) {
+    return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+function inspectU32BE(bytes, offset) {
+    return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function inspectU32LE(bytes, offset) {
+    return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;
+}
+
+function inspectPngDetails(bytes) {
+    const details = [];
+    const colorNames = {0: "greyscale", 2: "RGB", 3: "indexed", 4: "greyscale + alpha", 6: "RGBA"};
+    if (bytes.length >= 26 && inspectText(bytes, 12, 4) === "IHDR") {
+        const width = inspectU32BE(bytes, 16);
+        const height = inspectU32BE(bytes, 20);
+        const depth = bytes[24];
+        const colorType = bytes[25];
+        details.push({label: "Dimensions", value: `${width} × ${height} px`});
+        details.push({
+            label: "Image mode",
+            value: `${depth}-bit${colorNames[colorType] ? ` ${colorNames[colorType]}` : ""}`
+        });
+    }
+    const chunks = [];
+    let offset = 8;
+    let total = 0;
+    let stopped = false;
+    while (offset + 8 <= bytes.length && total < 64) {
+        const length = inspectU32BE(bytes, offset);
+        const name = inspectText(bytes, offset + 4, 4);
+        if (!/^[A-Za-z]{4}$/.test(name)) { stopped = true; break; }
+        total++;
+        if (chunks.length < 10) {
+            const size = length < 1024 ? `${length} B` : formatSize(length);
+            chunks.push(`${name} (${size})`);
+        }
+        const next = offset + 12 + length;
+        if (next > bytes.length) { stopped = true; break; }
+        offset = next;
+        if (name === "IEND") break;
+    }
+    if (chunks.length) {
+        const more = total > chunks.length ? `, +${total - chunks.length} more` : "";
+        details.push({label: "Chunks", value: `${chunks.join(", ")}${more}`});
+    }
+    if (!stopped && total >= 64 && offset < bytes.length) {
+        details.push({label: "Chunk scan", value: "Stopped after the first 64 chunks."});
+    } else if (stopped) {
+        details.push({label: "Chunk scan", value: "Stopped early at a truncated or invalid chunk."});
+    }
+    return details;
+}
+
+function inspectJpegDetails(bytes) {
+    const names = {
+        0xC0: "SOF0", 0xC1: "SOF1", 0xC2: "SOF2", 0xC3: "SOF3", 0xC4: "DHT",
+        0xC5: "SOF5", 0xC6: "SOF6", 0xC7: "SOF7", 0xC8: "JPG", 0xC9: "SOF9",
+        0xCA: "SOF10", 0xCB: "SOF11", 0xCC: "DAC", 0xCD: "SOF13", 0xCE: "SOF14",
+        0xCF: "SOF15", 0xD8: "SOI", 0xD9: "EOI", 0xDA: "SOS", 0xDB: "DQT",
+        0xDC: "DNL", 0xDD: "DRI", 0xDE: "DHP", 0xDF: "EXP", 0xFE: "COM"
+    };
+    const markers = ["SOI"];
+    let dimensions = "";
+    let offset = 2;
+    let count = 0;
+    let stopped = false;
+    while (offset + 1 < bytes.length && count < 160) {
+        if (bytes[offset] !== 0xFF) { stopped = true; break; }
+        while (offset < bytes.length && bytes[offset] === 0xFF) offset++;
+        if (offset >= bytes.length) break;
+        const marker = bytes[offset++];
+        if (marker === 0x00) continue;
+        count++;
+        let name;
+        if (marker >= 0xE0 && marker <= 0xEF) name = `APP${marker - 0xE0}`;
+        else if (marker >= 0xD0 && marker <= 0xD7) name = `RST${marker - 0xD0}`;
+        else name = names[marker] || `FF${marker.toString(16).toUpperCase().padStart(2, "0")}`;
+        if (marker === 0xD9) { markers.push("EOI"); break; }
+        if (marker === 0xDA) { markers.push("SOS"); break; }
+        if ((marker >= 0xD0 && marker <= 0xD7) || marker === 0x01) {
+            if (markers.length < 16) markers.push(name);
+            continue;
+        }
+        if (offset + 2 > bytes.length) { stopped = true; break; }
+        const length = inspectU16BE(bytes, offset);
+        if (length < 2 || offset + length > bytes.length) { stopped = true; break; }
+        if (marker >= 0xC0 && marker <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(marker) && length >= 8) {
+            const precision = bytes[offset + 2];
+            const height = inspectU16BE(bytes, offset + 3);
+            const width = inspectU16BE(bytes, offset + 5);
+            const components = bytes[offset + 7];
+            dimensions = `${width} × ${height} px, ${components} ${components === 1 ? "component" : "components"}, ${precision}-bit`;
+        }
+        if (marker === 0xE0 && inspectText(bytes, offset + 2, 4) === "JFIF") name = "APP0 (JFIF)";
+        else if (marker === 0xE1 && inspectText(bytes, offset + 2, 6) === "Exif\0\0") name = "APP1 (Exif)";
+        if (markers.length < 16) markers.push(name);
+        else if (markers.length === 16) markers.push("…");
+        offset += length;
+    }
+    const details = [];
+    if (dimensions) details.push({label: "Dimensions", value: dimensions});
+    details.push({label: "Markers", value: markers.join(", ")});
+    if (stopped) details.push({label: "Marker scan", value: "Stopped at a truncated or invalid marker."});
+    else if (count >= 160) details.push({label: "Marker scan", value: "Stopped after 160 markers."});
+    return details;
+}
+
+function inspectGifDetails(bytes) {
+    const details = [{label: "Version", value: inspectText(bytes, 0, 6)}];
+    if (bytes.length >= 10) {
+        details.push({label: "Dimensions", value: `${inspectU16LE(bytes, 6)} × ${inspectU16LE(bytes, 8)} px`});
+    }
+    return details;
+}
+
+function inspectPdfDetails(bytes) {
+    const header = inspectText(bytes, 0, Math.min(bytes.length, 16));
+    const match = /^%PDF-(\d+\.\d+)/.exec(header);
+    if (match) {
+        return [
+            {label: "Header", value: `%PDF-${match[1]}`},
+            {label: "Version", value: match[1]}
+        ];
+    }
+    return [{label: "Header", value: header.slice(0, 8)}];
+}
+
+function inspectZipDetails(bytes) {
+    const len = bytes.length;
+    let pos = -1;
+    const floor = Math.max(0, len - INSPECT_WINDOW - 22);
+    for (let i = len - 22; i >= floor; i--) {
+        if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
+            const comment = inspectU16LE(bytes, i + 20);
+            if (i + 22 + comment <= len) { pos = i; break; }
+        }
+    }
+    if (pos < 0) return [{label: "Entries", value: "End record not found in the last 64 KB"}];
+    const entries = inspectU16LE(bytes, pos + 10);
+    const cdSize = inspectU32LE(bytes, pos + 12);
+    const cdOffset = inspectU32LE(bytes, pos + 16);
+    if (entries === 0xFFFF || cdSize === 0xFFFFFFFF || cdOffset === 0xFFFFFFFF) {
+        return [{label: "Entries", value: "ZIP64 end record (count is not in the basic field)"}];
+    }
+    return [{label: "Entries", value: `${entries.toLocaleString("en-US")} ${entries === 1 ? "entry" : "entries"}`}];
+}
+
+function inspectWavDetails(bytes) {
+    const details = [{label: "Container", value: "RIFF WAVE"}];
+    const formats = {1: "PCM", 3: "IEEE float", 6: "A-law", 7: "µ-law", 0xFFFE: "Extensible"};
+    let offset = 12;
+    let chunks = 0;
+    while (offset + 8 <= bytes.length && chunks < 64) {
+        const id = inspectText(bytes, offset, 4);
+        const size = inspectU32LE(bytes, offset + 4);
+        if (id === "fmt " && size >= 16 && offset + 24 <= bytes.length) {
+            const format = inspectU16LE(bytes, offset + 8);
+            const channels = inspectU16LE(bytes, offset + 10);
+            const sampleRate = inspectU32LE(bytes, offset + 12);
+            const bits = inspectU16LE(bytes, offset + 22);
+            details.push({
+                label: "Format",
+                value: `${formats[format] || `code ${format}`}, ${channels === 1 ? "mono" : `${channels} ch`}, ${sampleRate.toLocaleString("en-US")} Hz, ${bits}-bit`
+            });
+            break;
+        }
+        const next = offset + 8 + size + (size & 1);
+        if (next <= offset || next > bytes.length) break;
+        offset = next;
+        chunks++;
+    }
+    return details;
+}
+
+function inspectFlacDetails(bytes) {
+    const details = [{label: "Container", value: "FLAC"}];
+    if (bytes.length >= 26 && (bytes[4] & 0x7F) === 0) {
+        const blockLength = (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
+        if (blockLength >= 18) {
+            const hi = inspectU32BE(bytes, 18);
+            const sampleRate = hi >>> 12;
+            const channels = ((hi >>> 9) & 0x7) + 1;
+            const bits = ((hi >>> 4) & 0x1F) + 1;
+            const totalSamples = (hi & 0xF) * 4294967296 + inspectU32BE(bytes, 22);
+            if (sampleRate) {
+                let value = `${sampleRate.toLocaleString("en-US")} Hz, ${channels === 1 ? "mono" : `${channels} ch`}, ${bits}-bit`;
+                if (totalSamples) value += `, ${Math.round((totalSamples / sampleRate) * 10) / 10} s`;
+                details.push({label: "Stream info", value});
+            }
+        }
+    }
+    return details;
+}
+
+function inspectMp3Frame(bytes, offset) {
+    const max = Math.min(bytes.length - 4, offset + 1024);
+    for (let at = Math.max(0, offset); at <= max; at++) {
+        if (bytes[at] !== 0xFF || (bytes[at + 1] & 0xE0) !== 0xE0) continue;
+        const b1 = bytes[at + 1];
+        const b2 = bytes[at + 2];
+        const b3 = bytes[at + 3];
+        const ver = (b1 >> 3) & 3;
+        const layerBits = (b1 >> 1) & 3;
+        if (ver === 1 || layerBits === 0) continue;
+        const brIndex = (b2 >> 4) & 0xF;
+        const srIndex = (b2 >> 2) & 3;
+        if (brIndex === 0 || brIndex === 15 || srIndex === 3) continue;
+        const mpeg1 = ver === 3;
+        const layer = 4 - layerBits;
+        const brTable = mpeg1
+            ? (layer === 1 ? [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448]
+                : layer === 2 ? [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384]
+                    : [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320])
+            : (layer === 1 ? [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256]
+                : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]);
+        const rates = mpeg1 ? [44100, 48000, 32000] : ver === 2 ? [22050, 24000, 16000] : [11025, 12000, 8000];
+        const versions = {3: "MPEG 1", 2: "MPEG 2", 0: "MPEG 2.5"};
+        const layers = ["", "I", "II", "III"];
+        const channels = ((b3 >> 6) & 3) === 3 ? "mono" : "stereo";
+        return `${versions[ver]} Layer ${layers[layer]}, ${brTable[brIndex]} kbps, ${rates[srIndex].toLocaleString("en-US")} Hz, ${channels}`;
+    }
+    return "";
+}
+
+function inspectMp3Details(bytes) {
+    const details = [];
+    let audioOffset = 0;
+    if (ascii(bytes, 0, "ID3") && bytes.length >= 10) {
+        const major = bytes[3];
+        const minor = bytes[4];
+        const flags = bytes[5];
+        const size = ((bytes[6] & 0x7F) << 21) | ((bytes[7] & 0x7F) << 14) | ((bytes[8] & 0x7F) << 7) | (bytes[9] & 0x7F);
+        let value = `ID3v2.${major}.${minor}, ${size.toLocaleString("en-US")} B`;
+        if (flags & 0x40) value += ", extended header";
+        if (flags & 0x10) value += ", footer";
+        details.push({label: "ID3 tag", value});
+        audioOffset = 10 + size;
+    }
+    if (bytes.length >= 128 && ascii(bytes, bytes.length - 128, "TAG")) {
+        details.push({label: "ID3v1 tag", value: "Present in the last 128 bytes"});
+    }
+    const frame = audioOffset + 4 <= bytes.length ? inspectMp3Frame(bytes, audioOffset) : "";
+    if (frame) details.push({label: "First frame", value: frame});
+    if (!details.length) details.push({label: "Audio header", value: "MPEG frame sync, but no full header was parsed"});
+    return details;
+}
+
+function inspectFormatDetails(bytes, sniffed) {
+    if (sniffed === "image/png") return inspectPngDetails(bytes);
+    if (sniffed === "image/jpeg") return inspectJpegDetails(bytes);
+    if (sniffed === "image/gif") return inspectGifDetails(bytes);
+    if (sniffed === "application/pdf") return inspectPdfDetails(bytes);
+    if (sniffed === "application/zip" || (bytes[0] === 0x50 && bytes[1] === 0x4b)) return inspectZipDetails(bytes);
+    if (sniffed === "audio/wav") return inspectWavDetails(bytes);
+    if (sniffed === "audio/flac") return inspectFlacDetails(bytes);
+    if (sniffed === "audio/mpeg") return inspectMp3Details(bytes);
+    return [];
+}
+
+function collectPrintableStrings(bytes, start, end, limit, out, seen) {
+    let run = "";
+    const flush = () => {
+        const text = run.trim();
+        run = "";
+        if (text.length < 4 || seen.has(text) || out.length >= limit) return;
+        seen.add(text);
+        out.push(text.length > 120 ? `${text.slice(0, 119)}…` : text);
+    };
+    for (let i = start; i < end && out.length < limit; i++) {
+        const b = bytes[i];
+        if (b >= 0x20 && b <= 0x7e) {
+            if (run.length < 160) run += String.fromCharCode(b);
+        } else {
+            flush();
+        }
+    }
+    flush();
+}
+
+function printableStrings(bytes) {
+    const out = [];
+    const seen = new Set();
+    const whole = bytes.length <= INSPECT_WINDOW * 2;
+    if (whole) {
+        collectPrintableStrings(bytes, 0, bytes.length, INSPECT_STRINGS, out, seen);
+    } else {
+        collectPrintableStrings(bytes, 0, INSPECT_WINDOW, 4, out, seen);
+        collectPrintableStrings(bytes, bytes.length - INSPECT_WINDOW, bytes.length, INSPECT_STRINGS, out, seen);
+    }
+    return {strings: out, truncated: !whole};
+}
+
+function inspectEntry(entry) {
+    const bytes = entry.bytes || new Uint8Array();
+    const sniffed = mimeForBytes(bytes);
+    const byName = mimeForName(entry.name);
+    const mime = sniffed || byName || "application/octet-stream";
+    const source = sniffed ? "bytes" : byName ? "file name" : "unknown";
+    const strings = printableStrings(bytes);
+    const previewSource = sniffed || byName || entry.mime || "";
+    const previewMime = previewSource.startsWith("image/") ? previewSource : "";
+    return {
+        typeName: INSPECT_TYPE_NAMES[mime] || "Binary file",
+        mime,
+        source,
+        size: formatSize(bytes.length),
+        byteCount: bytes.length,
+        scanned: strings.truncated ? "First and last 64 KB" : "Whole file",
+        details: inspectFormatDetails(bytes, sniffed),
+        previewMime,
+        strings: strings.strings,
+        truncated: strings.truncated
+    };
+}
+
+function resetInspectorViewer() {
+    viewerToken++;
+    const s = viewerState;
+    if (s) {
+        if (s.noteFlashTimer) clearTimeout(s.noteFlashTimer);
+        s.root?.classList.remove("is-fullscreen");
+        document.body.classList.remove("viewer-expanded");
+    }
+    viewerState = null;
+    if (!viewerPendingUrl) return;
+    try { URL.revokeObjectURL(viewerPendingUrl); } catch { /* already gone */ }
+    viewerPendingUrl = "";
+}
+
+function loadViewerImage(url) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("decode failed"));
+        img.src = url;
+    });
+}
+
+function applyBitPlane(pixels, channelIndex, bit) {
+    for (let i = 0; i < pixels.length; i += 4) {
+        const value = ((pixels[i + channelIndex] >> bit) & 1) ? 255 : 0;
+        pixels[i] = value;
+        pixels[i + 1] = value;
+        pixels[i + 2] = value;
+        pixels[i + 3] = 255;
+    }
+    return pixels;
+}
+
+function applySuperimposed(pixels, bit) {
+    for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = ((pixels[i] >> bit) & 1) ? 255 : 0;
+        pixels[i + 1] = ((pixels[i + 1] >> bit) & 1) ? 255 : 0;
+        pixels[i + 2] = ((pixels[i + 2] >> bit) & 1) ? 255 : 0;
+        pixels[i + 3] = 255;
+    }
+    return pixels;
+}
+
+function viewerNextZoom(current, direction, width = 1, height = 1) {
+    const longest = Math.max(1, width, height);
+    const maxScale = Math.min(VIEWER_ZOOM_LEVELS[VIEWER_ZOOM_LEVELS.length - 1], VIEWER_MAX_ZOOM_PX / longest);
+    const levels = VIEWER_ZOOM_LEVELS.filter(level => level <= maxScale + 1e-9);
+    if (direction > 0) return levels.find(level => level > current * 1.02) ?? null;
+    let previous = null;
+    for (const level of levels) {
+        if (level < current / 1.02) previous = level;
+    }
+    return previous;
+}
+
+function viewerFitScale(width, height, stageWidth, stageHeight) {
+    const fit = Math.min(
+        Math.max(40, stageWidth - 24) / width,
+        Math.max(40, stageHeight - 24) / height
+    );
+    return Math.max(0.02, Math.min(16, fit));
+}
+
+function viewerMarkup() {
+    const channelOptions = [["base", "Base image"], ["super", "Superimposed RGB"], ["red", "Red"], ["green", "Green"], ["blue", "Blue"], ["alpha", "Alpha"]]
+        .map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    const bitOptions = Array.from({length: 8}, (_, bit) =>
+        `<option value="${bit}">${bit}${bit === 0 ? " (LSB)" : bit === 7 ? " (MSB)" : ""}</option>`).join("");
+    return `
+        <div class="inspector-viewer">
+            <div class="viewer-controls" id="viewerControls" hidden>
+                <div class="viewer-pickers">
+                    <label class="viewer-field"><span>View</span><select id="viewerView" title="Superimposed RGB combines the red, green and blue bit planes of one bit into a colour image.">${channelOptions}</select></label>
+                    <label class="viewer-field"><span>Bit</span><select id="viewerBit" title="Bit 0 is the least significant bit; bit 7 is the most significant bit." disabled>${bitOptions}</select></label>
+                </div>
+                <div class="viewer-zoom" role="group" aria-label="Image zoom">
+                    <button type="button" id="viewerZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+                    <output id="viewerZoomLabel" aria-label="Zoom level">100%</output>
+                    <button type="button" id="viewerZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+                    <button type="button" id="viewerFit" title="Fit the image in the viewer">Fit</button>
+                    <button type="button" id="viewerActual" title="Show the image at 100%">1:1</button>
+                </div>
+                <button type="button" class="viewer-fullscreen-btn" id="viewerFullscreen" title="Open in a full-window box" aria-label="Open in a full-window box" aria-pressed="false">Full screen</button>
+            </div>
+            <div class="viewer-stage" id="viewerStage" tabindex="0" aria-label="Image preview viewport, loading" aria-busy="true">
+                <div class="viewer-stage-inner">
+                    <p class="viewer-message" id="viewerMessage">Loading image preview…</p>
+                    <canvas id="viewerCanvas" class="viewer-canvas" role="img" aria-label="Image preview" hidden></canvas>
+                </div>
+            </div>
+            <p class="inspector-note" id="viewerNote" hidden></p>
+        </div>
+    `;
+}
+
+function showViewerError() {
+    const message = $("#viewerMessage");
+    const stage = $("#viewerStage");
+    const controls = $("#viewerControls");
+    const note = $("#viewerNote");
+    if (message) {
+        message.textContent = "This browser cannot show a preview of this image.";
+        message.hidden = false;
+    }
+    if (stage) {
+        stage.setAttribute("aria-busy", "false");
+        stage.setAttribute("aria-label", "Image preview unavailable");
+    }
+    if (controls) controls.hidden = true;
+    if (note) note.hidden = true;
+}
+
+function updateViewerLabels() {
+    const s = viewerState;
+    if (!s) return;
+    const channel = s.view === "base" || s.view === "super" ? "" : `${s.view[0].toUpperCase()}${s.view.slice(1)}`;
+    const viewLabel = s.view === "base"
+        ? `Base image of ${s.name}`
+        : s.view === "super"
+            ? `Superimposed RGB bit ${s.bit} plane of ${s.name}`
+            : `${channel} bit ${s.bit} plane of ${s.name}`;
+    s.canvas.setAttribute("aria-label", `${viewLabel}, ${s.width} × ${s.height} pixels, shown at ${Math.round(s.scale * 100)}%`);
+    s.zoomLabel.textContent = `${Math.round(s.scale * 100)}%`;
+    s.zoomLabel.title = `${Math.round(s.width * s.scale)} × ${Math.round(s.height * s.scale)} px on screen`;
+    s.viewSelect.value = s.view;
+    s.bitSelect.value = String(s.bit);
+    s.bitSelect.disabled = s.view === "base" || s.reduced;
+    const notes = [];
+    if (s.view === "base") {
+        if (s.reduced) notes.push(`Reduced from ${s.origW} × ${s.origH} px; bit planes need an image with 8 million pixels or fewer and no side over 4096 px.`);
+        notes.push("Drag the image to pan. Use Ctrl + scroll to zoom.");
+    } else if (s.view === "super") {
+        notes.push("Red, green and blue show that channel's bit; white = all three are 1, black = all three are 0. Drag the image to pan; use Ctrl + scroll to zoom.");
+    } else {
+        notes.push("White = 1, black = 0. Drag the image to pan; use Ctrl + scroll to zoom.");
+    }
+    if (s.fullscreen) notes.push("Press Escape to exit full screen.");
+    s.note.textContent = notes.join(" ");
+    s.zoomOut.disabled = viewerNextZoom(s.scale, -1, s.width, s.height) == null;
+    s.zoomIn.disabled = viewerNextZoom(s.scale, 1, s.width, s.height) == null;
+    s.fit.setAttribute("aria-pressed", String(s.mode === "fit"));
+    s.actual.setAttribute("aria-pressed", String(s.mode === "manual" && Math.abs(s.scale - 1) < 0.001));
+}
+
+function applyViewerZoom() {
+    const s = viewerState;
+    if (!s) return;
+    if (s.mode === "fit" && s.stage.clientWidth > 0 && s.stage.clientHeight > 0) {
+        s.scale = viewerFitScale(s.width, s.height, s.stage.clientWidth, s.stage.clientHeight);
+    }
+    const onScreenW = Math.max(1, Math.round(s.width * s.scale));
+    const onScreenH = Math.max(1, Math.round(s.height * s.scale));
+    s.canvas.style.width = `${onScreenW}px`;
+    s.canvas.style.height = `${onScreenH}px`;
+    s.canvas.classList.toggle("pixelated", s.view !== "base" || s.scale >= 1);
+    s.stage.classList.toggle("can-pan", s.stage.scrollWidth > s.stage.clientWidth + 1 || s.stage.scrollHeight > s.stage.clientHeight + 1);
+    updateViewerLabels();
+    if (s.mode === "fit" && (s.stage.clientWidth <= 0 || s.stage.clientHeight <= 0) && !s.fitPending) {
+        s.fitPending = true;
+        requestAnimationFrame(() => {
+            s.fitPending = false;
+            if (viewerState === s && s.mode === "fit") applyViewerZoom();
+        });
+    }
+}
+
+function renderViewerView() {
+    const s = viewerState;
+    if (!s) return;
+    if (s.view === "base" || s.reduced) {
+        s.ctx.clearRect(0, 0, s.width, s.height);
+        s.ctx.drawImage(s.base, 0, 0);
+    } else if (s.view === "super") {
+        const image = s.baseCtx.getImageData(0, 0, s.width, s.height);
+        applySuperimposed(image.data, s.bit);
+        s.ctx.putImageData(image, 0, 0);
+    } else {
+        const channel = VIEWER_CHANNELS[s.view];
+        const image = s.baseCtx.getImageData(0, 0, s.width, s.height);
+        applyBitPlane(image.data, channel, s.bit);
+        s.ctx.putImageData(image, 0, 0);
+    }
+    applyViewerZoom();
+}
+
+function zoomViewerAt(next, clientX = null, clientY = null) {
+    const s = viewerState;
+    if (!s || next == null) return;
+    const stageRect = s.stage.getBoundingClientRect();
+    const canvasRect = s.canvas.getBoundingClientRect();
+    const anchorX = clientX == null ? stageRect.left + s.stage.clientWidth / 2 : clientX;
+    const anchorY = clientY == null ? stageRect.top + s.stage.clientHeight / 2 : clientY;
+    const fx = canvasRect.width ? Math.min(1, Math.max(0, (anchorX - canvasRect.left) / canvasRect.width)) : 0.5;
+    const fy = canvasRect.height ? Math.min(1, Math.max(0, (anchorY - canvasRect.top) / canvasRect.height)) : 0.5;
+    s.mode = "manual";
+    s.scale = next;
+    applyViewerZoom();
+    const nextRect = s.canvas.getBoundingClientRect();
+    s.stage.scrollLeft += nextRect.left + fx * nextRect.width - anchorX;
+    s.stage.scrollTop += nextRect.top + fy * nextRect.height - anchorY;
+}
+
+function stepViewerZoom(direction) {
+    const s = viewerState;
+    if (!s) return;
+    zoomViewerAt(viewerNextZoom(s.scale, direction, s.width, s.height));
+}
+
+function flashViewerNote(s) {
+    if (!s || !s.note || s.note.hidden || !s.note.textContent) return;
+    if (s.noteFlashTimer) clearTimeout(s.noteFlashTimer);
+    s.note.classList.remove("is-flashing");
+    void s.note.offsetWidth;
+    s.note.classList.add("is-flashing");
+    s.noteFlashTimer = setTimeout(() => {
+        s.noteFlashTimer = 0;
+        s.note.classList.remove("is-flashing");
+    }, 1600);
+}
+
+function startViewerPan(ev) {
+    const s = viewerState;
+    if (!s || ev.button !== 0 || ev.pointerType === "touch") return;
+    if (!ev.target.closest || !ev.target.closest(".viewer-stage-inner")) return;
+    s.pan = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, left: s.stage.scrollLeft, top: s.stage.scrollTop, moved: false};
+    try { s.stage.setPointerCapture(ev.pointerId); } catch { /* no capture */ }
+    s.stage.classList.add("is-panning");
+    ev.preventDefault();
+}
+
+function moveViewerPan(ev) {
+    const s = viewerState;
+    if (!s || !s.pan || s.pan.id !== ev.pointerId) return;
+    const dx = ev.clientX - s.pan.x;
+    const dy = ev.clientY - s.pan.y;
+    if (!s.pan.moved && Math.hypot(dx, dy) < 3) return;
+    s.pan.moved = true;
+    s.stage.scrollLeft = s.pan.left - dx;
+    s.stage.scrollTop = s.pan.top - dy;
+    ev.preventDefault();
+}
+
+function endViewerPan(ev) {
+    const s = viewerState;
+    if (!s || !s.pan || s.pan.id !== ev.pointerId) return;
+    const click = ev.type === "pointerup" && !s.pan.moved;
+    s.pan = null;
+    s.stage.classList.remove("is-panning");
+    try {
+        if (s.stage.hasPointerCapture(ev.pointerId)) s.stage.releasePointerCapture(ev.pointerId);
+    } catch { /* already gone */ }
+    if (click) flashViewerNote(s);
+}
+
+function zoomViewerOnWheel(ev) {
+    const s = viewerState;
+    if (!s || !ev.ctrlKey) return;
+    if (!ev.target.closest || !ev.target.closest(".inspector-viewer")) return;
+    ev.preventDefault();
+    const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? 100 : 1;
+    const delta = ev.deltaY * unit;
+    if (!delta) return;
+    if (Math.sign(delta) !== Math.sign(s.wheelDelta)) s.wheelDelta = 0;
+    s.wheelDelta += delta;
+    if (Math.abs(s.wheelDelta) < 40) return;
+    const direction = s.wheelDelta < 0 ? 1 : -1;
+    s.wheelDelta = 0;
+    const next = viewerNextZoom(s.scale, direction, s.width, s.height);
+    if (next == null) return;
+    zoomViewerAt(next, ev.clientX, ev.clientY);
+}
+
+function setViewerMode(mode) {
+    const s = viewerState;
+    if (!s) return;
+    if (mode === "fit") {
+        s.mode = "fit";
+        applyViewerZoom();
+        s.stage.scrollLeft = 0;
+        s.stage.scrollTop = 0;
+        return;
+    }
+    zoomViewerAt(1);
+}
+
+function syncViewerFullscreen() {
+    const s = viewerState;
+    if (!s) return;
+    const expanded = s.root.classList.contains("is-fullscreen");
+    s.fullscreen = expanded;
+    if (s.fullBtn) {
+        const label = expanded ? "Exit full screen" : "Full screen";
+        if (s.fullBtn.textContent !== label) s.fullBtn.textContent = label;
+        const hint = expanded ? "Exit full screen" : "Open in a full-window box";
+        s.fullBtn.title = hint;
+        s.fullBtn.setAttribute("aria-label", hint);
+        s.fullBtn.setAttribute("aria-pressed", String(expanded));
+    }
+    requestAnimationFrame(() => {
+        if (viewerState !== s) return;
+        applyViewerZoom();
+        if (s.mode === "fit") {
+            s.stage.scrollLeft = 0;
+            s.stage.scrollTop = 0;
+        }
+    });
+}
+
+function exitViewerFullscreen() {
+    const s = viewerState;
+    if (!s) return;
+    s.root.classList.remove("is-fullscreen");
+    document.body.classList.remove("viewer-expanded");
+    syncViewerFullscreen();
+    if (s.fullBtn) s.fullBtn.focus();
+}
+
+function toggleViewerFullscreen() {
+    const s = viewerState;
+    if (!s) return;
+    if (s.root.classList.contains("is-fullscreen")) {
+        exitViewerFullscreen();
+        return;
+    }
+    s.root.classList.add("is-fullscreen");
+    document.body.classList.add("viewer-expanded");
+    syncViewerFullscreen();
+}
+
+function setViewerOption(kind, value) {
+    const s = viewerState;
+    if (!s) return;
+    if (kind === "view") {
+        const valid = value === "base" || value === "super" || Object.prototype.hasOwnProperty.call(VIEWER_CHANNELS, value);
+        s.view = valid ? value : "base";
+        if (s.reduced) s.view = "base";
+    } else if (kind === "bit") {
+        const bit = Number(value);
+        s.bit = Number.isInteger(bit) && bit >= 0 && bit <= 7 ? bit : 0;
+    }
+    renderViewerView();
+}
+
+async function initInspectorViewer(entry, info) {
+    const token = ++viewerToken;
+    const url = URL.createObjectURL(new Blob([entry.bytes], {type: info.previewMime}));
+    viewerPendingUrl = url;
+    let img;
+    try {
+        img = await loadViewerImage(url);
+    } catch {
+        if (token === viewerToken) showViewerError();
+        return;
+    } finally {
+        if (viewerPendingUrl === url) viewerPendingUrl = "";
+        try { URL.revokeObjectURL(url); } catch { /* already gone */ }
+    }
+    if (token !== viewerToken) return;
+    try {
+        const origW = img.naturalWidth;
+        const origH = img.naturalHeight;
+        if (!origW || !origH) throw new Error("empty image");
+        const ratio = Math.min(
+            1,
+            Math.sqrt(VIEWER_MAX_PIXELS / (origW * origH)),
+            VIEWER_MAX_SIDE / Math.max(origW, origH)
+        );
+        const width = Math.max(1, Math.round(origW * ratio));
+        const height = Math.max(1, Math.round(origH * ratio));
+        const reduced = width !== origW || height !== origH;
+        const base = document.createElement("canvas");
+        base.width = width;
+        base.height = height;
+        const baseCtx = base.getContext("2d", {willReadFrequently: true});
+        if (!baseCtx) throw new Error("no canvas context");
+        baseCtx.imageSmoothingEnabled = true;
+        baseCtx.imageSmoothingQuality = "high";
+        baseCtx.drawImage(img, 0, 0, width, height);
+        const canvas = $("#viewerCanvas");
+        const stage = $("#viewerStage");
+        const controls = $("#viewerControls");
+        const viewSelect = $("#viewerView");
+        const bitSelect = $("#viewerBit");
+        const root = canvas ? canvas.closest(".inspector-viewer") : null;
+        if (!canvas || !stage || !controls || !viewSelect || !bitSelect || !root) return;
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("no display context");
+        if (reduced) {
+            for (const option of [...viewSelect.options]) {
+                if (option.value !== "base") option.disabled = true;
+            }
+            viewSelect.title = "Bit planes need an image with 8 million pixels or fewer and no side over 4096 px.";
+        }
+        viewerState = {
+            token,
+            entryId: entry.id,
+            name: entry.name,
+            origW,
+            origH,
+            width,
+            height,
+            reduced,
+            base,
+            baseCtx,
+            canvas,
+            ctx,
+            root,
+            stage,
+            viewSelect,
+            bitSelect,
+            controls,
+            note: $("#viewerNote"),
+            message: $("#viewerMessage"),
+            zoomOut: $("#viewerZoomOut"),
+            zoomIn: $("#viewerZoomIn"),
+            zoomLabel: $("#viewerZoomLabel"),
+            fit: $("#viewerFit"),
+            actual: $("#viewerActual"),
+            fullBtn: $("#viewerFullscreen"),
+            view: "base",
+            bit: 0,
+            mode: "fit",
+            scale: 1,
+            wheelDelta: 0,
+            pan: null,
+            noteFlashTimer: 0,
+            fitPending: false,
+            fullscreen: false
+        };
+        stage.addEventListener("pointerdown", startViewerPan);
+        stage.addEventListener("pointermove", moveViewerPan);
+        stage.addEventListener("pointerup", endViewerPan);
+        stage.addEventListener("pointercancel", endViewerPan);
+        stage.addEventListener("lostpointercapture", endViewerPan);
+        stage.setAttribute("aria-busy", "false");
+        stage.setAttribute("aria-label", "Image preview viewport");
+        viewerState.message.hidden = true;
+        viewerState.note.hidden = false;
+        controls.hidden = false;
+        canvas.hidden = false;
+        renderViewerView();
+    } catch {
+        if (token === viewerToken) showViewerError();
+    }
+}
+
+function renderInspector(entry, info) {
+    resetInspectorViewer();
+    $("#fileInspectorTitle").textContent = entry.name;
+    const hasPreview = Boolean(info.previewMime && entry.bytes.length);
+    const preview = hasPreview
+        ? `<section class="inspector-section" aria-labelledby="inspectorPreviewTitle">
+            <h4 id="inspectorPreviewTitle">Image preview</h4>
+            ${viewerMarkup()}
+        </section>`
+        : "";
+    const sizeText = `${info.size} · ${info.byteCount.toLocaleString("en-US")} ${info.byteCount === 1 ? "byte" : "bytes"}`;
+    const details = info.details.length
+        ? `<dl class="inspector-facts">${info.details.map(item => `<dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.value)}</dd>`).join("")}</dl>`
+        : `<p class="inspector-empty">No format-specific details for this file type.</p>`;
+    const strings = info.strings.length
+        ? `<ul class="inspector-strings">${info.strings.map(text => `<li><code>${escapeHtml(text)}</code></li>`).join("")}</ul>`
+        : `<p class="inspector-empty">No printable strings of 4 or more characters were found${info.truncated ? " in the sampled ranges" : ""}.</p>`;
+    const scanNote = info.truncated
+        ? `<p class="inspector-note">Strings come from the first and last 64 KB only.</p>`
+        : "";
+    $("#fileInspectorBody").innerHTML = `
+        ${preview}
+        <dl class="inspector-facts">
+            <dt>Type</dt>
+            <dd>${escapeHtml(info.typeName)}<span class="inspector-sub">${escapeHtml(info.mime)} · from ${escapeHtml(info.source)}</span></dd>
+            <dt>Size</dt>
+            <dd>${escapeHtml(sizeText)}</dd>
+            <dt>String scan</dt>
+            <dd>${escapeHtml(info.scanned)}</dd>
+        </dl>
+        <section class="inspector-section" aria-labelledby="inspectorDetailsTitle">
+            <h4 id="inspectorDetailsTitle">Format details</h4>
+            ${details}
+        </section>
+        <section class="inspector-section" aria-labelledby="inspectorStringsTitle">
+            <h4 id="inspectorStringsTitle">Printable strings</h4>
+            ${strings}
+            ${scanNote}
+        </section>
+        <p class="inspector-note">Read-only. This does not start a run or change the selected file.</p>
+    `;
+    if (hasPreview) void initInspectorViewer(entry, info);
+}
+
+function syncInspectorChrome() {
+    const panel = $("#fileInspector");
+    const layout = $("#fileQueueLayout");
+    if (!panel) return;
+    const entry = files.find(item => item.id === inspectedId) || null;
+    if (!entry) inspectedId = null;
+    const open = Boolean(entry);
+    panel.hidden = !open;
+    if (layout) layout.classList.toggle("inspecting", open);
+    for (const button of $$("#fileList [data-inspect-id]")) {
+        const on = open && Number(button.dataset.inspectId) === inspectedId;
+        button.classList.toggle("on", on);
+        button.setAttribute("aria-expanded", on ? "true" : "false");
+    }
+}
+
+function closeInspector(returnFocus = false) {
+    const id = inspectedId;
+    if (id == null) return;
+    inspectedId = null;
+    resetInspectorViewer();
+    $("#fileInspectorBody").replaceChildren();
+    syncInspectorChrome();
+    if (!returnFocus) return;
+    const button = $$("#fileList [data-inspect-id]").find(item => Number(item.dataset.inspectId) === id);
+    if (button && !button.disabled) button.focus({preventScroll: true});
+}
+
+function toggleInspector(id) {
+    if (running) return;
+    const entry = files.find(item => item.id === id);
+    if (!entry) return;
+    if (inspectedId === id) {
+        closeInspector();
+        return;
+    }
+    inspectedId = id;
+    renderInspector(entry, inspectEntry(entry));
+    syncInspectorChrome();
 }
 
 /* ---------------------------------------------------------------- result model */
@@ -595,7 +1686,8 @@ function mimeForBytes(bytes) {
     if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
     if (ascii(bytes, 4, "ftyp")) return "audio/mp4";
     if (ascii(bytes, 0, "%PDF")) return "application/pdf";
-    if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) return "application/zip";
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b &&
+        ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06))) return "application/zip";
     if (bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
     return "";
 }
@@ -2141,15 +3233,63 @@ function init() {
         const choice = ev.target.closest(".palette-choice");
         if (choice) setPalette(choice.dataset.palette);
     });
+    $("#fileInspectorClose").addEventListener("click", () => closeInspector(true));
+    const inspectorBody = $("#fileInspectorBody");
+    inspectorBody.addEventListener("click", ev => {
+        if (!viewerState) return;
+        if (ev.target.closest("#viewerZoomOut")) {
+            stepViewerZoom(-1);
+            return;
+        }
+        if (ev.target.closest("#viewerZoomIn")) {
+            stepViewerZoom(1);
+            return;
+        }
+        if (ev.target.closest("#viewerFit")) {
+            setViewerMode("fit");
+            return;
+        }
+        if (ev.target.closest("#viewerActual")) {
+            setViewerMode("actual");
+            return;
+        }
+        if (ev.target.closest("#viewerFullscreen")) {
+            toggleViewerFullscreen();
+            return;
+        }
+    });
+    inspectorBody.addEventListener("wheel", zoomViewerOnWheel, {passive: false});
+    inspectorBody.addEventListener("change", ev => {
+        if (!viewerState) return;
+        if (ev.target === viewerState.viewSelect) setViewerOption("view", ev.target.value);
+        else if (ev.target === viewerState.bitSelect) setViewerOption("bit", ev.target.value);
+    });
+    window.addEventListener("resize", () => {
+        if (!viewerState || viewerState.mode !== "fit") return;
+        applyViewerZoom();
+        viewerState.stage.scrollLeft = 0;
+        viewerState.stage.scrollTop = 0;
+    });
     document.addEventListener("pointerdown", ev => {
         if ($("#simpleSettings").hidden) return;
         if (ev.target.closest("#simpleSettings, #simpleSettingsBtn")) return;
         setSettingsOpen(false);
     });
     document.addEventListener("keydown", ev => {
-        if (ev.key === "Escape" && !$("#simpleSettings").hidden) {
+        if (ev.key !== "Escape") return;
+        if (viewerState?.fullscreen) {
+            ev.preventDefault();
+            exitViewerFullscreen();
+            return;
+        }
+        if (!$("#simpleSettings").hidden) {
             setSettingsOpen(false);
             $("#simpleSettingsBtn").focus();
+            return;
+        }
+        if (inspectedId != null) {
+            ev.preventDefault();
+            closeInspector(true);
         }
     });
     initBackToTop();
@@ -2236,6 +3376,7 @@ function init() {
 
     const picker = $("#fileInput");
     $("#dropZone").addEventListener("click", () => picker.click());
+    $("#pasteFilesBtn").addEventListener("click", () => void pasteFromClipboard());
     picker.addEventListener("change", () => {
         const chosen = [...picker.files];
         picker.value = "";
@@ -2252,11 +3393,39 @@ function init() {
         zone.classList.remove("dragging");
         void addFiles([...(ev.dataTransfer?.files || [])]);
     });
+    document.addEventListener("paste", ev => {
+        if (direction !== "decode" || running) return;
+        const data = ev.clipboardData;
+        if (!data) return;
+        const pastedFiles = clipboardFilesFrom(data);
+        const target = document.activeElement instanceof Element ? document.activeElement : ev.target;
+        const editing = isEditableTarget(target);
+        if (pastedFiles.length) {
+            // A rich copy can carry both text and an image. Let a focused field keep its text.
+            if (editing && clipboardHasPlainText(data)) return;
+            ev.preventDefault();
+            void addClipboardFiles(pastedFiles);
+            return;
+        }
+        // On the Files tab, Ctrl+V with text goes to the Text tab instead of doing nothing.
+        if (activeTab === "files" && !editing) {
+            const text = data.getData("text/plain");
+            if (!text) return;
+            ev.preventDefault();
+            pasteTextIntoTextTab(text);
+        }
+    });
     $("#fileList").addEventListener("click", ev => {
         const remove = ev.target.closest("[data-remove-id]");
         if (remove) {
             ev.stopPropagation();
             removeFile(Number(remove.dataset.removeId));
+            return;
+        }
+        const inspect = ev.target.closest("[data-inspect-id]");
+        if (inspect) {
+            ev.stopPropagation();
+            toggleInspector(Number(inspect.dataset.inspectId));
             return;
         }
         const pick = ev.target.closest("[data-pick-id]");
@@ -2410,5 +3579,8 @@ function init() {
 }
 
 window.addEventListener("DOMContentLoaded", init);
-window.addEventListener("pagehide", saveState);
+window.addEventListener("pagehide", () => {
+    resetInspectorViewer();
+    saveState();
+});
 })();

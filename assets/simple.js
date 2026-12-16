@@ -80,9 +80,10 @@ let files = [];
 let fileSeq = 0;
 let selectedFile = null;
 let inspectedId = null;
+const viewerStates = new Map();
+const viewerPendingUrls = new Map();
+const viewerLoadTokens = new WeakMap();
 let viewerToken = 0;
-let viewerState = null;
-let viewerPendingUrl = "";
 let direction = "decode";
 let activeTab = "text";
 let depth = "quick";
@@ -122,6 +123,7 @@ let pastedImageSeq = 0;
 let pastedFileSeq = 0;
 let pasteStatusTimer = 0;
 let clipboardBusy = false;
+let answerMediaToken = 0;
 
 function formatSize(n) {
     const size = Number(n) || 0;
@@ -1022,18 +1024,38 @@ function inspectEntry(entry) {
     };
 }
 
-function resetInspectorViewer() {
-    viewerToken++;
-    const s = viewerState;
+function syncViewerExpanded() {
+    document.body.classList.toggle("viewer-expanded", [...viewerStates.values()].some(s => s.fullscreen));
+}
+
+function resetViewer(root) {
+    if (!root) return;
+    viewerLoadTokens.set(root, ++viewerToken);
+    const s = viewerStates.get(root);
     if (s) {
         if (s.noteFlashTimer) clearTimeout(s.noteFlashTimer);
-        s.root?.classList.remove("is-fullscreen");
-        document.body.classList.remove("viewer-expanded");
+        s.root.classList.remove("is-fullscreen");
+        s.fullscreen = false;
+        viewerStates.delete(root);
+        syncViewerExpanded();
     }
-    viewerState = null;
-    if (!viewerPendingUrl) return;
-    try { URL.revokeObjectURL(viewerPendingUrl); } catch { /* already gone */ }
-    viewerPendingUrl = "";
+    const pending = viewerPendingUrls.get(root);
+    if (!pending) return;
+    viewerPendingUrls.delete(root);
+    try { URL.revokeObjectURL(pending); } catch { /* already gone */ }
+}
+
+function resetViewersIn(container) {
+    if (!container) return;
+    for (const root of [...container.querySelectorAll(".inspector-viewer")]) resetViewer(root);
+}
+
+function resetInspectorViewer() {
+    resetViewersIn($("#fileInspectorBody"));
+}
+
+function resetAllViewers() {
+    for (const root of new Set([...viewerStates.keys(), ...viewerPendingUrls.keys()])) resetViewer(root);
 }
 
 function loadViewerImage(url) {
@@ -1094,36 +1116,37 @@ function viewerMarkup() {
         `<option value="${bit}">${bit}${bit === 0 ? " (LSB)" : bit === 7 ? " (MSB)" : ""}</option>`).join("");
     return `
         <div class="inspector-viewer">
-            <div class="viewer-controls" id="viewerControls" hidden>
+            <div class="viewer-controls" data-viewer-controls hidden>
                 <div class="viewer-pickers">
-                    <label class="viewer-field"><span>View</span><select id="viewerView" title="Superimposed RGB combines the red, green and blue bit planes of one bit into a colour image.">${channelOptions}</select></label>
-                    <label class="viewer-field"><span>Bit</span><select id="viewerBit" title="Bit 0 is the least significant bit; bit 7 is the most significant bit." disabled>${bitOptions}</select></label>
+                    <label class="viewer-field"><span>View</span><select data-viewer-view title="Superimposed RGB combines the red, green and blue bit planes of one bit into a colour image.">${channelOptions}</select></label>
+                    <label class="viewer-field"><span>Bit</span><select data-viewer-bit title="Bit 0 is the least significant bit; bit 7 is the most significant bit." disabled>${bitOptions}</select></label>
                 </div>
                 <div class="viewer-zoom" role="group" aria-label="Image zoom">
-                    <button type="button" id="viewerZoomOut" title="Zoom out" aria-label="Zoom out">−</button>
-                    <output id="viewerZoomLabel" aria-label="Zoom level">100%</output>
-                    <button type="button" id="viewerZoomIn" title="Zoom in" aria-label="Zoom in">+</button>
-                    <button type="button" id="viewerFit" title="Fit the image in the viewer">Fit</button>
-                    <button type="button" id="viewerActual" title="Show the image at 100%">1:1</button>
+                    <button type="button" data-viewer-zoom-out title="Zoom out" aria-label="Zoom out">−</button>
+                    <output data-viewer-zoom-label aria-label="Zoom level">100%</output>
+                    <button type="button" data-viewer-zoom-in title="Zoom in" aria-label="Zoom in">+</button>
+                    <button type="button" data-viewer-fit title="Fit the image in the viewer">Fit</button>
+                    <button type="button" data-viewer-actual title="Show the image at 100%">1:1</button>
                 </div>
-                <button type="button" class="viewer-fullscreen-btn" id="viewerFullscreen" title="Open in a full-window box" aria-label="Open in a full-window box" aria-pressed="false">Full screen</button>
+                <button type="button" class="viewer-fullscreen-btn" data-viewer-fullscreen title="Open in a full-window box" aria-label="Open in a full-window box" aria-pressed="false">Full screen</button>
             </div>
-            <div class="viewer-stage" id="viewerStage" tabindex="0" aria-label="Image preview viewport, loading" aria-busy="true">
+            <div class="viewer-stage" data-viewer-stage tabindex="0" aria-label="Image preview viewport, loading" aria-busy="true">
                 <div class="viewer-stage-inner">
-                    <p class="viewer-message" id="viewerMessage">Loading image preview…</p>
-                    <canvas id="viewerCanvas" class="viewer-canvas" role="img" aria-label="Image preview" hidden></canvas>
+                    <p class="viewer-message" data-viewer-message>Loading image preview…</p>
+                    <canvas class="viewer-canvas" data-viewer-canvas role="img" aria-label="Image preview" hidden></canvas>
                 </div>
             </div>
-            <p class="inspector-note" id="viewerNote" hidden></p>
+            <p class="inspector-note" data-viewer-note hidden></p>
         </div>
     `;
 }
 
-function showViewerError() {
-    const message = $("#viewerMessage");
-    const stage = $("#viewerStage");
-    const controls = $("#viewerControls");
-    const note = $("#viewerNote");
+function showViewerError(root) {
+    if (!root) return;
+    const message = $("[data-viewer-message]", root);
+    const stage = $("[data-viewer-stage]", root);
+    const controls = $("[data-viewer-controls]", root);
+    const note = $("[data-viewer-note]", root);
     if (message) {
         message.textContent = "This browser cannot show a preview of this image.";
         message.hidden = false;
@@ -1136,8 +1159,7 @@ function showViewerError() {
     if (note) note.hidden = true;
 }
 
-function updateViewerLabels() {
-    const s = viewerState;
+function updateViewerLabels(s) {
     if (!s) return;
     const channel = s.view === "base" || s.view === "super" ? "" : `${s.view[0].toUpperCase()}${s.view.slice(1)}`;
     const viewLabel = s.view === "base"
@@ -1168,8 +1190,7 @@ function updateViewerLabels() {
     s.actual.setAttribute("aria-pressed", String(s.mode === "manual" && Math.abs(s.scale - 1) < 0.001));
 }
 
-function applyViewerZoom() {
-    const s = viewerState;
+function applyViewerZoom(s) {
     if (!s) return;
     if (s.mode === "fit" && s.stage.clientWidth > 0 && s.stage.clientHeight > 0) {
         s.scale = viewerFitScale(s.width, s.height, s.stage.clientWidth, s.stage.clientHeight);
@@ -1180,18 +1201,17 @@ function applyViewerZoom() {
     s.canvas.style.height = `${onScreenH}px`;
     s.canvas.classList.toggle("pixelated", s.view !== "base" || s.scale >= 1);
     s.stage.classList.toggle("can-pan", s.stage.scrollWidth > s.stage.clientWidth + 1 || s.stage.scrollHeight > s.stage.clientHeight + 1);
-    updateViewerLabels();
+    updateViewerLabels(s);
     if (s.mode === "fit" && (s.stage.clientWidth <= 0 || s.stage.clientHeight <= 0) && !s.fitPending) {
         s.fitPending = true;
         requestAnimationFrame(() => {
             s.fitPending = false;
-            if (viewerState === s && s.mode === "fit") applyViewerZoom();
+            if (viewerStates.get(s.root) === s && s.mode === "fit") applyViewerZoom(s);
         });
     }
 }
 
-function renderViewerView() {
-    const s = viewerState;
+function renderViewerView(s) {
     if (!s) return;
     if (s.view === "base" || s.reduced) {
         s.ctx.clearRect(0, 0, s.width, s.height);
@@ -1206,11 +1226,10 @@ function renderViewerView() {
         applyBitPlane(image.data, channel, s.bit);
         s.ctx.putImageData(image, 0, 0);
     }
-    applyViewerZoom();
+    applyViewerZoom(s);
 }
 
-function zoomViewerAt(next, clientX = null, clientY = null) {
-    const s = viewerState;
+function zoomViewerAt(s, next, clientX = null, clientY = null) {
     if (!s || next == null) return;
     const stageRect = s.stage.getBoundingClientRect();
     const canvasRect = s.canvas.getBoundingClientRect();
@@ -1220,16 +1239,15 @@ function zoomViewerAt(next, clientX = null, clientY = null) {
     const fy = canvasRect.height ? Math.min(1, Math.max(0, (anchorY - canvasRect.top) / canvasRect.height)) : 0.5;
     s.mode = "manual";
     s.scale = next;
-    applyViewerZoom();
+    applyViewerZoom(s);
     const nextRect = s.canvas.getBoundingClientRect();
     s.stage.scrollLeft += nextRect.left + fx * nextRect.width - anchorX;
     s.stage.scrollTop += nextRect.top + fy * nextRect.height - anchorY;
 }
 
-function stepViewerZoom(direction) {
-    const s = viewerState;
+function stepViewerZoom(s, direction) {
     if (!s) return;
-    zoomViewerAt(viewerNextZoom(s.scale, direction, s.width, s.height));
+    zoomViewerAt(s, viewerNextZoom(s.scale, direction, s.width, s.height));
 }
 
 function flashViewerNote(s) {
@@ -1244,8 +1262,7 @@ function flashViewerNote(s) {
     }, 1600);
 }
 
-function startViewerPan(ev) {
-    const s = viewerState;
+function startViewerPan(ev, s) {
     if (!s || ev.button !== 0 || ev.pointerType === "touch") return;
     if (!ev.target.closest || !ev.target.closest(".viewer-stage-inner")) return;
     s.pan = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, left: s.stage.scrollLeft, top: s.stage.scrollTop, moved: false};
@@ -1254,8 +1271,7 @@ function startViewerPan(ev) {
     ev.preventDefault();
 }
 
-function moveViewerPan(ev) {
-    const s = viewerState;
+function moveViewerPan(ev, s) {
     if (!s || !s.pan || s.pan.id !== ev.pointerId) return;
     const dx = ev.clientX - s.pan.x;
     const dy = ev.clientY - s.pan.y;
@@ -1266,8 +1282,7 @@ function moveViewerPan(ev) {
     ev.preventDefault();
 }
 
-function endViewerPan(ev) {
-    const s = viewerState;
+function endViewerPan(ev, s) {
     if (!s || !s.pan || s.pan.id !== ev.pointerId) return;
     const click = ev.type === "pointerup" && !s.pan.moved;
     s.pan = null;
@@ -1278,8 +1293,7 @@ function endViewerPan(ev) {
     if (click) flashViewerNote(s);
 }
 
-function zoomViewerOnWheel(ev) {
-    const s = viewerState;
+function zoomViewerOnWheel(ev, s) {
     if (!s || !ev.ctrlKey) return;
     if (!ev.target.closest || !ev.target.closest(".inspector-viewer")) return;
     ev.preventDefault();
@@ -1293,24 +1307,22 @@ function zoomViewerOnWheel(ev) {
     s.wheelDelta = 0;
     const next = viewerNextZoom(s.scale, direction, s.width, s.height);
     if (next == null) return;
-    zoomViewerAt(next, ev.clientX, ev.clientY);
+    zoomViewerAt(s, next, ev.clientX, ev.clientY);
 }
 
-function setViewerMode(mode) {
-    const s = viewerState;
+function setViewerMode(s, mode) {
     if (!s) return;
     if (mode === "fit") {
         s.mode = "fit";
-        applyViewerZoom();
+        applyViewerZoom(s);
         s.stage.scrollLeft = 0;
         s.stage.scrollTop = 0;
         return;
     }
-    zoomViewerAt(1);
+    zoomViewerAt(s, 1);
 }
 
-function syncViewerFullscreen() {
-    const s = viewerState;
+function syncViewerFullscreen(s) {
     if (!s) return;
     const expanded = s.root.classList.contains("is-fullscreen");
     s.fullscreen = expanded;
@@ -1322,9 +1334,10 @@ function syncViewerFullscreen() {
         s.fullBtn.setAttribute("aria-label", hint);
         s.fullBtn.setAttribute("aria-pressed", String(expanded));
     }
+    syncViewerExpanded();
     requestAnimationFrame(() => {
-        if (viewerState !== s) return;
-        applyViewerZoom();
+        if (viewerStates.get(s.root) !== s) return;
+        applyViewerZoom(s);
         if (s.mode === "fit") {
             s.stage.scrollLeft = 0;
             s.stage.scrollTop = 0;
@@ -1332,29 +1345,27 @@ function syncViewerFullscreen() {
     });
 }
 
-function exitViewerFullscreen() {
-    const s = viewerState;
+function exitViewerFullscreen(s, focus = true) {
     if (!s) return;
     s.root.classList.remove("is-fullscreen");
-    document.body.classList.remove("viewer-expanded");
-    syncViewerFullscreen();
-    if (s.fullBtn) s.fullBtn.focus();
+    syncViewerFullscreen(s);
+    if (focus && s.fullBtn) s.fullBtn.focus();
 }
 
-function toggleViewerFullscreen() {
-    const s = viewerState;
+function toggleViewerFullscreen(s) {
     if (!s) return;
     if (s.root.classList.contains("is-fullscreen")) {
-        exitViewerFullscreen();
+        exitViewerFullscreen(s);
         return;
     }
+    for (const other of viewerStates.values()) {
+        if (other !== s && other.fullscreen) exitViewerFullscreen(other, false);
+    }
     s.root.classList.add("is-fullscreen");
-    document.body.classList.add("viewer-expanded");
-    syncViewerFullscreen();
+    syncViewerFullscreen(s);
 }
 
-function setViewerOption(kind, value) {
-    const s = viewerState;
+function setViewerOption(s, kind, value) {
     if (!s) return;
     if (kind === "view") {
         const valid = value === "base" || value === "super" || Object.prototype.hasOwnProperty.call(VIEWER_CHANNELS, value);
@@ -1364,28 +1375,37 @@ function setViewerOption(kind, value) {
         const bit = Number(value);
         s.bit = Number.isInteger(bit) && bit >= 0 && bit <= 7 ? bit : 0;
     }
-    renderViewerView();
+    renderViewerView(s);
 }
 
-async function initInspectorViewer(entry, info) {
+async function initViewer(root, source) {
+    if (!root) return;
+    resetViewer(root);
     const token = ++viewerToken;
-    const url = URL.createObjectURL(new Blob([entry.bytes], {type: info.previewMime}));
-    viewerPendingUrl = url;
+    viewerLoadTokens.set(root, token);
+    const bytes = source.bytes || new Uint8Array();
+    const mime = source.mime || "image/png";
+    const name = source.name || "image output";
+    const url = URL.createObjectURL(new Blob([bytes], {type: mime}));
+    viewerPendingUrls.set(root, url);
     let img;
     try {
         img = await loadViewerImage(url);
     } catch {
-        if (token === viewerToken) showViewerError();
+        if (viewerLoadTokens.get(root) === token) showViewerError(root);
         return;
     } finally {
-        if (viewerPendingUrl === url) viewerPendingUrl = "";
-        try { URL.revokeObjectURL(url); } catch { /* already gone */ }
+        if (viewerPendingUrls.get(root) === url) {
+            viewerPendingUrls.delete(root);
+            try { URL.revokeObjectURL(url); } catch { /* already gone */ }
+        }
     }
-    if (token !== viewerToken) return;
+    if (viewerLoadTokens.get(root) !== token || !root.isConnected) return;
     try {
         const origW = img.naturalWidth;
         const origH = img.naturalHeight;
         if (!origW || !origH) throw new Error("empty image");
+        if (typeof source.onLoad === "function") source.onLoad(origW, origH);
         const ratio = Math.min(
             1,
             Math.sqrt(VIEWER_MAX_PIXELS / (origW * origH)),
@@ -1402,13 +1422,12 @@ async function initInspectorViewer(entry, info) {
         baseCtx.imageSmoothingEnabled = true;
         baseCtx.imageSmoothingQuality = "high";
         baseCtx.drawImage(img, 0, 0, width, height);
-        const canvas = $("#viewerCanvas");
-        const stage = $("#viewerStage");
-        const controls = $("#viewerControls");
-        const viewSelect = $("#viewerView");
-        const bitSelect = $("#viewerBit");
-        const root = canvas ? canvas.closest(".inspector-viewer") : null;
-        if (!canvas || !stage || !controls || !viewSelect || !bitSelect || !root) return;
+        const canvas = $("[data-viewer-canvas]", root);
+        const stage = $("[data-viewer-stage]", root);
+        const controls = $("[data-viewer-controls]", root);
+        const viewSelect = $("[data-viewer-view]", root);
+        const bitSelect = $("[data-viewer-bit]", root);
+        if (!canvas || !stage || !controls || !viewSelect || !bitSelect) return;
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -1419,10 +1438,10 @@ async function initInspectorViewer(entry, info) {
             }
             viewSelect.title = "Bit planes need an image with 8 million pixels or fewer and no side over 4096 px.";
         }
-        viewerState = {
+        const s = {
             token,
-            entryId: entry.id,
-            name: entry.name,
+            root,
+            name,
             origW,
             origH,
             width,
@@ -1432,19 +1451,18 @@ async function initInspectorViewer(entry, info) {
             baseCtx,
             canvas,
             ctx,
-            root,
             stage,
             viewSelect,
             bitSelect,
             controls,
-            note: $("#viewerNote"),
-            message: $("#viewerMessage"),
-            zoomOut: $("#viewerZoomOut"),
-            zoomIn: $("#viewerZoomIn"),
-            zoomLabel: $("#viewerZoomLabel"),
-            fit: $("#viewerFit"),
-            actual: $("#viewerActual"),
-            fullBtn: $("#viewerFullscreen"),
+            note: $("[data-viewer-note]", root),
+            message: $("[data-viewer-message]", root),
+            zoomOut: $("[data-viewer-zoom-out]", root),
+            zoomIn: $("[data-viewer-zoom-in]", root),
+            zoomLabel: $("[data-viewer-zoom-label]", root),
+            fit: $("[data-viewer-fit]", root),
+            actual: $("[data-viewer-actual]", root),
+            fullBtn: $("[data-viewer-fullscreen]", root),
             view: "base",
             bit: 0,
             mode: "fit",
@@ -1455,21 +1473,60 @@ async function initInspectorViewer(entry, info) {
             fitPending: false,
             fullscreen: false
         };
-        stage.addEventListener("pointerdown", startViewerPan);
-        stage.addEventListener("pointermove", moveViewerPan);
-        stage.addEventListener("pointerup", endViewerPan);
-        stage.addEventListener("pointercancel", endViewerPan);
-        stage.addEventListener("lostpointercapture", endViewerPan);
+        viewerStates.set(root, s);
+        root.addEventListener("click", ev => {
+            if (viewerStates.get(root) !== s) return;
+            if (ev.target.closest("[data-viewer-zoom-out]")) {
+                stepViewerZoom(s, -1);
+                return;
+            }
+            if (ev.target.closest("[data-viewer-zoom-in]")) {
+                stepViewerZoom(s, 1);
+                return;
+            }
+            if (ev.target.closest("[data-viewer-fit]")) {
+                setViewerMode(s, "fit");
+                return;
+            }
+            if (ev.target.closest("[data-viewer-actual]")) {
+                setViewerMode(s, "actual");
+                return;
+            }
+            if (ev.target.closest("[data-viewer-fullscreen]")) {
+                toggleViewerFullscreen(s);
+            }
+        });
+        root.addEventListener("wheel", ev => zoomViewerOnWheel(ev, s), {passive: false});
+        root.addEventListener("change", ev => {
+            if (viewerStates.get(root) !== s) return;
+            if (ev.target === s.viewSelect) setViewerOption(s, "view", ev.target.value);
+            else if (ev.target === s.bitSelect) setViewerOption(s, "bit", ev.target.value);
+        });
+        stage.addEventListener("pointerdown", ev => startViewerPan(ev, s));
+        stage.addEventListener("pointermove", ev => moveViewerPan(ev, s));
+        stage.addEventListener("pointerup", ev => endViewerPan(ev, s));
+        stage.addEventListener("pointercancel", ev => endViewerPan(ev, s));
+        stage.addEventListener("lostpointercapture", ev => endViewerPan(ev, s));
         stage.setAttribute("aria-busy", "false");
         stage.setAttribute("aria-label", "Image preview viewport");
-        viewerState.message.hidden = true;
-        viewerState.note.hidden = false;
+        s.message.hidden = true;
+        s.note.hidden = false;
         controls.hidden = false;
         canvas.hidden = false;
-        renderViewerView();
+        renderViewerView(s);
     } catch {
-        if (token === viewerToken) showViewerError();
+        if (viewerLoadTokens.get(root) === token) showViewerError(root);
     }
+}
+
+async function initInspectorViewer(entry, info) {
+    const root = $(".inspector-viewer", $("#fileInspectorBody"));
+    if (!root) return;
+    await initViewer(root, {
+        bytes: entry.bytes || new Uint8Array(),
+        mime: info.previewMime,
+        name: entry.name
+    });
 }
 
 function renderInspector(entry, info) {
@@ -1602,6 +1659,7 @@ function revokeAnswer(result) {
         try { URL.revokeObjectURL(result.answer.url); } catch { /* already gone */ }
     }
     result.answer = null;
+    result.answerText = false;
 }
 
 function attachRawText(result, rows) {
@@ -1711,6 +1769,84 @@ function extensionForMime(mime) {
     return map[mime] || "bin";
 }
 
+function formatDuration(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "";
+    const total = Math.round(seconds);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function answerFormatLabel(mime) {
+    const names = {jpeg: "JPEG", mpeg: "MP3", "x-icon": "ICO", "x-tga": "TGA", svg: "SVG", "octet-stream": "Binary"};
+    const sub = String(mime || "").split("/")[1] || "";
+    return names[sub] || sub.toUpperCase() || "File";
+}
+
+function mostlyPrintable(bytes) {
+    const sample = bytes.subarray(0, 4096);
+    if (!sample.length) return false;
+    let printable = 0;
+    for (let i = 0; i < sample.length; i++) {
+        const b = sample[i];
+        if (b === 9 || b === 10 || b === 13 || (b >= 32 && b <= 126) || b >= 0xa0) printable++;
+    }
+    return printable / sample.length >= 0.9;
+}
+
+function hexPreview(bytes, limit = 128) {
+    const lines = [];
+    const end = Math.min(bytes.length, limit);
+    for (let off = 0; off < end; off += 16) {
+        const chunk = bytes.subarray(off, Math.min(end, off + 16));
+        const hex = Array.from(chunk, b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47);
+        const ascii = Array.from(chunk, b => b >= 32 && b <= 126 ? String.fromCharCode(b) : ".").join("");
+        lines.push(`${off.toString(16).padStart(8, "0")}  ${hex}  ${ascii}`);
+    }
+    if (bytes.length > limit) lines.push(`… ${formatSize(bytes.length - limit)} more`);
+    return lines.join("\n");
+}
+
+function waveformPeaks(buffer, buckets = 96) {
+    const channels = Math.min(2, buffer.numberOfChannels || 1);
+    const length = buffer.length;
+    const peaks = new Float32Array(buckets);
+    const per = Math.max(1, Math.floor(length / buckets));
+    for (let ch = 0; ch < channels; ch++) {
+        const data = buffer.getChannelData(ch);
+        for (let i = 0; i < buckets; i++) {
+            const start = i * per;
+            const end = Math.min(length, start + per);
+            let peak = 0;
+            for (let j = start; j < end; j++) {
+                const value = Math.abs(data[j]);
+                if (value > peak) peak = value;
+            }
+            if (peak > peaks[i]) peaks[i] = peak;
+        }
+    }
+    let max = 0;
+    for (let i = 0; i < buckets; i++) if (peaks[i] > max) max = peaks[i];
+    if (max > 0) for (let i = 0; i < buckets; i++) peaks[i] /= max;
+    return peaks;
+}
+
+function drawWaveform(canvas, peaks) {
+    const width = 320;
+    const height = 56;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(ratio, ratio);
+    ctx.fillStyle = getComputedStyle(canvas).getPropertyValue("--accent").trim() || "#4a7dfc";
+    const mid = height / 2;
+    const step = width / peaks.length;
+    for (let i = 0; i < peaks.length; i++) {
+        const bar = Math.max(1, peaks[i] * (height - 4));
+        ctx.fillRect(i * step, mid - bar / 2, Math.max(1, step - 1), bar);
+    }
+}
+
 function describeAnswer(bytes, outputFiles) {
     let data = bytes;
     let name = "";
@@ -1737,8 +1873,10 @@ function describeAnswer(bytes, outputFiles) {
         name: name || `cipherflow-answer.${extensionForMime(mime)}`,
         kind
     };
-    if (kind === "image" || kind === "audio") {
+    if (kind === "audio") {
         answer.url = URL.createObjectURL(new Blob([data], {type: mime}));
+    } else if (kind === "file" && mostlyPrintable(data)) {
+        answer.tryText = decoder.decode(data.subarray(0, RENDER_CHARS));
     }
     return answer;
 }
@@ -2295,6 +2433,7 @@ function renderResult() {
     const card = $("#answerCard");
     const wasHidden = card.hidden;
     if (!current) {
+        resetViewersIn($("#answerMedia"));
         card.hidden = true;
         renderEncodeList();
         updateTabMarks();
@@ -2308,9 +2447,23 @@ function renderResult() {
     const media = $("#answerMedia");
     const pre = $("#answerText");
     const binary = $("#answerBinary");
+    const hex = $("#answerHex");
+    const token = ++answerMediaToken;
+    const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > LARGE_FILE);
+    const showNote = text => {
+        if (token !== answerMediaToken) return;
+        const full = [text, bridgeTooLarge ? "Too large to open in the editor — download it instead." : ""].filter(Boolean).join(" · ");
+        $("#answerNote").hidden = !full;
+        $("#answerNote").textContent = full;
+    };
+    resetViewersIn(media);
+    media.className = "answer-media";
     media.hidden = true;
     media.replaceChildren();
     binary.hidden = true;
+    hex.hidden = true;
+    hex.textContent = "";
+    $("#answerAsText").hidden = true;
     pre.hidden = true;
     pre.textContent = "";
     $("#answerNote").hidden = true;
@@ -2335,22 +2488,96 @@ function renderResult() {
         const answer = result.answer;
         let note = "";
         if (answer) {
-            if (answer.kind === "image" || answer.kind === "audio") {
-                const element = document.createElement(answer.kind === "image" ? "img" : "audio");
-                if (answer.kind === "image") {
-                    element.alt = `${row.label || row.op} output`;
-                } else {
-                    element.controls = true;
-                }
-                element.src = answer.url;
-                media.append(element);
+            if (answer.kind === "image") {
+                media.classList.add("is-image");
+                media.innerHTML = viewerMarkup();
                 media.hidden = false;
-                note = `${formatSize(answer.size)} · ${answer.mime}`;
+                const showImage = (width, height) => showNote(`${formatSize(answer.size)} · ${answerFormatLabel(answer.mime)}${width && height ? ` · ${width} × ${height} px` : ""}`);
+                showImage(answer.width, answer.height);
+                const root = $(".inspector-viewer", media);
+                if (root) {
+                    void initViewer(root, {
+                        bytes: answer.bytes,
+                        mime: answer.mime,
+                        name: answer.name || `${row.label || row.op} output`,
+                        onLoad: (width, height) => {
+                            answer.width = width;
+                            answer.height = height;
+                            showImage(width, height);
+                        }
+                    });
+                }
+                downloadData = {bytes: answer.bytes, name: answer.name, mime: answer.mime};
+            } else if (answer.kind === "audio") {
+                media.classList.add("is-audio");
+                const audio = document.createElement("audio");
+                audio.controls = true;
+                audio.src = answer.url;
+                const waveWrap = document.createElement("div");
+                waveWrap.className = "answer-wave-wrap";
+                const canvas = document.createElement("canvas");
+                canvas.className = "answer-wave";
+                canvas.hidden = true;
+                const status = document.createElement("span");
+                status.className = "answer-wave-status";
+                status.textContent = answer.size > 12 * 1024 * 1024 ? "Waveform skipped — the file is large." : "Reading waveform…";
+                waveWrap.append(canvas, status);
+                media.append(audio, waveWrap);
+                media.hidden = false;
+                const showAudio = dur => showNote(`${formatSize(answer.size)} · ${answerFormatLabel(answer.mime)}${Number.isFinite(dur) && dur > 0 ? ` · ${formatDuration(dur)}` : ""}`);
+                showAudio(answer.duration || audio.duration);
+                const onDuration = () => showAudio(audio.duration || answer.duration);
+                audio.addEventListener("loadedmetadata", onDuration);
+                audio.addEventListener("durationchange", onDuration);
+                if (answer.peaks) {
+                    drawWaveform(canvas, answer.peaks);
+                    canvas.hidden = false;
+                    status.hidden = true;
+                } else if (answer.size <= 12 * 1024 * 1024) {
+                    const bytes = answer.bytes;
+                    (async () => {
+                        let ctx = null;
+                        try {
+                            const Ctx = window.AudioContext || window.webkitAudioContext;
+                            if (!Ctx) throw new Error("no audio context");
+                            ctx = new Ctx();
+                            const buffer = await ctx.decodeAudioData(bytes.slice().buffer);
+                            const peaks = waveformPeaks(buffer, 96);
+                            answer.peaks = peaks;
+                            if (token !== answerMediaToken) return;
+                            drawWaveform(canvas, peaks);
+                            canvas.hidden = false;
+                            status.hidden = true;
+                            if (!answer.duration) {
+                                answer.duration = buffer.duration;
+                                showAudio(buffer.duration);
+                            }
+                        } catch {
+                            if (token === answerMediaToken) status.textContent = "No waveform preview.";
+                        } finally {
+                            try { if (ctx) await ctx.close(); } catch { /* already closed */ }
+                        }
+                    })();
+                }
                 downloadData = {bytes: answer.bytes, name: answer.name, mime: answer.mime};
             } else if (answer.binary) {
                 $("#answerBinaryName").textContent = answer.name;
-                $("#answerBinarySize").textContent = `${formatSize(answer.size)} · ${answer.mime}`;
-                binary.hidden = false;
+                $("#answerBinarySize").textContent = `${formatSize(answer.size)} · ${answerFormatLabel(answer.mime)}`;
+                if (answer.tryText && result.answerText) {
+                    pre.textContent = answer.tryText;
+                    pre.hidden = false;
+                    copyText = answer.tryText;
+                    note = "Shown as text — Download keeps the original file.";
+                } else {
+                    binary.hidden = false;
+                    hex.textContent = hexPreview(answer.bytes);
+                    hex.hidden = false;
+                }
+                if (answer.tryText) {
+                    const toggle = $("#answerAsText");
+                    toggle.hidden = false;
+                    toggle.textContent = result.answerText ? "View binary" : "Try as text";
+                }
                 downloadData = {bytes: answer.bytes, name: answer.name, mime: answer.mime};
             } else {
                 const full = answer.text || "";
@@ -2375,14 +2602,7 @@ function renderResult() {
             pre.hidden = false;
         }
 
-        const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > LARGE_FILE);
-        if (bridgeTooLarge) {
-            note = note
-                ? `${note} · Too large to open in the editor — download it instead.`
-                : "Too large to open in the editor — download it instead.";
-        }
-        $("#answerNote").hidden = !note;
-        $("#answerNote").textContent = note;
+        showNote(note);
         $("#copyAnswer").disabled = !copyText;
         $("#copyAnswer").textContent = "Copy";
         $("#downloadAnswer").disabled = !downloadData;
@@ -3234,41 +3454,13 @@ function init() {
         if (choice) setPalette(choice.dataset.palette);
     });
     $("#fileInspectorClose").addEventListener("click", () => closeInspector(true));
-    const inspectorBody = $("#fileInspectorBody");
-    inspectorBody.addEventListener("click", ev => {
-        if (!viewerState) return;
-        if (ev.target.closest("#viewerZoomOut")) {
-            stepViewerZoom(-1);
-            return;
-        }
-        if (ev.target.closest("#viewerZoomIn")) {
-            stepViewerZoom(1);
-            return;
-        }
-        if (ev.target.closest("#viewerFit")) {
-            setViewerMode("fit");
-            return;
-        }
-        if (ev.target.closest("#viewerActual")) {
-            setViewerMode("actual");
-            return;
-        }
-        if (ev.target.closest("#viewerFullscreen")) {
-            toggleViewerFullscreen();
-            return;
-        }
-    });
-    inspectorBody.addEventListener("wheel", zoomViewerOnWheel, {passive: false});
-    inspectorBody.addEventListener("change", ev => {
-        if (!viewerState) return;
-        if (ev.target === viewerState.viewSelect) setViewerOption("view", ev.target.value);
-        else if (ev.target === viewerState.bitSelect) setViewerOption("bit", ev.target.value);
-    });
     window.addEventListener("resize", () => {
-        if (!viewerState || viewerState.mode !== "fit") return;
-        applyViewerZoom();
-        viewerState.stage.scrollLeft = 0;
-        viewerState.stage.scrollTop = 0;
+        for (const s of viewerStates.values()) {
+            if (s.mode !== "fit") continue;
+            applyViewerZoom(s);
+            s.stage.scrollLeft = 0;
+            s.stage.scrollTop = 0;
+        }
     });
     document.addEventListener("pointerdown", ev => {
         if ($("#simpleSettings").hidden) return;
@@ -3277,9 +3469,10 @@ function init() {
     });
     document.addEventListener("keydown", ev => {
         if (ev.key !== "Escape") return;
-        if (viewerState?.fullscreen) {
+        const expanded = [...viewerStates.values()].find(s => s.fullscreen);
+        if (expanded) {
             ev.preventDefault();
-            exitViewerFullscreen();
+            exitViewerFullscreen(expanded);
             return;
         }
         if (!$("#simpleSettings").hidden) {
@@ -3528,6 +3721,11 @@ function init() {
     });
     $("#copyAnswer").addEventListener("click", () => void copyCurrent());
     $("#downloadAnswer").addEventListener("click", downloadCurrent);
+    $("#answerAsText").addEventListener("click", () => {
+        if (!current || !current.answer || !current.answer.tryText) return;
+        current.answerText = !current.answerText;
+        renderResult();
+    });
     $("#openInEditor").addEventListener("click", ev => {
         ev.preventDefault();
         void openInEditor();
@@ -3580,7 +3778,7 @@ function init() {
 
 window.addEventListener("DOMContentLoaded", init);
 window.addEventListener("pagehide", () => {
-    resetInspectorViewer();
+    resetAllViewers();
     saveState();
 });
 })();

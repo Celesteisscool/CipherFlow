@@ -5234,10 +5234,38 @@
         return magicCap(score, "short", evidence);
     }
 
+    // Probe results map one file byte to one Latin-1 character. A stego payload or a decoded
+    // file can therefore open with a recognised binary header (PNG's 0x89, JPEG's 0xFF, null
+    // bytes in a ZIP header) that the text scorer would reject as control characters. Reuse
+    // Magic's carrier signatures to identify those files before text scoring.
+    function magicBinaryFileKind(value) {
+        const text = String(value == null ? "" : value);
+        if (text.length < 12) return "";
+        const size = Math.min(64, text.length);
+        const bytes = new Uint8Array(size);
+        for (let i = 0; i < size; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+        const kind = magicCarrierKind(bytes);
+        return kind === "text" || kind === "other" ? "" : kind;
+    }
+
     function scoreMagicResult(text, inputText, opName = "") {
         const notes = [];
         if (!text) return {score: -999, notes: ["empty"]};
         if (text === inputText) return {score: -500, notes: ["unchanged"]};
+        // A recognised file header is a document in its own right. Its bytes after the header
+        // are binary, so do not run them through the text scorer's control-character rejection.
+        const fileKind = magicBinaryFileKind(text);
+        if (fileKind) {
+            return {
+                score: 30,
+                notes: ["file signature"],
+                knownWords: 0,
+                knownRatio: 0,
+                structural: true,
+                scriptFinding: false,
+                reads: true
+            };
+        }
         // U+FFFD is a decoding failure marker, not a character in the message, and a C0/C1
         // control in a text result means the tool handed back undecodable bytes. Ranking the
         // surviving fragments is how a wrong stego guess used to beat the real decode.
@@ -6583,6 +6611,9 @@
     // (a message, markup) scores below zero there, and is treated as zero rather than handing
     // every candidate a free pass.
     function magicInputQuality(inputText) {
+        // A binary carrier file is not a decoded message, so its baseline stays at zero even
+        // though its header is a recognised file signature.
+        if (magicBinaryFileKind(inputText)) return 0;
         const {score} = scoreMagicResult(inputText, "", "");
         return score > -400 ? score : 0;
     }
@@ -7085,7 +7116,7 @@
             // not store, so the payload is followed by the carrier's unused bits. Score and
             // preview the readable opening, but keep the full bytes for the row's output.
             let scoring = text;
-            if (stego) {
+            if (stego && !magicBinaryFileKind(text)) {
                 const cut = text.search(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
                 if (cut > 0) scoring = text.slice(0, cut);
             }

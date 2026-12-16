@@ -776,7 +776,7 @@ const simpleHtml = `<!doctype html>
                     <p class="simple-settings-note">Each palette is drawn light or dark; the sun and moon button switches the reading.</p>
                 </div>
             </div>
-            <a class="icon-button" href="Advanced/" title="Open the node editor" aria-label="Open the node editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>
+            <a class="btn-secondary simple-advanced" href="Advanced/" title="Open the node editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>Advanced</a>
         </div>
     </header>
 
@@ -884,10 +884,12 @@ const simpleHtml = `<!doctype html>
                     <span class="file-icon answer-binary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
                     <span class="binary-copy"><span class="binary-name" id="answerBinaryName"></span><span class="binary-size" id="answerBinarySize"></span></span>
                 </div>
+                <pre class="answer-hex" id="answerHex" tabindex="0" hidden></pre>
                 <p class="answer-note" id="answerNote" hidden></p>
                 <div class="answer-actions">
                     <button class="btn-secondary" id="copyAnswer" type="button" disabled>Copy</button>
                     <button class="btn-secondary" id="downloadAnswer" type="button" disabled>Download</button>
+                    <button class="btn-secondary" id="answerAsText" type="button" hidden>Try as text</button>
                     <a class="btn-secondary" id="openInEditor" href="Advanced/" hidden>Open in editor</a>
                 </div>
             </div>

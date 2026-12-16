@@ -169,6 +169,25 @@ body {
     color: var(--on-accent);
 }
 
+.simple-advanced.btn-secondary {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: var(--ink);
+    font-size: 11.5px;
+    text-decoration: none;
+}
+
+.simple-advanced.btn-secondary:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.simple-advanced svg {
+    width: 14px;
+    height: 14px;
+}
+
 /* ---------------------------------------------------------------- cards */
 .card {
     border: 1px solid var(--line);
@@ -1204,6 +1223,60 @@ body.viewer-expanded {
 
 .answer-media audio {
     width: 100%;
+}
+
+.answer-media.is-image {
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+}
+
+.answer-media.is-image .inspector-viewer:not(.is-fullscreen) .viewer-stage {
+    height: clamp(230px, 36vh, 360px);
+}
+
+.answer-media.is-audio {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.answer-wave-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.answer-wave {
+    display: block;
+    width: 100%;
+    height: 56px;
+    border-radius: 6px;
+}
+
+.answer-wave[hidden] {
+    display: none;
+}
+
+.answer-wave-status {
+    color: var(--faint);
+    font-size: 10.5px;
+}
+
+.answer-hex {
+    max-height: 132px;
+    margin: 8px 0 0;
+    padding: 10px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--preview-bg);
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre;
 }
 
 .answer-binary {

@@ -27,6 +27,14 @@ SCOWL word lists
   permission notice and the notices of the source lists. Used and redistributed
   under that permission.
 
+zxing-wasm 3.1.9
+  The barcode reader under assets/ (zxing-reader.js and zxing-reader.wasm) is the
+  reader build of zxing-wasm (https://github.com/Sec-ant/zxing-wasm), MIT License,
+  Copyright (c) 2023 Ze-Zheng Wu. See LICENSES/zxing-wasm.txt. The WebAssembly
+  module is compiled from ZXing-C++ (https://github.com/zxing-cpp/zxing-cpp),
+  Apache License 2.0. See LICENSES/Apache-2.0.txt.
+
+
 CyberChef 11.5.0
   Copyright GCHQ and the CyberChef contributors.
   Apache License 2.0. The engine, worker and operation modules under assets/

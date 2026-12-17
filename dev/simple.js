@@ -18,6 +18,13 @@ const INSPECT_STRINGS = 8;
 const VIEWER_MAX_PIXELS = 8 * 1024 * 1024;
 const VIEWER_MAX_SIDE = 4096;
 const VIEWER_MAX_ZOOM_PX = 20000;
+const CODE_READER_SCRIPT = "assets/zxing-reader.js";
+const CODE_READER_WASM = "assets/zxing-reader.wasm";
+const CODE_READER_MAX_PIXELS = 8 * 1024 * 1024;
+const CODE_READER_MAX_SIDE = 4096;
+const CODE_READER_MAX_SYMBOLS = 16;
+const VIEWER_SCAN_MIN_PX = 24;
+const VIEWER_SCAN_DRAG_SLOP = 4;
 const VIEWER_ZOOM_LEVELS = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 const VIEWER_CHANNELS = {red: 0, green: 1, blue: 2, alpha: 3};
 const ENCODER_COMMON = CipherFlowMagic.MAGIC_COMMON_ENCODERS;
@@ -84,6 +91,9 @@ const viewerStates = new Map();
 const viewerPendingUrls = new Map();
 const viewerLoadTokens = new WeakMap();
 let viewerToken = 0;
+const codeReads = new Map();
+let codeReaderPromise = null;
+let codeReaderReady = false;
 let direction = "decode";
 let activeTab = "text";
 let depth = "quick";
@@ -260,6 +270,11 @@ function setRunningChrome(on) {
     renderFiles();
     updateRunState();
     updateTabMarks();
+    const inspected = files.find(item => item.id === inspectedId);
+    if (inspected) renderCodeReader(inspected);
+    for (const s of viewerStates.values()) {
+        if (s.scan && s.scan.active) syncViewerScanUI(s);
+    }
 }
 
 function setProgress(message) {
@@ -669,6 +684,11 @@ function removeFile(id) {
     if (index < 0) return;
     if (inspectedId === id) closeInspector();
     const [entry] = files.splice(index, 1);
+    const scan = codeReads.get(entry.id);
+    if (scan) {
+        scan.token++;
+        codeReads.delete(entry.id);
+    }
     revokeAnswer(entry.result);
     if (selectedFile === id) {
         const next = files[index] || files[index - 1] || null;
@@ -1034,6 +1054,10 @@ function resetViewer(root) {
     const s = viewerStates.get(root);
     if (s) {
         if (s.noteFlashTimer) clearTimeout(s.noteFlashTimer);
+        if (s.scan) {
+            s.scan.token++;
+            s.scan.drag = null;
+        }
         s.root.classList.remove("is-fullscreen");
         s.fullscreen = false;
         viewerStates.delete(root);
@@ -1121,20 +1145,49 @@ function viewerMarkup() {
                     <label class="viewer-field"><span>View</span><select data-viewer-view title="Superimposed RGB combines the red, green and blue bit planes of one bit into a colour image.">${channelOptions}</select></label>
                     <label class="viewer-field"><span>Bit</span><select data-viewer-bit title="Bit 0 is the least significant bit; bit 7 is the most significant bit." disabled>${bitOptions}</select></label>
                 </div>
-                <div class="viewer-zoom" role="group" aria-label="Image zoom">
-                    <button type="button" data-viewer-zoom-out title="Zoom out" aria-label="Zoom out">−</button>
-                    <output data-viewer-zoom-label aria-label="Zoom level">100%</output>
-                    <button type="button" data-viewer-zoom-in title="Zoom in" aria-label="Zoom in">+</button>
-                    <button type="button" data-viewer-fit title="Fit the image in the viewer">Fit</button>
-                    <button type="button" data-viewer-actual title="Show the image at 100%">1:1</button>
+                <div class="viewer-actions">
+                    <div class="viewer-zoom" role="group" aria-label="Image zoom">
+                        <button type="button" data-viewer-zoom-out title="Zoom out" aria-label="Zoom out">−</button>
+                        <output data-viewer-zoom-label aria-label="Zoom level">100%</output>
+                        <button type="button" data-viewer-zoom-in title="Zoom in" aria-label="Zoom in">+</button>
+                        <button type="button" data-viewer-fit title="Fit the image in the viewer">Fit</button>
+                        <button type="button" data-viewer-actual title="Show the image at 100%">1:1</button>
+                    </div>
+                    <button type="button" class="viewer-scan-btn" data-viewer-scan-toggle title="Drag a box over a QR code or barcode to scan it" aria-label="Drag a box over a QR code or barcode to scan it" aria-pressed="false">Scan area</button>
+                    <button type="button" class="viewer-fullscreen-btn" data-viewer-fullscreen title="Open in a full-window box" aria-label="Open in a full-window box" aria-pressed="false">Full screen</button>
                 </div>
-                <button type="button" class="viewer-fullscreen-btn" data-viewer-fullscreen title="Open in a full-window box" aria-label="Open in a full-window box" aria-pressed="false">Full screen</button>
             </div>
             <div class="viewer-stage" data-viewer-stage tabindex="0" aria-label="Image preview viewport, loading" aria-busy="true">
                 <div class="viewer-stage-inner">
                     <p class="viewer-message" data-viewer-message>Loading image preview…</p>
-                    <canvas class="viewer-canvas" data-viewer-canvas role="img" aria-label="Image preview" hidden></canvas>
+                    <div class="viewer-canvas-wrap" data-viewer-canvas-wrap hidden>
+                        <canvas class="viewer-canvas" data-viewer-canvas role="img" aria-label="Image preview" hidden></canvas>
+                        <div class="viewer-crop-layer" data-viewer-crop-layer hidden>
+                            <div class="viewer-crop-box" data-viewer-crop-box hidden>
+                                <span class="viewer-crop-handle" data-crop-handle="nw" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="n" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="ne" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="e" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="se" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="s" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="sw" aria-hidden="true"></span>
+                                <span class="viewer-crop-handle" data-crop-handle="w" aria-hidden="true"></span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
+            </div>
+            <div class="viewer-scan-panel" data-viewer-scan-panel hidden>
+                <div class="viewer-scan-bar">
+                    <div class="viewer-scan-copy">
+                        <b class="viewer-scan-title">Scan selected area</b>
+                        <p class="inspector-note" data-viewer-scan-note aria-live="polite"></p>
+                    </div>
+                    <div class="viewer-scan-actions">
+                        <button type="button" class="btn-secondary code-result-btn" data-viewer-scan-run disabled>Scan selection</button>
+                    </div>
+                </div>
+                <div class="code-results viewer-scan-results" data-viewer-scan-results hidden></div>
             </div>
             <p class="inspector-note" data-viewer-note hidden></p>
         </div>
@@ -1182,7 +1235,7 @@ function updateViewerLabels(s) {
     } else {
         notes.push("White = 1, black = 0. Drag the image to pan; use Ctrl + scroll to zoom.");
     }
-    if (s.fullscreen) notes.push("Press Escape to exit full screen.");
+    if (s.fullscreen) notes.push(s.scan && s.scan.active ? "Press Escape to stop scanning; press it again to exit full screen." : "Press Escape to exit full screen.");
     s.note.textContent = notes.join(" ");
     s.zoomOut.disabled = viewerNextZoom(s.scale, -1, s.width, s.height) == null;
     s.zoomIn.disabled = viewerNextZoom(s.scale, 1, s.width, s.height) == null;
@@ -1202,6 +1255,7 @@ function applyViewerZoom(s) {
     s.canvas.classList.toggle("pixelated", s.view !== "base" || s.scale >= 1);
     s.stage.classList.toggle("can-pan", s.stage.scrollWidth > s.stage.clientWidth + 1 || s.stage.scrollHeight > s.stage.clientHeight + 1);
     updateViewerLabels(s);
+    renderScanOverlay(s);
     if (s.mode === "fit" && (s.stage.clientWidth <= 0 || s.stage.clientHeight <= 0) && !s.fitPending) {
         s.fitPending = true;
         requestAnimationFrame(() => {
@@ -1264,6 +1318,7 @@ function flashViewerNote(s) {
 
 function startViewerPan(ev, s) {
     if (!s || ev.button !== 0 || ev.pointerType === "touch") return;
+    if (s.scan && s.scan.active) return;
     if (!ev.target.closest || !ev.target.closest(".viewer-stage-inner")) return;
     s.pan = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, left: s.stage.scrollLeft, top: s.stage.scrollTop, moved: false};
     try { s.stage.setPointerCapture(ev.pointerId); } catch { /* no capture */ }
@@ -1347,6 +1402,7 @@ function syncViewerFullscreen(s) {
 
 function exitViewerFullscreen(s, focus = true) {
     if (!s) return;
+    if (s.scan && s.scan.active) stopViewerScan(s);
     s.root.classList.remove("is-fullscreen");
     syncViewerFullscreen(s);
     if (focus && s.fullBtn) s.fullBtn.focus();
@@ -1376,6 +1432,327 @@ function setViewerOption(s, kind, value) {
         s.bit = Number.isInteger(bit) && bit >= 0 && bit <= 7 ? bit : 0;
     }
     renderViewerView(s);
+    if (s.scan && s.scan.active) invalidateViewerScan(s);
+}
+
+/* ---------------------------------------------------------------- scan area */
+function viewerClamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+}
+
+function viewerCanvasMetrics(s) {
+    const rect = s.canvas.getBoundingClientRect();
+    const sx = rect.width > 0 ? rect.width / Math.max(1, s.width) : s.scale;
+    const sy = rect.height > 0 ? rect.height / Math.max(1, s.height) : s.scale;
+    return {rect, sx: sx || 1, sy: sy || 1};
+}
+
+function renderScanOverlay(s) {
+    if (!s || !s.cropLayer || !s.cropBox) return;
+    const scan = s.scan;
+    const active = Boolean(scan && scan.active);
+    s.cropLayer.hidden = !active;
+    if (!active || !scan.sel) {
+        s.cropBox.hidden = true;
+        return;
+    }
+    const m = viewerCanvasMetrics(s);
+    const sel = scan.sel;
+    s.cropBox.hidden = false;
+    s.cropBox.style.left = `${sel.x * m.sx}px`;
+    s.cropBox.style.top = `${sel.y * m.sy}px`;
+    s.cropBox.style.width = `${Math.max(1, sel.w * m.sx)}px`;
+    s.cropBox.style.height = `${Math.max(1, sel.h * m.sy)}px`;
+}
+
+function syncViewerScanUI(s) {
+    if (!s || !s.scan) return;
+    const scan = s.scan;
+    const active = Boolean(scan.active);
+    if (s.scanBtn) {
+        s.scanBtn.textContent = active ? "Stop scan" : "Scan area";
+        s.scanBtn.setAttribute("aria-pressed", String(active));
+        const hint = active ? "Stop scanning a selected area" : "Drag a box over a QR code or barcode to scan it";
+        s.scanBtn.title = hint;
+        s.scanBtn.setAttribute("aria-label", hint);
+    }
+    if (s.scanPanel) s.scanPanel.hidden = !active;
+    renderScanOverlay(s);
+    if (s.note) updateViewerLabels(s);
+    if (!active) {
+        if (s.scanResults) {
+            s.scanResults.hidden = true;
+            s.scanResults.innerHTML = "";
+        }
+        return;
+    }
+    const loading = scan.status === "loading";
+    if (s.scanRun) {
+        s.scanRun.disabled = loading || !scan.sel;
+        s.scanRun.textContent = loading ? "Reading…" : "Scan selection";
+    }
+    if (s.scanNote) {
+        if (loading) {
+            s.scanNote.textContent = scan.loadingStage || "Reading codes in the selected area…";
+        } else if (scan.status === "error") {
+            s.scanNote.textContent = scan.error || "The codes could not be read.";
+        } else if (scan.status === "done") {
+            const count = (scan.results || []).length;
+            s.scanNote.textContent = count
+                ? `${count} ${count === 1 ? "code" : "codes"} found in the selected area. Drag the box to scan again.`
+                : "No QR codes or barcodes were found in the selected area. Resize the box and try again.";
+        } else if (scan.drag && scan.drag.changed) {
+            s.scanNote.textContent = "Release to scan the selected area.";
+        } else if (scan.sel) {
+            s.scanNote.textContent = "Drag inside the box to move it. Drag a handle or edge to resize it. Release to scan.";
+        } else {
+            s.scanNote.textContent = "Drag a box over a QR code or barcode. Release to scan it.";
+        }
+    }
+    const results = scan.results || [];
+    if (s.scanResults) {
+        s.scanResults.hidden = !results.length;
+        s.scanResults.innerHTML = results.length ? codeResultCardsMarkup(results, "data-scan-copy", "data-scan-use") : "";
+    }
+}
+
+function startViewerScan(s) {
+    if (!s || !s.scan || !s.fullscreen || s.scan.active) return;
+    const scan = s.scan;
+    scan.active = true;
+    scan.sel = null;
+    scan.drag = null;
+    scan.token++;
+    scan.status = "idle";
+    scan.results = [];
+    scan.error = "";
+    scan.loadingStage = "";
+    syncViewerScanUI(s);
+}
+
+function stopViewerScan(s) {
+    const scan = s && s.scan;
+    if (!scan) return;
+    scan.active = false;
+    scan.sel = null;
+    scan.drag = null;
+    scan.token++;
+    scan.status = "idle";
+    scan.results = [];
+    scan.error = "";
+    scan.loadingStage = "";
+    syncViewerScanUI(s);
+}
+
+function toggleViewerScan(s) {
+    if (!s || !s.scan || !s.fullscreen) return;
+    if (s.scan.active) stopViewerScan(s);
+    else startViewerScan(s);
+}
+
+function invalidateViewerScan(s) {
+    const scan = s && s.scan;
+    if (!scan) return;
+    scan.token++;
+    scan.status = "idle";
+    scan.results = [];
+    scan.error = "";
+    scan.loadingStage = "";
+    syncViewerScanUI(s);
+}
+
+function scanIsCurrent(s, scan, token) {
+    return viewerStates.get(s.root) === s && s.scan === scan && scan.active && scan.token === token;
+}
+
+function scanCanvasFromViewer(s, sel, paddingRatio = 0.1) {
+    const sx = viewerClamp(Math.round(sel.x), 0, Math.max(0, s.width - 1));
+    const sy = viewerClamp(Math.round(sel.y), 0, Math.max(0, s.height - 1));
+    const sw = viewerClamp(Math.round(sel.x + sel.w) - sx, 1, s.width - sx);
+    const sh = viewerClamp(Math.round(sel.y + sel.h) - sy, 1, s.height - sy);
+    try {
+        const pad = Math.max(24, Math.min(96, Math.round(Math.max(sw, sh) * paddingRatio)));
+        const canvas = document.createElement("canvas");
+        canvas.width = sw + pad * 2;
+        canvas.height = sh + pad * 2;
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        if (!ctx) return null;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(s.canvas, sx, sy, sw, sh, pad, pad, sw, sh);
+        return canvas;
+    } catch {
+        return null;
+    }
+}
+
+function scanImageDataFromViewer(s, sel) {
+    const canvas = scanCanvasFromViewer(s, sel);
+    if (!canvas) return null;
+    try {
+        return canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    } catch {
+        return null;
+    }
+}
+
+async function scanCodesSelection(s, scan, token, sel) {
+    scan.loadingStage = window.ZXingWASM
+        ? "Reading codes in the selected area…"
+        : "Loading the local code reader (about 1 MB)…";
+    syncViewerScanUI(s);
+    const lib = await loadCodeReader();
+    if (!scanIsCurrent(s, scan, token)) return;
+    scan.loadingStage = "Reading codes in the selected area…";
+    syncViewerScanUI(s);
+    const imageData = scanImageDataFromViewer(s, sel);
+    if (!imageData) throw new Error("The selected area could not be read.");
+    const found = await lib.readBarcodes(imageData, {
+        tryHarder: true,
+        maxNumberOfSymbols: CODE_READER_MAX_SYMBOLS,
+        formats: []
+    });
+    if (!scanIsCurrent(s, scan, token)) return;
+    scan.results = collectCodeResults(lib, found);
+    scan.status = "done";
+}
+
+async function scanViewerSelection(s) {
+    if (!s || viewerStates.get(s.root) !== s) return;
+    const scan = s.scan;
+    if (!scan || !scan.active || !scan.sel || scan.status === "loading") return;
+    const sel = {...scan.sel};
+    const token = ++scan.token;
+    scan.status = "loading";
+    scan.results = [];
+    scan.error = "";
+    scan.loadingStage = window.ZXingWASM
+        ? "Reading codes in the selected area…"
+        : "Loading the local code reader (about 1 MB)…";
+    syncViewerScanUI(s);
+    try {
+        await scanCodesSelection(s, scan, token, sel);
+    } catch (err) {
+        if (!scanIsCurrent(s, scan, token)) return;
+        scan.status = "error";
+        scan.error = err && err.message ? String(err.message) : "The codes could not be read.";
+        scan.results = [];
+    }
+    if (scanIsCurrent(s, scan, token)) syncViewerScanUI(s);
+}
+
+function resizeViewerSelection(start, handle, dx, dy, maxW, maxH, minW, minH) {
+    let left = start.x;
+    let top = start.y;
+    let right = start.x + start.w;
+    let bottom = start.y + start.h;
+    if (handle.includes("w")) left = viewerClamp(start.x + dx, 0, right - minW);
+    if (handle.includes("e")) right = viewerClamp(start.x + start.w + dx, left + minW, maxW);
+    if (handle.includes("n")) top = viewerClamp(start.y + dy, 0, bottom - minH);
+    if (handle.includes("s")) bottom = viewerClamp(start.y + start.h + dy, top + minH, maxH);
+    return {x: left, y: top, w: right - left, h: bottom - top};
+}
+
+function startViewerCrop(ev, s) {
+    const scan = s && s.scan;
+    if (!scan || !scan.active || scan.drag) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const handleEl = ev.target.closest ? ev.target.closest("[data-crop-handle]") : null;
+    const handle = handleEl && s.cropBox && s.cropBox.contains(handleEl) ? (handleEl.dataset.cropHandle || "") : "";
+    const onBox = Boolean(!handle && scan.sel && ev.target.closest && ev.target.closest("[data-viewer-crop-box]"));
+    const m = viewerCanvasMetrics(s);
+    const imgX = viewerClamp((ev.clientX - m.rect.left) / m.sx, 0, s.width);
+    const imgY = viewerClamp((ev.clientY - m.rect.top) / m.sy, 0, s.height);
+    scan.drag = {
+        id: ev.pointerId,
+        mode: handle ? "resize" : onBox ? "move" : "draw",
+        handle,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        startImgX: imgX,
+        startImgY: imgY,
+        startSel: scan.sel ? {...scan.sel} : null,
+        metrics: m,
+        changed: false
+    };
+    try { s.cropLayer.setPointerCapture(ev.pointerId); } catch { /* no capture */ }
+}
+
+function moveViewerCrop(ev, s) {
+    const scan = s && s.scan;
+    const drag = scan && scan.drag;
+    if (!drag || drag.id !== ev.pointerId) return;
+    const moved = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);
+    if (moved < VIEWER_SCAN_DRAG_SLOP) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const m = drag.metrics;
+    const dx = (ev.clientX - drag.startX) / m.sx;
+    const dy = (ev.clientY - drag.startY) / m.sy;
+    const minW = Math.min(s.width, Math.max(1, VIEWER_SCAN_MIN_PX / m.sx));
+    const minH = Math.min(s.height, Math.max(1, VIEWER_SCAN_MIN_PX / m.sy));
+    let next;
+    if (drag.mode === "move" && drag.startSel) {
+        next = {
+            x: viewerClamp(drag.startSel.x + dx, 0, Math.max(0, s.width - drag.startSel.w)),
+            y: viewerClamp(drag.startSel.y + dy, 0, Math.max(0, s.height - drag.startSel.h)),
+            w: drag.startSel.w,
+            h: drag.startSel.h
+        };
+    } else if (drag.mode === "resize" && drag.startSel) {
+        next = resizeViewerSelection(drag.startSel, drag.handle, dx, dy, s.width, s.height, minW, minH);
+    } else {
+        const curX = viewerClamp((ev.clientX - m.rect.left) / m.sx, 0, s.width);
+        const curY = viewerClamp((ev.clientY - m.rect.top) / m.sy, 0, s.height);
+        let x1 = Math.min(drag.startImgX, curX);
+        let x2 = Math.max(drag.startImgX, curX);
+        let y1 = Math.min(drag.startImgY, curY);
+        let y2 = Math.max(drag.startImgY, curY);
+        if (x2 - x1 < minW) {
+            if (curX >= drag.startImgX) {
+                x2 = Math.min(s.width, x1 + minW);
+                x1 = Math.max(0, x2 - minW);
+            } else {
+                x1 = Math.max(0, x2 - minW);
+                x2 = Math.min(s.width, x1 + minW);
+            }
+        }
+        if (y2 - y1 < minH) {
+            if (curY >= drag.startImgY) {
+                y2 = Math.min(s.height, y1 + minH);
+                y1 = Math.max(0, y2 - minH);
+            } else {
+                y1 = Math.max(0, y2 - minH);
+                y2 = Math.min(s.height, y1 + minH);
+            }
+        }
+        next = {x: x1, y: y1, w: x2 - x1, h: y2 - y1};
+    }
+    const cur = scan.sel;
+    if (cur && Math.abs(next.x - cur.x) < 1e-4 && Math.abs(next.y - cur.y) < 1e-4
+        && Math.abs(next.w - cur.w) < 1e-4 && Math.abs(next.h - cur.h) < 1e-4) return;
+    scan.sel = next;
+    if (!drag.changed) {
+        drag.changed = true;
+        invalidateViewerScan(s);
+    } else {
+        renderScanOverlay(s);
+    }
+}
+
+function endViewerCrop(ev, s) {
+    const scan = s && s.scan;
+    const drag = scan && scan.drag;
+    if (!drag || drag.id !== ev.pointerId) return;
+    scan.drag = null;
+    try {
+        if (s.cropLayer && s.cropLayer.hasPointerCapture(ev.pointerId)) s.cropLayer.releasePointerCapture(ev.pointerId);
+    } catch { /* already gone */ }
+    if (!drag.changed) return;
+    if (ev.type === "pointerup") void scanViewerSelection(s);
+    else syncViewerScanUI(s);
 }
 
 async function initViewer(root, source) {
@@ -1423,11 +1800,12 @@ async function initViewer(root, source) {
         baseCtx.imageSmoothingQuality = "high";
         baseCtx.drawImage(img, 0, 0, width, height);
         const canvas = $("[data-viewer-canvas]", root);
+        const canvasWrap = $("[data-viewer-canvas-wrap]", root);
         const stage = $("[data-viewer-stage]", root);
         const controls = $("[data-viewer-controls]", root);
         const viewSelect = $("[data-viewer-view]", root);
         const bitSelect = $("[data-viewer-bit]", root);
-        if (!canvas || !stage || !controls || !viewSelect || !bitSelect) return;
+        if (!canvas || !canvasWrap || !stage || !controls || !viewSelect || !bitSelect) return;
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -1450,6 +1828,9 @@ async function initViewer(root, source) {
             base,
             baseCtx,
             canvas,
+            canvasWrap,
+            cropLayer: $("[data-viewer-crop-layer]", root),
+            cropBox: $("[data-viewer-crop-box]", root),
             ctx,
             stage,
             viewSelect,
@@ -1463,6 +1844,11 @@ async function initViewer(root, source) {
             fit: $("[data-viewer-fit]", root),
             actual: $("[data-viewer-actual]", root),
             fullBtn: $("[data-viewer-fullscreen]", root),
+            scanBtn: $("[data-viewer-scan-toggle]", root),
+            scanPanel: $("[data-viewer-scan-panel]", root),
+            scanNote: $("[data-viewer-scan-note]", root),
+            scanRun: $("[data-viewer-scan-run]", root),
+            scanResults: $("[data-viewer-scan-results]", root),
             view: "base",
             bit: 0,
             mode: "fit",
@@ -1471,7 +1857,8 @@ async function initViewer(root, source) {
             pan: null,
             noteFlashTimer: 0,
             fitPending: false,
-            fullscreen: false
+            fullscreen: false,
+            scan: {active: false, sel: null, drag: null, status: "idle", results: [], error: "", loadingStage: "", token: 0}
         };
         viewerStates.set(root, s);
         root.addEventListener("click", ev => {
@@ -1494,6 +1881,36 @@ async function initViewer(root, source) {
             }
             if (ev.target.closest("[data-viewer-fullscreen]")) {
                 toggleViewerFullscreen(s);
+                return;
+            }
+            if (ev.target.closest("[data-viewer-scan-toggle]")) {
+                toggleViewerScan(s);
+                return;
+            }
+            if (ev.target.closest("[data-viewer-scan-run]")) {
+                void scanViewerSelection(s);
+                return;
+            }
+            const scanCopy = ev.target.closest("[data-scan-copy]");
+            if (scanCopy) {
+                const item = s.scan && s.scan.results ? s.scan.results[Number(scanCopy.dataset.scanCopy)] : null;
+                if (item) void copyCodeResult(item.text, scanCopy);
+                return;
+            }
+            const scanUse = ev.target.closest("[data-scan-use]");
+            if (scanUse) {
+                const item = s.scan && s.scan.results ? s.scan.results[Number(scanUse.dataset.scanUse)] : null;
+                if (!item) return;
+                if (running) {
+                    if (s.scanNote) s.scanNote.textContent = "Wait for the current run to finish before using a code as text.";
+                    return;
+                }
+                if (direction !== "decode") {
+                    if (s.scanNote) s.scanNote.textContent = "Switch to Decode to use a code as text.";
+                    return;
+                }
+                exitViewerFullscreen(s, false);
+                pasteTextIntoTextTab(item.text);
             }
         });
         root.addEventListener("wheel", ev => zoomViewerOnWheel(ev, s), {passive: false});
@@ -1507,11 +1924,19 @@ async function initViewer(root, source) {
         stage.addEventListener("pointerup", ev => endViewerPan(ev, s));
         stage.addEventListener("pointercancel", ev => endViewerPan(ev, s));
         stage.addEventListener("lostpointercapture", ev => endViewerPan(ev, s));
+        if (s.cropLayer) {
+            s.cropLayer.addEventListener("pointerdown", ev => startViewerCrop(ev, s));
+            s.cropLayer.addEventListener("pointermove", ev => moveViewerCrop(ev, s));
+            s.cropLayer.addEventListener("pointerup", ev => endViewerCrop(ev, s));
+            s.cropLayer.addEventListener("pointercancel", ev => endViewerCrop(ev, s));
+            s.cropLayer.addEventListener("lostpointercapture", ev => endViewerCrop(ev, s));
+        }
         stage.setAttribute("aria-busy", "false");
         stage.setAttribute("aria-label", "Image preview viewport");
         s.message.hidden = true;
         s.note.hidden = false;
         controls.hidden = false;
+        canvasWrap.hidden = false;
         canvas.hidden = false;
         renderViewerView(s);
     } catch {
@@ -1529,6 +1954,220 @@ async function initInspectorViewer(entry, info) {
     });
 }
 
+/* ---------------------------------------------------------------- code reader */
+// The barcode reader is local and lazy: its script and WebAssembly file stay out of the
+// first load until someone asks the inspector to read an image.
+function loadCodeReader() {
+    if (codeReaderReady && window.ZXingWASM) return Promise.resolve(window.ZXingWASM);
+    if (codeReaderPromise) return codeReaderPromise;
+    codeReaderPromise = (async () => {
+        if (!window.ZXingWASM || typeof window.ZXingWASM.readBarcodes !== "function") {
+            await new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = CODE_READER_SCRIPT;
+                script.async = true;
+                script.onload = resolve;
+                script.onerror = () => {
+                    script.remove();
+                    reject(new Error("The code reader could not be loaded."));
+                };
+                document.head.append(script);
+            });
+        }
+        const lib = window.ZXingWASM;
+        if (!lib || typeof lib.readBarcodes !== "function") {
+            throw new Error("The code reader did not load.");
+        }
+        // Fetch the wasm ourselves so a host that sends a generic MIME type still works
+        // without a failed streaming-compile attempt in the console.
+        const res = await fetch(CODE_READER_WASM);
+        if (!res.ok) throw new Error("The code reader could not be loaded.");
+        const wasmBinary = await res.arrayBuffer();
+        lib.prepareZXingModule({overrides: {wasmBinary}});
+        codeReaderReady = true;
+        return lib;
+    })().catch(err => {
+        codeReaderPromise = null;
+        throw err;
+    });
+    return codeReaderPromise;
+}
+
+async function codeImageData(entry) {
+    const bytes = entry.bytes || new Uint8Array();
+    const mime = mimeForBytes(bytes) || mimeForName(entry.name) || entry.mime || "image/png";
+    const url = URL.createObjectURL(new Blob([bytes], {type: mime}));
+    let img;
+    try {
+        img = await loadViewerImage(url);
+    } catch {
+        return null;
+    } finally {
+        try { URL.revokeObjectURL(url); } catch { /* already gone */ }
+    }
+    const origW = img.naturalWidth || 0;
+    const origH = img.naturalHeight || 0;
+    if (!origW || !origH) return null;
+    const ratio = Math.min(
+        1,
+        Math.sqrt(CODE_READER_MAX_PIXELS / (origW * origH)),
+        CODE_READER_MAX_SIDE / Math.max(origW, origH)
+    );
+    const width = Math.max(1, Math.round(origW * ratio));
+    const height = Math.max(1, Math.round(origH * ratio));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", {willReadFrequently: true});
+    if (!ctx) return null;
+    // Transparent code images are common; flatten them onto white first.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, width, height);
+    try {
+        return ctx.getImageData(0, 0, width, height);
+    } catch {
+        return null;
+    }
+}
+
+function codeResultCardsMarkup(results, copyAttr, useAttr) {
+    return (results || []).map((item, i) => `
+        <article class="code-result">
+            <div class="code-result-head"><span class="code-result-format">${escapeHtml(item.label)}</span></div>
+            <pre class="code-result-text" tabindex="0">${escapeHtml(item.text || "(empty)")}</pre>
+            <div class="code-result-actions">
+                <button type="button" class="btn-secondary code-result-btn" ${copyAttr}="${i}">Copy</button>
+                <button type="button" class="btn-secondary code-result-btn" ${useAttr}="${i}"${running ? " disabled" : ""}>Use as text</button>
+            </div>
+        </article>
+    `).join("");
+}
+
+function collectCodeResults(lib, found) {
+    const seen = new Set();
+    const results = [];
+    for (const item of found || []) {
+        if (!item || item.error || item.isValid === false) continue;
+        const text = typeof item.text === "string" ? item.text : "";
+        const bytes = item.bytes instanceof Uint8Array ? item.bytes : new Uint8Array();
+        const fallback = !text && bytes.length
+            ? Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(" ")
+            : "";
+        const value = text || fallback;
+        if (!value) continue;
+        const format = String(item.format || "");
+        const label = (typeof lib.formatToLabel === "function" && lib.formatToLabel(format)) || format || "Code";
+        const key = `${format}\u0000${value}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push({label: String(label), format, text: value});
+    }
+    return results;
+}
+
+function codeReaderMarkup() {
+    return `
+        <div class="code-reader" data-code-reader>
+            <div class="code-reader-bar">
+                <button type="button" class="btn-secondary code-read-btn" data-code-read>Read codes</button>
+                <p class="inspector-note" data-code-note>QR codes and common barcodes. The local reader loads on first use (about 1 MB).</p>
+            </div>
+            <div class="code-results" data-code-results hidden></div>
+        </div>
+    `;
+}
+
+function renderCodeReader(entry) {
+    if (!entry || inspectedId !== entry.id) return;
+    const root = $("[data-code-reader]", $("#fileInspectorBody"));
+    if (!root) return;
+    const scan = codeReads.get(entry.id) || {status: "idle", results: [], error: "", loadingStage: ""};
+    const button = $("[data-code-read]", root);
+    const note = $("[data-code-note]", root);
+    const box = $("[data-code-results]", root);
+    if (!button || !note || !box) return;
+    const loading = scan.status === "loading";
+    button.disabled = loading;
+    button.textContent = loading ? "Reading…" : "Read codes";
+    if (loading) {
+        note.textContent = scan.loadingStage || "Reading codes…";
+    } else if (scan.status === "error") {
+        note.textContent = scan.error || "The codes could not be read.";
+    } else if (scan.status === "done") {
+        note.textContent = scan.results.length
+            ? `${scan.results.length} ${scan.results.length === 1 ? "code" : "codes"} found.`
+            : "No QR codes or barcodes were found in this image.";
+    } else {
+        note.textContent = "QR codes and common barcodes. The local reader loads on first use (about 1 MB).";
+    }
+    const results = scan.results || [];
+    if (!results.length) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+    }
+    box.hidden = false;
+    box.innerHTML = codeResultCardsMarkup(results, "data-code-copy", "data-code-use");
+}
+
+async function readCodesFor(entry) {
+    if (!entry || !entry.bytes) return;
+    let scan = codeReads.get(entry.id);
+    if (!scan) {
+        scan = {status: "idle", results: [], error: "", loadingStage: "", token: 0};
+        codeReads.set(entry.id, scan);
+    }
+    if (scan.status === "loading") return;
+    const token = ++scan.token;
+    scan.status = "loading";
+    scan.results = [];
+    scan.error = "";
+    scan.loadingStage = window.ZXingWASM
+        ? "Reading codes…"
+        : "Loading the local code reader (about 1 MB)…";
+    renderCodeReader(entry);
+    try {
+        const lib = await loadCodeReader();
+        if (scan.token !== token) return;
+        scan.loadingStage = "Reading codes…";
+        renderCodeReader(entry);
+        const imageData = await codeImageData(entry);
+        if (scan.token !== token) return;
+        const found = await lib.readBarcodes(imageData || entry.bytes, {
+            tryHarder: true,
+            maxNumberOfSymbols: CODE_READER_MAX_SYMBOLS,
+            formats: []
+        });
+        if (scan.token !== token) return;
+        scan.results = collectCodeResults(lib, found);
+        scan.status = "done";
+    } catch (err) {
+        if (scan.token !== token) return;
+        scan.status = "error";
+        scan.error = err && err.message ? String(err.message) : "The codes could not be read.";
+        scan.results = [];
+    }
+    if (scan.token === token) renderCodeReader(entry);
+}
+
+async function copyCodeResult(text, button) {
+    if (typeof text !== "string" || !text) return;
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        fallbackCopy(text);
+    }
+    if (!button || !button.isConnected) return;
+    button.textContent = "Copied";
+    clearTimeout(button._copyTimer);
+    button._copyTimer = setTimeout(() => {
+        if (button.isConnected) button.textContent = "Copy";
+    }, 1400);
+}
+
 function renderInspector(entry, info) {
     resetInspectorViewer();
     $("#fileInspectorTitle").textContent = entry.name;
@@ -1537,6 +2176,7 @@ function renderInspector(entry, info) {
         ? `<section class="inspector-section" aria-labelledby="inspectorPreviewTitle">
             <h4 id="inspectorPreviewTitle">Image preview</h4>
             ${viewerMarkup()}
+            ${codeReaderMarkup()}
         </section>`
         : "";
     const sizeText = `${info.size} · ${info.byteCount.toLocaleString("en-US")} ${info.byteCount === 1 ? "byte" : "bytes"}`;
@@ -1570,7 +2210,10 @@ function renderInspector(entry, info) {
         </section>
         <p class="inspector-note">Read-only. This does not start a run or change the selected file.</p>
     `;
-    if (hasPreview) void initInspectorViewer(entry, info);
+    if (hasPreview) {
+        renderCodeReader(entry);
+        void initInspectorViewer(entry, info);
+    }
 }
 
 function syncInspectorChrome() {
@@ -2472,6 +3115,7 @@ function renderResult() {
     copyText = "";
     $("#copyAnswer").disabled = true;
     $("#downloadAnswer").disabled = true;
+    $("#downloadAnswer").textContent = "Download";
     $("#openInEditor").hidden = true;
 
     if (row) {
@@ -2606,6 +3250,9 @@ function renderResult() {
         $("#copyAnswer").disabled = !copyText;
         $("#copyAnswer").textContent = "Copy";
         $("#downloadAnswer").disabled = !downloadData;
+        $("#downloadAnswer").textContent = downloadData && result.fileInput
+            ? `Download ${downloadFileName(downloadData)}`
+            : "Download";
         $("#openInEditor").hidden = !result.settled || Boolean(result.error) || bridgeTooLarge;
     } else {
         body.hidden = true;
@@ -3343,14 +3990,18 @@ async function copyCurrent() {
     copyTimer = setTimeout(() => { button.textContent = "Copy"; }, 1400);
 }
 
-function downloadCurrent() {
-    if (!downloadData) return;
-    const data = downloadData;
-    const name = String(data.name || "")
+function downloadFileName(data) {
+    return String(data?.name || "")
         .split(/[\\/]/).pop()
         .replace(/[<>:"|?*\u0000-\u001f]/g, "-")
         .trim()
-        .slice(0, 120) || (data.bytes ? "cipherflow-answer.bin" : "cipherflow-answer.txt");
+        .slice(0, 120) || (data?.bytes ? "cipherflow-answer.bin" : "cipherflow-answer.txt");
+}
+
+function downloadCurrent() {
+    if (!downloadData) return;
+    const data = downloadData;
+    const name = downloadFileName(data);
     const blob = data.bytes
         ? new Blob([data.bytes], {type: data.mime || "application/octet-stream"})
         : new Blob([data.text || ""], {type: data.mime || "text/plain"});
@@ -3472,7 +4123,12 @@ function init() {
         const expanded = [...viewerStates.values()].find(s => s.fullscreen);
         if (expanded) {
             ev.preventDefault();
-            exitViewerFullscreen(expanded);
+            if (expanded.scan && expanded.scan.active) {
+                stopViewerScan(expanded);
+                if (expanded.scanBtn) expanded.scanBtn.focus();
+            } else {
+                exitViewerFullscreen(expanded);
+            }
             return;
         }
         if (!$("#simpleSettings").hidden) {
@@ -3623,6 +4279,34 @@ function init() {
         }
         const pick = ev.target.closest("[data-pick-id]");
         if (pick) selectFile(Number(pick.dataset.pickId));
+    });
+
+    $("#fileInspectorBody").addEventListener("click", ev => {
+        const entry = files.find(item => item.id === inspectedId) || null;
+        if (!entry) return;
+        if (ev.target.closest("[data-code-read]")) {
+            void readCodesFor(entry);
+            return;
+        }
+        const copyBtn = ev.target.closest("[data-code-copy]");
+        if (copyBtn) {
+            const scan = codeReads.get(entry.id);
+            const item = scan && scan.results ? scan.results[Number(copyBtn.dataset.codeCopy)] : null;
+            if (item) void copyCodeResult(item.text, copyBtn);
+            return;
+        }
+        const useBtn = ev.target.closest("[data-code-use]");
+        if (useBtn) {
+            if (running) {
+                const note = $("[data-code-note]", $("#fileInspectorBody"));
+                if (note) note.textContent = "Wait for the current run to finish before using a code as text.";
+                return;
+            }
+            const scan = codeReads.get(entry.id);
+            const item = scan && scan.results ? scan.results[Number(useBtn.dataset.codeUse)] : null;
+            if (item) pasteTextIntoTextTab(item.text);
+            return;
+        }
     });
 
     $("#runBtn").addEventListener("click", ev => {

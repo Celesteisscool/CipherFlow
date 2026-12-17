@@ -230,7 +230,7 @@ fs.writeFileSync(path.join(ASSET_DIR, "testplan.json"), JSON.stringify(tests));
 fs.copyFileSync(path.join(ROOT, "dev/badapple.webm"), path.join(ASSET_DIR, "badapple.webm"));
 // The DOOM node boots this module: linuxdoom-1.10 built to WebAssembly, shareware WAD inside.
 fs.copyFileSync(path.join(ROOT, "dev/doom.wasm"), path.join(ASSET_DIR, "doom.wasm"));
-const fixedAssets = ["chefworker.js", "magic-core.js", "magic-identify.js", "share-link.js", "meta.json", "simple.js", "simple.css", "glyphs.json", "testplan.json", "badapple.webm", "doom.wasm"]
+const fixedAssets = ["chefworker.js", "magic-core.js", "magic-identify.js", "share-link.js", "meta.json", "simple.js", "simple.css", "glyphs.json", "testplan.json", "badapple.webm", "doom.wasm", "zxing-reader.js", "zxing-reader.wasm"]
     .reduce((n, name) => n + fs.statSync(path.join(ASSET_DIR, name)).size, 0);
 const assetBytes = fixedAssets + testplanFixtureBytes + modules.reduce((n, m) => n + Buffer.byteLength(m.source), 0);
 console.log("assets:", (assetBytes / 1024 / 1024).toFixed(1), "MB in", modules.length, "modules");

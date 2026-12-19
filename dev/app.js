@@ -709,6 +709,12 @@ let runPending = false;
 let runGeneration = 0;
 let lastSavedAt = 0;
 let saveTimer = 0;
+// Autosave state shown on the File button: a pending change, or the reason autosave could
+// not keep everything ("file" when the attached file was too large, "full" when storage
+// refused even the stripped graph).
+let autosavePending = false;
+let autosaveBlocked = "";
+let autosaveWarned = false;
 let paletteOpen = new Set();
 let searchTerm = "";
 let sidebarOpen = false;
@@ -1326,12 +1332,31 @@ function normalizeLoaded(data) {
     };
 }
 
+// The File button wears the autosave state where the verification lab wears its failure
+// count: a theme-accent dot while a change waits to be saved, and a red dot when autosave
+// could not keep the attached file or could not write at all.
+function updateAutosaveDot() {
+    const btn = document.querySelector(".tb-menu-toggle");
+    if (!btn) return;
+    const mode = autosaveBlocked ? "blocked" : autosavePending ? "pending" : "";
+    if (mode) btn.dataset.autosave = mode;
+    else delete btn.dataset.autosave;
+    const base = "New, load, save, import and export graphs";
+    btn.title = mode === "pending" ? `Saving changes… ${base}`
+        : mode === "blocked" && autosaveBlocked === "full" ? `Autosave failed: browser storage is full. ${base}`
+        : mode === "blocked" ? `Autosave cannot keep the attached file: it is too large. ${base}`
+        : base;
+}
+
 function saveLocalNow() {
     if (!state) return;
+    autosavePending = false;
     try {
         const payload = JSON.stringify(serializeGraph(graphToSave()));
         localStorage.setItem(STORAGE_KEY, payload);
         lastSavedAt = Date.now();
+        autosaveBlocked = "";
+        autosaveWarned = false;
     } catch (err) {
         // Large file attachments can exceed localStorage. Keep the graph except file bytes.
         try {
@@ -1344,11 +1369,27 @@ function saveLocalNow() {
             });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
             lastSavedAt = Date.now();
-            toast("Graph saved locally, but the file payload was too large for autosave.", "error");
-        } catch {}
+            autosaveBlocked = "file";
+            // The red dot stays while the situation lasts, so the toast only fires once per
+            // run of failures and comes back after a full save succeeds again.
+            if (!autosaveWarned) {
+                autosaveWarned = true;
+                toast("Graph saved locally, but the file payload was too large for autosave.", "error");
+            }
+        } catch {
+            autosaveBlocked = "full";
+        }
     }
+    updateAutosaveDot();
 }
-const saveLocalSoon = debounce(saveLocalNow, 320);
+const debouncedSaveLocal = debounce(saveLocalNow, 320);
+function saveLocalSoon() {
+    if (state && !autosaveBlocked) {
+        autosavePending = true;
+        updateAutosaveDot();
+    }
+    debouncedSaveLocal();
+}
 
 // Read the autosave and say whether it was absent or present but unreadable. The caller
 // needs that distinction: a corrupt slot is not a reason to attach an example to the name

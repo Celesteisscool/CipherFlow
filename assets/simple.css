@@ -587,6 +587,23 @@ button svg { flex: 0 0 auto; }
 
 /* File menu: one toolbar button whose panel flies open Load / Save / Import / Export. */
 .tb-menu { position: relative; display: inline-flex; }
+/* The File button wears the autosave state: a theme-accent dot while a change waits to be
+ * saved, and a red dot when autosave cannot keep the attached file or cannot write. */
+.tb-menu-toggle { position: relative; }
+.tb-menu-toggle[data-autosave]::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 8px;
+    height: 8px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--panel);
+    border-radius: 50%;
+    background: var(--accent);
+    pointer-events: none;
+}
+.tb-menu-toggle[data-autosave="blocked"]::after { background: var(--danger); }
 .tb-menu-toggle .tb-caret { display: inline-flex; opacity: 0.45; }
 .tb-menu-toggle .tb-caret svg { width: 11px; height: 11px; transform: rotate(90deg); transition: transform 130ms ease; }
 .tb-menu-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 7%, transparent); }

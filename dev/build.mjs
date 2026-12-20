@@ -875,6 +875,7 @@ const simpleHtml = `<!doctype html>
                     <span class="binary-copy"><span class="binary-name" id="answerBinaryName"></span><span class="binary-size" id="answerBinarySize"></span></span>
                 </div>
                 <pre class="answer-hex" id="answerHex" tabindex="0" hidden></pre>
+                <div class="answer-files" id="answerFiles" hidden></div>
                 <p class="answer-note" id="answerNote" hidden></p>
                 <div class="answer-actions">
                     <button class="btn-secondary" id="copyAnswer" type="button" disabled>Copy</button>

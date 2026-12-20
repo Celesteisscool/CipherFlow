@@ -79,6 +79,9 @@ const EXT_MIME = {
     ico: "image/x-icon", tga: "image/x-tga",
     wav: "audio/wav", mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg",
     flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", opus: "audio/opus",
+    ogv: "video/ogg", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime",
+    webm: "video/webm", mkv: "video/x-matroska", avi: "video/x-msvideo",
+    flv: "video/x-flv", "3gp": "video/3gpp", wmv: "video/x-ms-wmv",
     txt: "text/plain", csv: "text/csv", json: "application/json", xml: "application/xml",
     pdf: "application/pdf", zip: "application/zip", gz: "application/gzip", tar: "application/x-tar"
 };
@@ -92,6 +95,8 @@ const viewerPendingUrls = new Map();
 const viewerLoadTokens = new WeakMap();
 let viewerToken = 0;
 const codeReads = new Map();
+const exifReads = new Map();
+const binwalkReads = new Map();
 let codeReaderPromise = null;
 let codeReaderReady = false;
 let direction = "decode";
@@ -129,6 +134,7 @@ let keyboardRun = false;
 let copyText = "";
 let copyTimer = 0;
 let downloadData = null;
+let answerBinwalkFiles = [];
 let pastedImageSeq = 0;
 let pastedFileSeq = 0;
 let pasteStatusTimer = 0;
@@ -689,6 +695,8 @@ function removeFile(id) {
         scan.token++;
         codeReads.delete(entry.id);
     }
+    exifReads.delete(entry.id);
+    binwalkReads.delete(entry.id);
     revokeAnswer(entry.result);
     if (selectedFile === id) {
         const next = files[index] || files[index - 1] || null;
@@ -708,7 +716,11 @@ const INSPECT_TYPE_NAMES = {
     "image/x-icon": "Icon image", "image/x-tga": "TGA image",
     "audio/wav": "WAV audio", "audio/mpeg": "MP3 audio", "audio/ogg": "Ogg audio",
     "audio/flac": "FLAC audio", "audio/mp4": "MP4 audio", "audio/aac": "AAC audio",
-    "audio/opus": "Opus audio", "text/plain": "Plain text", "text/csv": "CSV text",
+    "audio/opus": "Opus audio", "video/ogg": "Ogg video", "video/mp4": "MP4 video",
+    "video/quicktime": "QuickTime video", "video/webm": "WebM video",
+    "video/x-matroska": "Matroska video", "video/x-msvideo": "AVI video",
+    "video/x-flv": "FLV video", "video/3gpp": "3GP video", "video/x-ms-wmv": "WMV video",
+    "text/plain": "Plain text", "text/csv": "CSV text",
     "application/json": "JSON data", "application/xml": "XML data",
     "application/pdf": "PDF document", "application/zip": "ZIP archive",
     "application/gzip": "Gzip archive", "application/x-tar": "TAR archive"
@@ -1021,11 +1033,1179 @@ function printableStrings(bytes) {
     return {strings: out, truncated: !whole};
 }
 
+/* EXIF is parsed only when the user clicks Read EXIF in the inspector. */
+const EXIF_TAG_NAMES = {
+    0x0100: "Image width", 0x0101: "Image height", 0x010E: "Image description",
+    0x010F: "Camera make", 0x0110: "Camera model", 0x0112: "Orientation",
+    0x011A: "X resolution", 0x011B: "Y resolution", 0x0128: "Resolution unit",
+    0x0131: "Software", 0x0132: "Date modified", 0x013B: "Artist",
+    0x0213: "YCbCr positioning", 0x8298: "Copyright",
+    0x829A: "Exposure time", 0x829D: "F-number", 0x8822: "Exposure program",
+    0x8827: "ISO speed", 0x9000: "EXIF version", 0x9003: "Date taken",
+    0x9004: "Date digitized", 0x9010: "Offset time", 0x9011: "Offset time original",
+    0x9012: "Offset time digitized", 0x9101: "Components configuration",
+    0x9102: "Compressed bits per pixel", 0x9201: "Shutter speed value",
+    0x9202: "Aperture value", 0x9203: "Brightness value", 0x9204: "Exposure bias",
+    0x9205: "Max aperture value", 0x9206: "Subject distance", 0x9207: "Metering mode",
+    0x9208: "Light source", 0x9209: "Flash", 0x920A: "Focal length",
+    0x9214: "Subject area", 0x927C: "Maker note", 0x9286: "User comment",
+    0x9290: "Sub-second time", 0x9291: "Sub-second time original",
+    0x9292: "Sub-second time digitized", 0xA000: "FlashPix version",
+    0xA001: "Color space", 0xA002: "Pixel X dimension", 0xA003: "Pixel Y dimension",
+    0xA004: "Related sound file", 0xA20E: "Focal plane X resolution",
+    0xA20F: "Focal plane Y resolution", 0xA210: "Focal plane resolution unit",
+    0xA215: "Exposure index", 0xA217: "Sensing method", 0xA300: "File source",
+    0xA301: "Scene type", 0xA302: "CFA pattern", 0xA401: "Custom rendered",
+    0xA402: "Exposure mode", 0xA403: "White balance", 0xA404: "Digital zoom ratio",
+    0xA405: "Focal length in 35 mm", 0xA406: "Scene capture type",
+    0xA407: "Gain control", 0xA408: "Contrast", 0xA409: "Saturation",
+    0xA40A: "Sharpness", 0xA40C: "Subject distance range", 0xA420: "Image unique ID",
+    0xA430: "Camera owner", 0xA431: "Body serial number", 0xA432: "Lens specification",
+    0xA433: "Lens make", 0xA434: "Lens model", 0xA435: "Lens serial number",
+    0xA460: "Composite image", 0xA500: "Gamma"
+};
+const EXIF_GPS_NAMES = {
+    0x0000: "GPS version", 0x0001: "GPS latitude ref", 0x0002: "GPS latitude",
+    0x0003: "GPS longitude ref", 0x0004: "GPS longitude", 0x0005: "GPS altitude ref",
+    0x0006: "GPS altitude", 0x0007: "GPS time", 0x0008: "GPS satellites",
+    0x0009: "GPS status", 0x000A: "GPS measure mode", 0x000B: "GPS DOP",
+    0x000C: "GPS speed ref", 0x000D: "GPS speed", 0x000E: "GPS track ref",
+    0x000F: "GPS track", 0x0010: "GPS image direction ref", 0x0011: "GPS image direction",
+    0x0012: "GPS map datum", 0x001D: "GPS date", 0x001E: "GPS differential"
+};
+const EXIF_INTEROP_NAMES = {
+    0x0001: "Interop index", 0x0002: "Interop version", 0x1000: "Related image format",
+    0x1001: "Related image width", 0x1002: "Related image height"
+};
+const EXIF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8};
+const EXIF_ENUMS = {
+    0x0112: {1: "Normal", 2: "Mirror horizontal", 3: "Rotate 180°", 4: "Mirror vertical", 5: "Mirror horizontal and rotate 270° CW", 6: "Rotate 90° CW", 7: "Mirror horizontal and rotate 90° CW", 8: "Rotate 270° CW"},
+    0x0128: {2: "inches", 3: "centimeters"},
+    0x8822: {0: "Not defined", 1: "Manual", 2: "Normal program", 3: "Aperture priority", 4: "Shutter priority", 5: "Creative program", 6: "Action program", 7: "Portrait mode", 8: "Landscape mode"},
+    0x9207: {0: "Unknown", 1: "Average", 2: "Center-weighted average", 3: "Spot", 4: "Multi-spot", 5: "Multi-segment", 6: "Partial", 255: "Other"},
+    0x9209: {0: "No flash", 1: "Fired", 5: "Fired, no return light", 7: "Fired, return light detected", 8: "On, did not fire", 9: "Fired", 16: "Off", 24: "Auto, did not fire", 25: "Auto, fired", 29: "Auto, fired, no return light", 31: "Auto, fired, return light detected", 32: "No flash function", 65: "Fired, red-eye reduction", 69: "Fired, red-eye reduction, no return light", 71: "Fired, red-eye reduction, return light detected", 79: "Fired, red-eye reduction, return light detected", 80: "On, red-eye reduction", 89: "Auto, fired, red-eye reduction", 93: "Auto, fired, red-eye reduction, no return light", 95: "Auto, fired, red-eye reduction, return light detected"},
+    0xA001: {1: "sRGB", 2: "Adobe RGB", 65535: "Uncalibrated"},
+    0xA402: {0: "Auto exposure", 1: "Manual exposure", 2: "Auto bracket"},
+    0xA403: {0: "Auto white balance", 1: "Manual white balance"},
+    0xA406: {0: "Standard", 1: "Landscape", 2: "Portrait", 3: "Night scene"}
+};
+const EXIF_MAX_ENTRIES = 512;
+
+function decodeExifAscii(bytes) {
+    let end = bytes.length;
+    while (end > 0 && bytes[end - 1] === 0) end--;
+    if (!end) return "";
+    try {
+        return new TextDecoder("utf-8", {fatal: false}).decode(bytes.subarray(0, end)).replace(/\0+$/g, "").trim();
+    } catch {
+        let out = "";
+        for (let i = 0; i < end; i++) out += String.fromCharCode(bytes[i]);
+        return out.trim();
+    }
+}
+
+function decodeExifUnicode(bytes) {
+    let little = true;
+    let start = 0;
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) { little = false; start = 2; }
+    else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) { start = 2; }
+    let out = "";
+    for (let i = start; i + 1 < bytes.length; i += 2) {
+        const code = little ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1];
+        if (code) out += String.fromCharCode(code);
+    }
+    return out.trim();
+}
+
+function exifTiffBytes(bytes, mime) {
+    const isTiff = at => at >= 0 && at + 8 <= bytes.length &&
+        ((bytes[at] === 0x49 && bytes[at + 1] === 0x49 && bytes[at + 2] === 0x2a && bytes[at + 3] === 0x00) ||
+         (bytes[at] === 0x4d && bytes[at + 1] === 0x4d && bytes[at + 2] === 0x00 && bytes[at + 3] === 0x2a));
+    const withPrefix = (start, end) => {
+        if (isTiff(start)) return bytes.subarray(start, end);
+        if (inspectText(bytes, start, 6) === "Exif\0\0" && isTiff(start + 6)) return bytes.subarray(start + 6, end);
+        return null;
+    };
+    if (mime === "image/tiff") return isTiff(0) ? bytes : null;
+    if (mime === "image/jpeg") {
+        let offset = 2;
+        while (offset + 2 <= bytes.length) {
+            if (bytes[offset] !== 0xff) break;
+            let marker = bytes[offset + 1];
+            while (marker === 0xff && offset + 2 < bytes.length) { offset++; marker = bytes[offset + 1]; }
+            offset += 2;
+            if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+            if (marker === 0xd9 || marker === 0xda) break;
+            if (offset + 2 > bytes.length) break;
+            const length = inspectU16BE(bytes, offset);
+            if (length < 2 || offset + length > bytes.length) break;
+            if (marker === 0xe1 && inspectText(bytes, offset + 2, 6) === "Exif\0\0") {
+                return withPrefix(offset + 8, offset + length);
+            }
+            offset += length;
+        }
+        return null;
+    }
+    if (mime === "image/png") {
+        let offset = 8;
+        while (offset + 12 <= bytes.length) {
+            const length = inspectU32BE(bytes, offset);
+            const name = inspectText(bytes, offset + 4, 4);
+            if (!/^[A-Za-z]{4}$/.test(name)) break;
+            const next = offset + 12 + length;
+            if (next > bytes.length) break;
+            if (name === "eXIf") return withPrefix(offset + 8, offset + 8 + length);
+            offset = next;
+            if (name === "IEND") break;
+        }
+        return null;
+    }
+    if (mime === "image/webp") {
+        let offset = 12;
+        while (offset + 8 <= bytes.length) {
+            const id = inspectText(bytes, offset, 4);
+            const size = inspectU32LE(bytes, offset + 4);
+            const start = offset + 8;
+            if (start + size > bytes.length) break;
+            if (id === "EXIF") return withPrefix(start, start + size);
+            offset = start + size + (size & 1);
+        }
+    }
+    return null;
+}
+
+function formatExifScalar(value) {
+    if (value && typeof value === "object") {
+        if (!value.den) return `${value.num}/0`;
+        const n = value.num / value.den;
+        if (Number.isInteger(n)) return String(n);
+        return String(Math.round(n * 1e6) / 1e6);
+    }
+    if (typeof value === "number") return Number.isFinite(value) ? String(value) : "0";
+    return String(value);
+}
+
+function exifRational(value) {
+    if (!value || typeof value !== "object" || !value.den) return 0;
+    return value.num / value.den;
+}
+
+function formatExifValue(tag, type, raw, state) {
+    if (typeof raw === "string") {
+        const text = raw.trim();
+        if ((tag === 0x9000 || tag === 0xA000 || tag === 0x0002) && /^\d{4}$/.test(text)) {
+            return `${text.slice(0, 2)}.${text.slice(2)}`;
+        }
+        return text;
+    }
+    if (type === 7) {
+        const bytes = raw;
+        if (tag === 0x9000 || tag === 0xA000 || tag === 0x0002) {
+            const text = bytes.map(b => String.fromCharCode(b)).join("");
+            return /^\d{4}$/.test(text) ? `${text.slice(0, 2)}.${text.slice(2)}` : text.trim();
+        }
+        if (tag === 0x927C) return `${bytes.length} bytes`;
+        if (tag === 0x9286) {
+            const head = bytes.slice(0, 8).map(b => String.fromCharCode(b)).join("");
+            const body = bytes.slice(8);
+            if (head.startsWith("UNICODE")) return decodeExifUnicode(body);
+            return decodeExifAscii(body);
+        }
+        if (tag === 0x9101) {
+            const map = {0: "-", 1: "Y", 2: "Cb", 3: "Cr", 4: "R", 5: "G", 6: "B"};
+            return bytes.map(b => map[b] || String(b)).join(" ");
+        }
+        if (tag === 0x0000) return bytes.join(".");
+        if (tag === 0xA300) return bytes[0] === 3 ? "Digital camera" : bytes[0] === 1 ? "Film scanner" : bytes[0] === 2 ? "Reflection print scanner" : "";
+        if (tag === 0xA301) return bytes[0] === 1 ? "Directly photographed" : "";
+        if (bytes.length && bytes.every(b => b >= 0x20 && b <= 0x7e)) {
+            return bytes.map(b => String.fromCharCode(b)).join("").trim();
+        }
+        return bytes.map(b => b.toString(16).padStart(2, "0")).join(" ");
+    }
+    const values = raw;
+    if (!values || !values.length) return "";
+    const first = values[0];
+    if (EXIF_ENUMS[tag] && values.length === 1) {
+        const label = EXIF_ENUMS[tag][first];
+        if (label) return label;
+    }
+    if (tag === 0x829A) {
+        if (first && typeof first === "object" && first.num === 1 && first.den > 1) return `1/${first.den} s`;
+        const n = exifRational(first);
+        return n > 0 && n < 1 ? `1/${Math.round(1 / n)} s` : `${formatExifScalar(first)} s`;
+    }
+    if (tag === 0x829D) return `f/${formatExifScalar(first)}`;
+    if (tag === 0x9204) {
+        const n = exifRational(first) || first;
+        return `${n > 0 ? "+" : ""}${formatExifScalar(first)} EV`;
+    }
+    if (tag === 0x920A || tag === 0xA405) return `${formatExifScalar(first)} mm`;
+    if (tag === 0x0005) return first === 1 ? "Below sea level" : first === 0 ? "Above sea level" : formatExifScalar(first);
+    if (tag === 0x0006) return `${formatExifScalar(first)} m`;
+    if (tag === 0x0002 || tag === 0x0004) {
+        if (values.length === 3) {
+            const deg = exifRational(values[0]) + exifRational(values[1]) / 60 + exifRational(values[2]) / 3600;
+            const ref = tag === 0x0002 ? state.gpsLatRef : state.gpsLonRef;
+            if (deg) return `${Math.abs(deg).toFixed(6)}°${ref ? ` ${ref}` : ""}`;
+        }
+    }
+    if (tag === 0x0007 && values.length === 3) {
+        const pad = n => String(Math.floor(n)).padStart(2, "0");
+        return `${pad(exifRational(values[0]))}:${pad(exifRational(values[1]))}:${pad(exifRational(values[2]))} UTC`;
+    }
+    return values.map(formatExifScalar).join(", ");
+}
+
+function parseExif(bytes, mime) {
+    const tiff = exifTiffBytes(bytes, mime);
+    if (!tiff || tiff.length < 8) return {found: false, entries: []};
+    const little = tiff[0] === 0x49;
+    const within = (at, len) => Number.isInteger(at) && at >= 0 && len >= 0 && at + len <= tiff.length;
+    const u16 = at => little ? tiff[at] | (tiff[at + 1] << 8) : (tiff[at] << 8) | tiff[at + 1];
+    const u32 = at => little
+        ? (tiff[at] | (tiff[at + 1] << 8) | (tiff[at + 2] << 16) | (tiff[at + 3] << 24)) >>> 0
+        : ((tiff[at] << 24) | (tiff[at + 1] << 16) | (tiff[at + 2] << 8) | tiff[at + 3]) >>> 0;
+    if (!within(2, 2) || u16(2) !== 42) return {found: false, entries: []};
+    const readValue = (type, count, valueAt) => {
+        const size = EXIF_TYPE_SIZES[type];
+        if (!size || !count || count > 4096) return null;
+        const total = size * count;
+        const at = total <= 4 ? valueAt : u32(valueAt);
+        if (!within(at, total)) return null;
+        if (type === 2) return decodeExifAscii(tiff.subarray(at, at + total));
+        const values = [];
+        for (let i = 0; i < count; i++) {
+            const p = at + i * size;
+            if (type === 1 || type === 7) values.push(tiff[p]);
+            else if (type === 6) values.push(tiff[p] < 128 ? tiff[p] : tiff[p] - 256);
+            else if (type === 3) values.push(u16(p));
+            else if (type === 8) { const v = u16(p); values.push(v < 32768 ? v : v - 65536); }
+            else if (type === 4) values.push(u32(p));
+            else if (type === 9) { const v = u32(p); values.push(v > 0x7fffffff ? v - 4294967296 : v); }
+            else if (type === 5) values.push({num: u32(p), den: u32(p + 4)});
+            else if (type === 10) {
+                const num = u32(p);
+                const den = u32(p + 4);
+                values.push({
+                    num: num > 0x7fffffff ? num - 4294967296 : num,
+                    den: den > 0x7fffffff ? den - 4294967296 : den
+                });
+            } else if (type === 11) values.push(new DataView(tiff.buffer, tiff.byteOffset + p, 4).getFloat32(0, little));
+            else if (type === 12) values.push(new DataView(tiff.buffer, tiff.byteOffset + p, 8).getFloat64(0, little));
+            else return null;
+        }
+        return values;
+    };
+    const entries = [];
+    const state = {gpsLatRef: "", gpsLonRef: ""};
+    const queue = [{offset: u32(4), kind: "ifd"}];
+    const visited = new Set();
+    let totalEntries = 0;
+    while (queue.length && totalEntries < EXIF_MAX_ENTRIES) {
+        const job = queue.shift();
+        const offset = job.offset;
+        if (!Number.isInteger(offset) || offset < 8 || visited.has(offset) || !within(offset, 2)) continue;
+        visited.add(offset);
+        const count = u16(offset);
+        if (count > 512) continue;
+        const start = offset + 2;
+        if (!within(start, count * 12 + 4)) continue;
+        const names = job.kind === "gps" ? EXIF_GPS_NAMES : job.kind === "interop" ? EXIF_INTEROP_NAMES : EXIF_TAG_NAMES;
+        const subIfds = [];
+        for (let i = 0; i < count && totalEntries < EXIF_MAX_ENTRIES; i++) {
+            totalEntries++;
+            const at = start + i * 12;
+            const tag = u16(at);
+            const type = u16(at + 2);
+            const n = u32(at + 4);
+            if (tag === 0x8769 || tag === 0x8825 || tag === 0xA005) {
+                const pointer = readValue(4, 1, at + 8);
+                if (pointer && pointer.length) {
+                    subIfds.push({
+                        offset: pointer[0],
+                        kind: tag === 0x8769 ? "exif" : tag === 0x8825 ? "gps" : "interop"
+                    });
+                }
+                continue;
+            }
+            if (tag === 0x0201 || tag === 0x0202) continue;
+            const raw = readValue(type, n, at + 8);
+            if (raw == null) continue;
+            if (job.kind === "gps" && tag === 0x0001) state.gpsLatRef = String(raw).trim();
+            if (job.kind === "gps" && tag === 0x0003) state.gpsLonRef = String(raw).trim();
+            const label = names[tag] || (job.kind === "gps" ? EXIF_GPS_NAMES : EXIF_TAG_NAMES)[tag] ||
+                `Tag 0x${tag.toString(16).toUpperCase().padStart(4, "0")}`;
+            const value = formatExifValue(tag, type, raw, state);
+            if (value) entries.push({label, value});
+        }
+        for (const sub of subIfds) queue.push(sub);
+        const next = u32(start + count * 12);
+        if (next) queue.push({offset: next, kind: "ifd"});
+    }
+    return {found: true, entries};
+}
+
+/* Audio and video tags: ID3 (MP3, AAC, WAV), Vorbis comments (FLAC, Ogg, Opus),
+ * RIFF INFO (WAV, AVI), MP4/M4A/MOV metadata atoms and Matroska/WebM tags. */
+const ID3_FRAME_NAMES = {
+    TIT2: "Title", TT2: "Title", TPE1: "Artist", TP1: "Artist", TALB: "Album", TAL: "Album",
+    TDRC: "Date", TYER: "Year", TYE: "Year", TDAT: "Date", TCON: "Genre", TCO: "Genre",
+    TRCK: "Track", TRK: "Track", TPOS: "Disc", TPA: "Disc", TCOM: "Composer", TCM: "Composer",
+    TPE2: "Album artist", TP2: "Album artist", TPE3: "Conductor", TPE4: "Remixer",
+    TCOP: "Copyright", TPUB: "Publisher", TSSE: "Encoder software", TENC: "Encoded by",
+    TBPM: "BPM", TBP: "BPM", TKEY: "Initial key", TKE: "Initial key", TLEN: "Length",
+    TLE: "Length", TLAN: "Language", TLA: "Language", TIT1: "Grouping", TIT3: "Subtitle",
+    TSRC: "ISRC", TOAL: "Original album", TOFN: "Original filename", TOLY: "Original lyricist",
+    TOPE: "Original artist", TOWN: "Owner", TDRL: "Release time", TDOR: "Original date",
+    TMED: "Media type", TMOO: "Mood", TPRO: "Produced notice", TSOA: "Sort album artist",
+    TSOP: "Sort artist", TSO2: "Sort album", TSOT: "Sort title", TSOC: "Sort composer",
+    TCMP: "Compilation", WXXX: "URL", WOAR: "Artist URL", WCOM: "Commercial URL",
+    WCOP: "Copyright URL", WORS: "Official radio URL", WPAY: "Payment URL",
+    WPUB: "Publisher URL", MVNM: "Movement name", MVIN: "Movement number",
+    TXXX: "Custom", COMM: "Comment", COM: "Comment", USLT: "Lyrics", ULT: "Lyrics",
+    APIC: "Picture", PIC: "Picture", POPM: "Rating", PCNT: "Play count"
+};
+const AUDIO_TAG_NAMES = {
+    TITLE: "Title", ARTIST: "Artist", ALBUM: "Album", ALBUMARTIST: "Album artist",
+    ALBUM_ARTIST: "Album artist", DATE: "Date", YEAR: "Year", TRACKNUMBER: "Track",
+    TRACKTOTAL: "Total tracks", TOTALTRACKS: "Total tracks", DISCNUMBER: "Disc",
+    DISCTOTAL: "Total discs", GENRE: "Genre", COMMENT: "Comment", DESCRIPTION: "Description",
+    COMPOSER: "Composer", CONDUCTOR: "Conductor", PERFORMER: "Performer",
+    ENCODER: "Encoder", ENCODED_BY: "Encoded by", COPYRIGHT: "Copyright", LICENSE: "License",
+    ORGANIZATION: "Organization", ISRC: "ISRC", BPM: "BPM", LYRICS: "Lyrics",
+    PUBLISHER: "Publisher", DATE_RELEASED: "Date released", DATE_ENCODED: "Date encoded",
+    DATE_RECORDED: "Date recorded", PART_NUMBER: "Part number", TOTAL_PARTS: "Total parts"
+};
+const RIFF_INFO_NAMES = {
+    IART: "Artist", INAM: "Title", IPRD: "Album", ICRD: "Date", ICMT: "Comment",
+    IGNR: "Genre", ITRK: "Track", ISFT: "Software", IENG: "Engineer", ICOP: "Copyright",
+    ICMS: "Commissioned", ISBJ: "Subject", IKEY: "Keywords", ILNG: "Language",
+    IMUS: "Music by", IWRI: "Written by", IPRO: "Produced by", ISRC: "Source",
+    ITCH: "Technician", ICMP: "Composer", ICRP: "Cropped", IDIM: "Dimensions",
+    IDPI: "Dots per inch", ISHP: "Sharpness", ILGT: "Lightness", ICOL: "Colour",
+    IMED: "Medium", ISRF: "Source form", ICES: "Location", IMIT: "Created by"
+};
+const MP4_TAG_NAMES = {
+    "\u00A9nam": "Title", "\u00A9ART": "Artist", "\u00A9alb": "Album", "\u00A9day": "Date",
+    "\u00A9cmt": "Comment", "\u00A9gen": "Genre", "\u00A9wrt": "Composer", "\u00A9too": "Encoder",
+    "\u00A9lyr": "Lyrics", "\u00A9grp": "Grouping", "\u00A9cpy": "Copyright", "\u00A9des": "Description",
+    "\u00A9dir": "Director", "\u00A9prd": "Producer", "\u00A9PRD": "Producer", "\u00A9st3": "Subtitle",
+    "\u00A9url": "URL", "\u00A9xyz": "Location", "\u00A9mak": "Camera make", "\u00A9mod": "Camera model",
+    aART: "Album artist", trkn: "Track", disk: "Disc", tmpo: "BPM", cpil: "Compilation",
+    covr: "Cover image", gnre: "Genre", desc: "Description", ldes: "Long description",
+    sonm: "Sort title", soal: "Sort album", soar: "Sort artist", soco: "Sort composer",
+    tvsh: "TV show", tven: "Episode ID", tvsn: "Season", tves: "Episode", stik: "Media kind",
+    pgap: "Gapless playback", purd: "Purchase date", pcst: "Podcast"
+};
+
+function tagLabelFromKey(key) {
+    const upper = String(key || "").trim().toUpperCase();
+    if (AUDIO_TAG_NAMES[upper]) return AUDIO_TAG_NAMES[upper];
+    return upper.toLowerCase().replace(/[_-]+/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
+}
+
+function decodeTagLatin1(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+}
+
+function decodeTagText(bytes, encoding = "utf-8") {
+    if (!bytes || !bytes.length) return "";
+    try {
+        return new TextDecoder(encoding, {fatal: false}).decode(bytes);
+    } catch {
+        return decodeTagLatin1(bytes);
+    }
+}
+
+function decodeTagUtf16(bytes, bigEndian = false) {
+    if (!bytes || !bytes.length) return "";
+    let little = !bigEndian;
+    let start = 0;
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) { little = true; start = 2; }
+    else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) { little = false; start = 2; }
+    let out = "";
+    for (let i = start; i + 1 < bytes.length; i += 2) {
+        const code = little ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1];
+        out += String.fromCharCode(code);
+    }
+    return out;
+}
+
+function id3DecodeBody(enc, body) {
+    if (enc === 0) return decodeTagLatin1(body);
+    if (enc === 1) return decodeTagUtf16(body);
+    if (enc === 2) return decodeTagUtf16(body, true);
+    if (enc === 3) return decodeTagText(body, "utf-8");
+    return decodeTagLatin1(body);
+}
+
+function id3TextValue(data) {
+    if (!data.length) return "";
+    return id3DecodeBody(data[0], data.subarray(1)).replace(/^\ufeff/, "")
+        .split("\u0000").map(part => part.trim()).filter(Boolean).join(" / ");
+}
+
+function id3PictureValue(data, major) {
+    if (data.length < 4) return "";
+    const enc = data[0];
+    let pos = 1;
+    let mime = "";
+    if (major === 2) {
+        mime = decodeTagLatin1(data.subarray(pos, pos + 3)).trim().toLowerCase();
+        if (mime === "jpg") mime = "image/jpeg";
+        else if (mime === "png") mime = "image/png";
+        pos += 3;
+    } else {
+        let end = pos;
+        while (end < data.length && data[end] !== 0) end++;
+        mime = decodeTagLatin1(data.subarray(pos, end)).trim();
+        pos = Math.min(data.length, end + 1);
+    }
+    if (pos >= data.length) return "";
+    const picType = data[pos++];
+    let desc = "";
+    if (enc === 1 || enc === 2) {
+        let end = pos;
+        while (end + 1 < data.length && !(data[end] === 0 && data[end + 1] === 0)) end += 2;
+        desc = decodeTagUtf16(data.subarray(pos, end), enc === 2).trim();
+        pos = Math.min(data.length, end + 2);
+    } else {
+        let end = pos;
+        while (end < data.length && data[end] !== 0) end++;
+        desc = id3DecodeBody(enc, data.subarray(pos, end)).trim();
+        pos = Math.min(data.length, end + 1);
+    }
+    const types = {3: "Front cover", 4: "Back cover", 5: "Leaflet", 6: "Media", 0: "Other"};
+    return `${types[picType] || "Picture"} · ${mime || "image"}${desc ? ` · ${desc}` : ""} · ${formatSize(Math.max(0, data.length - pos))}`;
+}
+
+function id3CommentValue(data) {
+    if (data.length < 5) return "";
+    const enc = data[0];
+    const body = data.subarray(4);
+    let pos = 0;
+    let desc = "";
+    if (enc === 1 || enc === 2) {
+        while (pos + 1 < body.length && !(body[pos] === 0 && body[pos + 1] === 0)) pos += 2;
+        desc = decodeTagUtf16(body.subarray(0, pos), enc === 2).trim();
+        pos = Math.min(body.length, pos + 2);
+    } else {
+        while (pos < body.length && body[pos] !== 0) pos++;
+        desc = id3DecodeBody(enc, body.subarray(0, pos)).trim();
+        pos = Math.min(body.length, pos + 1);
+    }
+    const text = id3DecodeBody(enc, body.subarray(pos)).replace(/^\ufeff/, "")
+        .split("\u0000").map(part => part.trim()).filter(Boolean).join(" / ");
+    return desc ? `${desc}: ${text}` : text;
+}
+
+function parseId3Frame(id, data, entries, major) {
+    const name = ID3_FRAME_NAMES[id] || `Tag ${id}`;
+    if (id === "TXXX") {
+        const parts = id3DecodeBody(data[0] ?? 0, data.subarray(1)).replace(/^\ufeff/, "")
+            .split("\u0000").map(part => part.trim());
+        const desc = parts.shift() || "Custom";
+        const value = parts.filter(Boolean).join(" / ");
+        if (value) entries.push({label: `Custom: ${desc}`, value});
+    } else if (id === "COMM" || id === "COM" || id === "USLT" || id === "ULT") {
+        const value = id3CommentValue(data);
+        if (value) entries.push({label: name, value});
+    } else if (id === "APIC" || id === "PIC") {
+        const value = id3PictureValue(data, major);
+        if (value) entries.push({label: "Picture", value});
+    } else if (id === "POPM") {
+        let end = 0;
+        while (end < data.length && data[end] !== 0) end++;
+        const email = decodeTagLatin1(data.subarray(0, end));
+        const rating = end + 1 < data.length ? data[end + 1] : 0;
+        if (end + 1 < data.length) entries.push({label: "Rating", value: `${rating}/255${email ? ` (${email})` : ""}`});
+    } else if (id === "PCNT") {
+        let count = 0;
+        for (let i = 0; i < data.length && i < 6; i++) count = count * 256 + data[i];
+        if (count) entries.push({label: "Play count", value: String(count)});
+    } else if (/^T/.test(id) || /^W/.test(id)) {
+        const value = id3TextValue(data);
+        if (value) entries.push({label: name, value});
+    }
+}
+
+function inspectId3v2(bytes, start = 0) {
+    if (start + 10 > bytes.length || inspectText(bytes, start, 3) !== "ID3") return null;
+    const major = bytes[start + 3];
+    if (major < 2 || major > 4) return null;
+    const flags = bytes[start + 5];
+    const size = ((bytes[start + 6] & 0x7f) << 21) | ((bytes[start + 7] & 0x7f) << 14) |
+        ((bytes[start + 8] & 0x7f) << 7) | (bytes[start + 9] & 0x7f);
+    if (size <= 0) return null;
+    let offset = start + 10;
+    const end = Math.min(bytes.length, offset + size);
+    if (flags & 0x40) {
+        if (offset + 4 > end) return {entries: [], found: true};
+        if (major === 3) {
+            const extSize = inspectU32BE(bytes, offset);
+            offset += 4 + extSize;
+        } else if (major === 4) {
+            const extSize = ((bytes[offset] & 0x7f) << 21) | ((bytes[offset + 1] & 0x7f) << 14) |
+                ((bytes[offset + 2] & 0x7f) << 7) | (bytes[offset + 3] & 0x7f);
+            offset += Math.max(0, extSize);
+        } else {
+            offset += 4;
+        }
+    }
+    const entries = [];
+    let frames = 0;
+    while (offset < end && frames < 200) {
+        frames++;
+        if (bytes[offset] === 0) break;
+        let id, frameSize, headerSize;
+        if (major === 2) {
+            if (offset + 6 > end) break;
+            id = inspectText(bytes, offset, 3);
+            frameSize = (bytes[offset + 3] << 16) | (bytes[offset + 4] << 8) | bytes[offset + 5];
+            headerSize = 6;
+        } else {
+            if (offset + 10 > end) break;
+            id = inspectText(bytes, offset, 4);
+            frameSize = major === 4
+                ? ((bytes[offset + 4] & 0x7f) << 21) | ((bytes[offset + 5] & 0x7f) << 14) |
+                    ((bytes[offset + 6] & 0x7f) << 7) | (bytes[offset + 7] & 0x7f)
+                : inspectU32BE(bytes, offset + 4);
+            headerSize = 10;
+        }
+        if (!/^[A-Z0-9]{3,4}$/.test(id)) break;
+        if (frameSize <= 0 || offset + headerSize + frameSize > end) break;
+        const data = bytes.subarray(offset + headerSize, offset + headerSize + frameSize);
+        offset += headerSize + frameSize;
+        parseId3Frame(id, data, entries, major);
+    }
+    return {entries, found: true};
+}
+
+function inspectId3v1(bytes) {
+    if (bytes.length < 128) return null;
+    const at = bytes.length - 128;
+    if (inspectText(bytes, at, 3) !== "TAG") return null;
+    const field = (offset, length) => decodeTagLatin1(bytes.subarray(at + offset, at + offset + length))
+        .replace(/\0+$/g, "").trim();
+    const entries = [];
+    const add = (label, value) => { if (value) entries.push({label, value}); };
+    add("ID3v1 title", field(3, 30));
+    add("ID3v1 artist", field(33, 30));
+    add("ID3v1 album", field(63, 30));
+    add("ID3v1 year", field(93, 4));
+    if (bytes[at + 125] === 0 && bytes[at + 126] !== 0) {
+        add("ID3v1 comment", field(97, 28));
+        add("ID3v1 track", String(bytes[at + 126]));
+    } else {
+        add("ID3v1 comment", field(97, 30));
+    }
+    const genre = bytes[at + 127];
+    if (genre && genre !== 255) add("ID3v1 genre", String(genre));
+    return {entries, found: true};
+}
+
+function parseVorbisCommentBlock(data, start, entries) {
+    let at = start;
+    if (at + 8 > data.length) return;
+    const vendorLen = inspectU32LE(data, at);
+    at += 4;
+    if (at + vendorLen + 4 > data.length) return;
+    at += vendorLen;
+    let count = inspectU32LE(data, at);
+    at += 4;
+    if (count > 500) count = 500;
+    for (let i = 0; i < count && at + 4 <= data.length; i++) {
+        const len = inspectU32LE(data, at);
+        at += 4;
+        if (at + len > data.length) break;
+        const raw = decodeTagText(data.subarray(at, at + len), "utf-8");
+        at += len;
+        const eq = raw.indexOf("=");
+        if (eq <= 0) continue;
+        const key = raw.slice(0, eq).trim();
+        const value = raw.slice(eq + 1).trim();
+        if (value) entries.push({label: tagLabelFromKey(key), value});
+    }
+}
+
+function inspectFlacPicture(block) {
+    if (block.length < 32) return "";
+    const type = inspectU32BE(block, 0);
+    let at = 4;
+    const mimeLen = inspectU32BE(block, at); at += 4;
+    if (at + mimeLen > block.length) return "";
+    const mime = decodeTagText(block.subarray(at, at + mimeLen), "utf-8"); at += mimeLen;
+    if (at + 4 > block.length) return "";
+    const descLen = inspectU32BE(block, at); at += 4;
+    if (at + descLen > block.length) return "";
+    const desc = decodeTagText(block.subarray(at, at + descLen), "utf-8"); at += descLen;
+    if (at + 20 > block.length) return "";
+    const width = inspectU32BE(block, at);
+    const height = inspectU32BE(block, at + 4);
+    const dataLen = inspectU32BE(block, at + 16);
+    const types = {3: "Front cover", 4: "Back cover", 5: "Leaflet", 6: "Media", 0: "Other"};
+    const parts = [types[type] || "Picture", mime || "image"];
+    if (desc) parts.push(desc);
+    if (width && height) parts.push(`${width} × ${height} px`);
+    parts.push(formatSize(dataLen));
+    return parts.join(" · ");
+}
+
+function inspectFlacTags(bytes) {
+    if (!ascii(bytes, 0, "fLaC")) return null;
+    const entries = [];
+    let offset = 4;
+    let blocks = 0;
+    while (offset + 4 <= bytes.length && blocks < 32) {
+        blocks++;
+        const header = bytes[offset];
+        const last = Boolean(header & 0x80);
+        const type = header & 0x7f;
+        const size = (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+        offset += 4;
+        if (offset + size > bytes.length) break;
+        const block = bytes.subarray(offset, offset + size);
+        if (type === 4) parseVorbisCommentBlock(block, 0, entries);
+        else if (type === 6) {
+            const pic = inspectFlacPicture(block);
+            if (pic) entries.push({label: "Picture", value: pic});
+        }
+        offset += size;
+        if (last) break;
+    }
+    return {entries, found: true};
+}
+
+function inspectOggTags(bytes) {
+    if (!ascii(bytes, 0, "OggS")) return null;
+    const entries = [];
+    let offset = 0;
+    let packets = 0;
+    let current = [];
+    while (offset + 27 <= bytes.length && packets < 12) {
+        if (!ascii(bytes, offset, "OggS")) break;
+        const segments = bytes[offset + 26];
+        if (offset + 27 + segments > bytes.length) break;
+        const table = bytes.subarray(offset + 27, offset + 27 + segments);
+        let dataAt = offset + 27 + segments;
+        for (const lace of table) {
+            if (dataAt + lace > bytes.length) {
+                return {entries, found: true};
+            }
+            for (let i = 0; i < lace; i++) current.push(bytes[dataAt + i]);
+            dataAt += lace;
+            if (lace < 255) {
+                packets++;
+                const packet = Uint8Array.from(current);
+                current = [];
+                if (packet.length >= 7 && packet[0] === 3 && inspectText(packet, 1, 6) === "vorbis") {
+                    parseVorbisCommentBlock(packet, 7, entries);
+                    return {entries, found: true};
+                }
+                if (packet.length >= 8 && inspectText(packet, 0, 8) === "OpusTags") {
+                    parseVorbisCommentBlock(packet, 8, entries);
+                    return {entries, found: true};
+                }
+            }
+            if (current.length > 4 * 1024 * 1024) return {entries, found: true};
+        }
+        offset = dataAt;
+    }
+    return {entries, found: true};
+}
+
+function inspectRiffTags(bytes) {
+    if (!ascii(bytes, 0, "RIFF")) return null;
+    const entries = [];
+    let offset = 12;
+    let chunks = 0;
+    while (offset + 8 <= bytes.length && chunks < 200) {
+        chunks++;
+        const id = inspectText(bytes, offset, 4);
+        const size = inspectU32LE(bytes, offset + 4);
+        const start = offset + 8;
+        const end = start + size;
+        if (end > bytes.length) break;
+        if (id === "LIST" && size >= 4 && inspectText(bytes, start, 4) === "INFO") {
+            let at = start + 4;
+            while (at + 8 <= end) {
+                const subId = inspectText(bytes, at, 4);
+                const subSize = inspectU32LE(bytes, at + 4);
+                const subStart = at + 8;
+                if (subStart + subSize > end) break;
+                const value = decodeTagLatin1(bytes.subarray(subStart, subStart + subSize)).replace(/\0+$/g, "").trim();
+                if (value) entries.push({label: RIFF_INFO_NAMES[subId] || subId, value});
+                at = subStart + subSize + (subSize & 1);
+            }
+        } else if (id === "id3 " || id === "ID3 ") {
+            const id3 = inspectId3v2(bytes.subarray(start, end), 0);
+            if (id3) entries.push(...id3.entries);
+        } else if (id === "bext" && size >= 256) {
+            const desc = decodeTagLatin1(bytes.subarray(start, start + 256)).replace(/\0+$/g, "").trim();
+            const orig = size >= 288 ? decodeTagLatin1(bytes.subarray(start + 256, start + 288)).replace(/\0+$/g, "").trim() : "";
+            const date = size >= 330 ? decodeTagLatin1(bytes.subarray(start + 320, start + 330)).replace(/\0+$/g, "").trim() : "";
+            if (desc) entries.push({label: "BWF description", value: desc});
+            if (orig) entries.push({label: "BWF originator", value: orig});
+            if (date) entries.push({label: "BWF date", value: date});
+        }
+        offset = end + (size & 1);
+    }
+    return {entries, found: true};
+}
+
+function parseMp4DataAtom(bytes, start, end) {
+    if (start + 8 > end) return null;
+    const size = inspectU32BE(bytes, start);
+    if (inspectText(bytes, start + 4, 4) !== "data") return null;
+    const boxEnd = Math.min(end, start + size);
+    const payloadStart = start + 8;
+    if (size < 16 || payloadStart + 8 > boxEnd) return null;
+    const kind = inspectU32BE(bytes, payloadStart) & 0x00ffffff;
+    return {kind, body: bytes.subarray(payloadStart + 8, boxEnd)};
+}
+
+function parseMp4Item(bytes, type, start, end) {
+    const name = MP4_TAG_NAMES[type] || (type.charCodeAt(0) === 0xA9 ? `Tag ${type.slice(1)}` : type);
+    let at = start;
+    const values = [];
+    while (at + 8 <= end) {
+        const size = inspectU32BE(bytes, at);
+        if (size < 8 || at + size > end) break;
+        if (inspectText(bytes, at + 4, 4) === "data") {
+            const data = parseMp4DataAtom(bytes, at, end);
+            if (data) values.push(data);
+        }
+        at += size;
+    }
+    if (!values.length) {
+        if (end - start >= 4) {
+            const len = inspectU16BE(bytes, start);
+            const skip = (len === end - start - 4 || len === end - start - 2) ? 4 : 0;
+            const text = decodeTagText(bytes.subarray(start + skip, end), "utf-8").replace(/\u0000/g, "").trim();
+            if (text) return [{label: name, value: text}];
+        }
+        return null;
+    }
+    const out = [];
+    for (const {kind, body} of values) {
+        let value = "";
+        if (type === "covr") {
+            const mime = kind === 14 ? "image/png" : kind === 13 ? "image/jpeg" : "image";
+            value = `${mime} · ${formatSize(body.length)}`;
+        } else if (type === "trkn" || type === "disk") {
+            const num = body.length >= 4 ? inspectU16BE(body, 2) : 0;
+            const total = body.length >= 6 ? inspectU16BE(body, 4) : 0;
+            if (num) value = `${num}${total ? ` of ${total}` : ""}`;
+        } else if (type === "tmpo") {
+            if (body.length >= 2) value = String(inspectU16BE(body, 0));
+            else if (body.length === 1) value = String(body[0]);
+        } else if (type === "cpil" || type === "pgap" || type === "pcst") {
+            if (body.length) value = body[0] ? "Yes" : "No";
+        } else if (type === "gnre") {
+            if (body.length >= 2) value = String(inspectU16BE(body, 0) - 1);
+        } else if (kind === 2) {
+            value = decodeTagUtf16(body, true).replace(/\u0000/g, "").trim();
+        } else if (body.length) {
+            const text = decodeTagText(body, "utf-8").replace(/\u0000/g, "").trim();
+            value = text || `${body.length} bytes`;
+        }
+        if (value) out.push({label: name, value});
+    }
+    return out;
+}
+
+function parseMp4Freeform(bytes, start, end, entries) {
+    let at = start;
+    let mean = "";
+    let name = "";
+    const values = [];
+    while (at + 8 <= end) {
+        const size = inspectU32BE(bytes, at);
+        if (size < 8 || at + size > end) break;
+        const child = inspectText(bytes, at + 4, 4);
+        const payloadStart = at + 8;
+        const payloadEnd = at + size;
+        if (child === "mean" || child === "name") {
+            const text = decodeTagText(bytes.subarray(payloadStart + 4, payloadEnd), "utf-8").replace(/\u0000/g, "").trim();
+            if (child === "mean") mean = text; else name = text;
+        } else if (child === "data") {
+            const data = parseMp4DataAtom(bytes, at, end);
+            if (data) values.push(data);
+        }
+        at += size;
+    }
+    const label = name || mean || "Custom tag";
+    for (const {kind, body} of values) {
+        const text = kind === 2 ? decodeTagUtf16(body, true) : decodeTagText(body, "utf-8");
+        const value = text.replace(/\u0000/g, "").trim();
+        if (value) entries.push({label, value});
+    }
+}
+
+function parseMp4Boxes(bytes, start, end, entries, depth) {
+    if (depth > 6) return;
+    let offset = start;
+    let count = 0;
+    while (offset + 8 <= end && count < 1000) {
+        count++;
+        let size = inspectU32BE(bytes, offset);
+        const type = inspectText(bytes, offset + 4, 4);
+        let header = 8;
+        if (size === 1) {
+            if (offset + 16 > end) break;
+            size = inspectU32BE(bytes, offset + 8) * 4294967296 + inspectU32BE(bytes, offset + 12);
+            header = 16;
+        } else if (size === 0) {
+            size = end - offset;
+        }
+        if (size < header || offset + size > end) break;
+        const payloadStart = offset + header;
+        const boxEnd = offset + size;
+        if (type === "moov" || type === "udta" || type === "ilst") {
+            parseMp4Boxes(bytes, payloadStart, boxEnd, entries, depth + 1);
+        } else if (type === "meta") {
+            let childStart = payloadStart;
+            if (childStart + 8 <= boxEnd && inspectText(bytes, childStart + 4, 4) !== "hdlr") childStart += 4;
+            parseMp4Boxes(bytes, childStart, boxEnd, entries, depth + 1);
+        } else if (type === "----") {
+            parseMp4Freeform(bytes, payloadStart, boxEnd, entries);
+        } else if (MP4_TAG_NAMES[type] || type.charCodeAt(0) === 0xA9) {
+            const items = parseMp4Item(bytes, type, payloadStart, boxEnd);
+            if (items) entries.push(...items);
+        }
+        offset = boxEnd;
+    }
+}
+
+function inspectMp4Tags(bytes) {
+    if (!ascii(bytes, 4, "ftyp")) return null;
+    const entries = [];
+    parseMp4Boxes(bytes, 0, bytes.length, entries, 0);
+    return {entries, found: true};
+}
+
+function ebmlId(bytes, at, end) {
+    if (at >= end) return null;
+    const first = bytes[at];
+    if (!first) return null;
+    let len = 1;
+    let mask = 0x80;
+    while (len <= 4 && mask && !(first & mask)) { mask >>= 1; len++; }
+    if (len > 4 || at + len > end) return null;
+    let id = "";
+    for (let i = 0; i < len; i++) id += bytes[at + i].toString(16).padStart(2, "0");
+    return {id, len};
+}
+
+function ebmlSize(bytes, at, end) {
+    if (at >= end) return null;
+    const first = bytes[at];
+    if (!first) return null;
+    let len = 1;
+    let mask = 0x80;
+    while (len <= 8 && !(first & mask)) { mask >>= 1; len++; }
+    if (len > 8 || at + len > end) return null;
+    let value = first & (mask - 1);
+    let allOnes = value === mask - 1;
+    for (let i = 1; i < len; i++) {
+        value = value * 256 + bytes[at + i];
+        if (bytes[at + i] !== 0xff) allOnes = false;
+    }
+    return {value, len, unknown: allOnes};
+}
+
+function inspectEbmlTags(bytes) {
+    if (!(bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)) return null;
+    const entries = [];
+    const masters = new Set(["18538067", "1549a966", "1254c367", "7373"]);
+    const walk = (start, end, depth) => {
+        if (depth > 5) return;
+        let at = start;
+        let count = 0;
+        while (at < end && count < 2000) {
+            count++;
+            const idInfo = ebmlId(bytes, at, end);
+            if (!idInfo) break;
+            at += idInfo.len;
+            const sizeInfo = ebmlSize(bytes, at, end);
+            if (!sizeInfo) break;
+            at += sizeInfo.len;
+            const size = sizeInfo.unknown ? end - at : sizeInfo.value;
+            const boxEnd = Math.min(end, at + size);
+            if (boxEnd < at) break;
+            const id = idInfo.id;
+            if (masters.has(id)) {
+                walk(at, boxEnd, depth + 1);
+            } else if (id === "67c8") {
+                let child = at;
+                let tagName = "";
+                let tagValue = "";
+                while (child < boxEnd) {
+                    const cid = ebmlId(bytes, child, boxEnd);
+                    if (!cid) break;
+                    child += cid.len;
+                    const csize = ebmlSize(bytes, child, boxEnd);
+                    if (!csize) break;
+                    child += csize.len;
+                    const cend = csize.unknown ? boxEnd : Math.min(boxEnd, child + csize.value);
+                    if (cid.id === "45a3") tagName = decodeTagText(bytes.subarray(child, cend), "utf-8").trim();
+                    else if (cid.id === "4487") tagValue = decodeTagText(bytes.subarray(child, cend), "utf-8").trim();
+                    else if (cid.id === "4485") tagValue = `${formatSize(cend - child)}`;
+                    child = cend;
+                }
+                if (tagName && tagValue) entries.push({label: tagLabelFromKey(tagName), value: tagValue});
+            } else if (id === "7ba9" || id === "4d80" || id === "5741") {
+                const text = decodeTagText(bytes.subarray(at, boxEnd), "utf-8").replace(/\u0000/g, "").trim();
+                if (text) {
+                    entries.push({
+                        label: id === "7ba9" ? "Title" : id === "4d80" ? "Muxing app" : "Writing app",
+                        value: text
+                    });
+                }
+            } else if (id === "4489" && (size === 4 || size === 8)) {
+                const view = new DataView(bytes.buffer, bytes.byteOffset + at, size);
+                const value = size === 4 ? view.getFloat32(0, false) : view.getFloat64(0, false);
+                if (Number.isFinite(value) && value > 0) {
+                    entries.push({label: "Duration", value: value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`});
+                }
+            } else if (id === "4461" && size === 8) {
+                const ns = inspectU32BE(bytes, at) * 4294967296 + inspectU32BE(bytes, at + 4);
+                const ms = Math.round(ns / 1e6);
+                if (ms >= 0 && ms <= 253402300799999) {
+                    const date = new Date(Date.UTC(2001, 0, 1) + ms);
+                    entries.push({label: "Date", value: date.toISOString().replace("T", " ").slice(0, 19) + " UTC"});
+                }
+            }
+            at = boxEnd;
+            if (sizeInfo.unknown) break;
+        }
+    };
+    walk(0, bytes.length, 0);
+    return {entries, found: true};
+}
+
+function parseMediaTags(bytes, mime) {
+    const entries = [];
+    let found = false;
+    const take = result => {
+        if (!result) return;
+        found = true;
+        if (result.entries) entries.push(...result.entries);
+    };
+    if (bytes.length >= 10 && inspectText(bytes, 0, 3) === "ID3") take(inspectId3v2(bytes, 0));
+    if (mime === "audio/mpeg" || mime === "audio/x-mpeg" || mime === "audio/aac") take(inspectId3v1(bytes));
+    if (mime === "audio/flac" || ascii(bytes, 0, "fLaC")) take(inspectFlacTags(bytes));
+    if (mime === "audio/ogg" || mime === "audio/opus" || mime === "video/ogg" || ascii(bytes, 0, "OggS")) take(inspectOggTags(bytes));
+    if (mime === "audio/wav" || mime === "video/x-msvideo" || ascii(bytes, 0, "RIFF")) take(inspectRiffTags(bytes));
+    if (mime === "audio/mp4" || mime === "video/mp4" || mime === "video/quicktime" || mime === "video/3gpp" || ascii(bytes, 4, "ftyp")) take(inspectMp4Tags(bytes));
+    if (mime === "video/webm" || mime === "video/x-matroska" || (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)) {
+        take(inspectEbmlTags(bytes));
+    }
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of entries) {
+        const label = String(item.label || "").trim();
+        const value = String(item.value || "").trim();
+        if (!label || !value) continue;
+        const key = `${label}\u0000${value}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cleaned.push({label, value});
+        if (cleaned.length >= 200) break;
+    }
+    return {found, entries: cleaned};
+}
+
+function parseAllMetadata(bytes, mime) {
+    const exif = parseExif(bytes, mime);
+    const media = parseMediaTags(bytes, mime);
+    return {found: exif.found || media.found, entries: [...exif.entries, ...media.entries]};
+}
+
+function exifReaderMarkup() {
+    return `
+        <div class="exif-reader" data-exif-reader>
+            <div class="code-reader-bar">
+                <button type="button" class="btn-secondary code-read-btn" data-exif-read>Read EXIF / tags</button>
+                <p class="inspector-note" data-exif-note>Camera, date, audio and video tags. Read only when you click.</p>
+            </div>
+            <div class="exif-results" data-exif-results hidden></div>
+        </div>
+    `;
+}
+
+function renderExifReader(entry) {
+    if (!entry || inspectedId !== entry.id) return;
+    const root = $("[data-exif-reader]", $("#fileInspectorBody"));
+    if (!root) return;
+    const scan = exifReads.get(entry.id) || {status: "idle", entries: [], error: "", visible: true};
+    const button = $("[data-exif-read]", root);
+    const note = $("[data-exif-note]", root);
+    const box = $("[data-exif-results]", root);
+    if (!button || !note || !box) return;
+    if (scan.status === "done") {
+        button.textContent = scan.visible ? "Hide EXIF / tags" : "Show EXIF / tags";
+        if (scan.entries.length) {
+            note.textContent = `${scan.entries.length} ${scan.entries.length === 1 ? "tag" : "tags"} found.`;
+        } else {
+            note.textContent = scan.error || "No EXIF or tags were found in this file.";
+        }
+        if (scan.entries.length && scan.visible) {
+            box.hidden = false;
+            box.innerHTML = `<ul class="inspector-strings">${scan.entries.map(item => `<li><code>${escapeHtml(item.label)}: ${escapeHtml(item.value)}</code></li>`).join("")}</ul>`;
+        } else {
+            box.hidden = true;
+            box.innerHTML = "";
+        }
+    } else if (scan.status === "error") {
+        button.textContent = "Read EXIF / tags";
+        note.textContent = scan.error || "The EXIF or tags could not be read.";
+        box.hidden = true;
+        box.innerHTML = "";
+    } else {
+        button.textContent = "Read EXIF / tags";
+        note.textContent = "Camera, date, audio and video tags. Read only when you click.";
+        box.hidden = true;
+        box.innerHTML = "";
+    }
+}
+
+function readExifFor(entry) {
+    if (!entry || !entry.bytes) return;
+    const existing = exifReads.get(entry.id);
+    if (existing && existing.status === "done") {
+        existing.visible = !existing.visible;
+        renderExifReader(entry);
+        return;
+    }
+    try {
+        const parsed = parseAllMetadata(entry.bytes, mimeForBytes(entry.bytes) || mimeForName(entry.name) || "");
+        exifReads.set(entry.id, {
+            status: "done",
+            entries: parsed.entries,
+            error: parsed.found ? "No readable EXIF or tags were found." : "No EXIF or tag data was found in this file.",
+            visible: true
+        });
+    } catch {
+        exifReads.set(entry.id, {
+            status: "error",
+            entries: [],
+            error: "The EXIF data could not be read.",
+            visible: true
+        });
+    }
+    renderExifReader(entry);
+}
+
+function binwalkReaderMarkup() {
+    return `
+        <div class="exif-reader" data-binwalk-reader>
+            <div class="code-reader-bar">
+                <button type="button" class="btn-secondary code-read-btn" data-binwalk-run>Run binwalk</button>
+                <p class="inspector-note" data-binwalk-note>Finds embedded file signatures at any offset. Scanned only when you click.</p>
+            </div>
+            <div class="exif-results" data-binwalk-results hidden></div>
+        </div>
+    `;
+}
+
+function renderBinwalkReader(entry) {
+    if (!entry || inspectedId !== entry.id) return;
+    const root = $("[data-binwalk-reader]", $("#fileInspectorBody"));
+    if (!root) return;
+    const scan = binwalkReads.get(entry.id) || {status: "idle", findings: [], visible: true};
+    const button = $("[data-binwalk-run]", root);
+    const note = $("[data-binwalk-note]", root);
+    const box = $("[data-binwalk-results]", root);
+    if (!button || !note || !box) return;
+    if (scan.status === "scanning") {
+        button.disabled = true;
+        button.textContent = "Scanning…";
+        note.textContent = "Scanning file signatures…";
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+    }
+    button.disabled = false;
+    if (scan.status === "done") {
+        if (scan.error) {
+            button.textContent = "Run binwalk";
+            note.textContent = scan.error;
+            box.hidden = true;
+            box.innerHTML = "";
+            return;
+        }
+        const count = scan.findings.length;
+        if (!count) {
+            button.textContent = "Run binwalk";
+            note.textContent = `No embedded file signatures were found${scan.truncated ? " in the first 8 MB" : ""}.`;
+            box.hidden = true;
+            box.innerHTML = "";
+            return;
+        }
+        button.textContent = scan.visible ? "Hide results" : "Show results";
+        const extras = [];
+        if (scan.truncated) extras.push(`scanned the first ${formatSize(scan.scanned)} of ${formatSize(scan.total)}`);
+        if (scan.stopped) extras.push(`stopped after ${count} findings`);
+        note.textContent = `${count} ${count === 1 ? "signature" : "signatures"} found${extras.length ? ` · ${extras.join(" · ")}` : ""}.`;
+        if (scan.visible) {
+            box.hidden = false;
+            const rows = scan.findings.map((item, index) => {
+                const download = item.offset > 0
+                    ? `<button type="button" class="btn-secondary code-result-btn binwalk-download" data-binwalk-download="${index}" title="Download the embedded ${escapeHtml(item.name)}">Download</button>`
+                    : "";
+                return `<li class="binwalk-finding"><code>0x${item.offset.toString(16).toUpperCase().padStart(8, "0")}  ${escapeHtml(item.name)}</code>${download}</li>`;
+            }).join("");
+            box.innerHTML = `<ul class="inspector-strings">${rows}</ul>`;
+        } else {
+            box.hidden = true;
+            box.innerHTML = "";
+        }
+        return;
+    }
+    button.textContent = "Run binwalk";
+    note.textContent = "Finds embedded file signatures at any offset. Scanned only when you click.";
+    box.hidden = true;
+    box.innerHTML = "";
+}
+
+function runBinwalkFor(entry) {
+    if (!entry || !entry.bytes) return;
+    const existing = binwalkReads.get(entry.id);
+    if (existing && existing.status === "done" && !existing.error && existing.findings.length) {
+        existing.visible = !existing.visible;
+        renderBinwalkReader(entry);
+        return;
+    }
+    binwalkReads.set(entry.id, {status: "scanning", findings: [], visible: true});
+    renderBinwalkReader(entry);
+    setTimeout(() => {
+        let scan;
+        try {
+            scan = CipherFlowMagic.binwalkScan(entry.bytes);
+        } catch {
+            scan = {
+                findings: [], report: "", truncated: false, stopped: false,
+                scanned: 0, total: entry.bytes.length,
+                error: "The binwalk scan could not finish."
+            };
+        }
+        binwalkReads.set(entry.id, {status: "done", visible: true, ...scan});
+        renderBinwalkReader(entry);
+    }, 20);
+}
+
 function inspectEntry(entry) {
     const bytes = entry.bytes || new Uint8Array();
     const sniffed = mimeForBytes(bytes);
     const byName = mimeForName(entry.name);
-    const mime = sniffed || byName || "application/octet-stream";
+    let mime = sniffed || byName || "application/octet-stream";
+    const family = value => /^(audio|video)\/(mp4|quicktime|3gpp)$/.test(value) ? "mp4"
+        : /^(audio|video)\/ogg$/.test(value) ? "ogg" : "";
+    if (sniffed && byName && family(sniffed) && family(sniffed) === family(byName)) mime = byName;
     const source = sniffed ? "bytes" : byName ? "file name" : "unknown";
     const strings = printableStrings(bytes);
     const previewSource = sniffed || byName || entry.mime || "";
@@ -2189,6 +3369,18 @@ function renderInspector(entry, info) {
     const scanNote = info.truncated
         ? `<p class="inspector-note">Strings come from the first and last 64 KB only.</p>`
         : "";
+    const exifAllowed = /^image\/(jpeg|png|webp|tiff)$/.test(info.mime)
+        || /^audio\//.test(info.mime) || /^video\//.test(info.mime);
+    const exifSection = exifAllowed
+        ? `<section class="inspector-section" aria-labelledby="inspectorExifTitle">
+            <h4 id="inspectorExifTitle">EXIF / tags</h4>
+            ${exifReaderMarkup()}
+        </section>`
+        : "";
+    const binwalkSection = `<section class="inspector-section" aria-labelledby="inspectorBinwalkTitle">
+            <h4 id="inspectorBinwalkTitle">Binwalk</h4>
+            ${binwalkReaderMarkup()}
+        </section>`;
     $("#fileInspectorBody").innerHTML = `
         ${preview}
         <dl class="inspector-facts">
@@ -2208,8 +3400,12 @@ function renderInspector(entry, info) {
             ${strings}
             ${scanNote}
         </section>
+        ${exifSection}
+        ${binwalkSection}
         <p class="inspector-note">Read-only. This does not start a run or change the selected file.</p>
     `;
+    if (exifAllowed) renderExifReader(entry);
+    renderBinwalkReader(entry);
     if (hasPreview) {
         renderCodeReader(entry);
         void initInspectorViewer(entry, info);
@@ -2385,7 +3581,19 @@ function mimeForBytes(bytes) {
     if (ascii(bytes, 0, "fLaC")) return "audio/flac";
     if (ascii(bytes, 0, "ID3")) return "audio/mpeg";
     if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
-    if (ascii(bytes, 4, "ftyp")) return "audio/mp4";
+    if (ascii(bytes, 4, "ftyp")) {
+        const brand = inspectText(bytes, 8, 4);
+        if (/^(M4A |M4B |M4P |F4A )/.test(brand)) return "audio/mp4";
+        if (brand === "qt  ") return "video/quicktime";
+        if (/^3g[p2]/.test(brand)) return "video/3gpp";
+        return "video/mp4";
+    }
+    if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+        const head = inspectText(bytes, 0, Math.min(bytes.length, 128));
+        return head.includes("webm") ? "video/webm" : "video/x-matroska";
+    }
+    if (ascii(bytes, 0, "RIFF") && ascii(bytes, 8, "AVI ")) return "video/x-msvideo";
+    if (ascii(bytes, 0, "FLV")) return "video/x-flv";
     if (ascii(bytes, 0, "%PDF")) return "application/pdf";
     if (bytes[0] === 0x50 && bytes[1] === 0x4b &&
         ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06))) return "application/zip";
@@ -3091,6 +4299,7 @@ function renderResult() {
     const pre = $("#answerText");
     const binary = $("#answerBinary");
     const hex = $("#answerHex");
+    const answerFiles = $("#answerFiles");
     const token = ++answerMediaToken;
     const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > LARGE_FILE);
     const showNote = text => {
@@ -3106,6 +4315,11 @@ function renderResult() {
     binary.hidden = true;
     hex.hidden = true;
     hex.textContent = "";
+    answerBinwalkFiles = [];
+    if (answerFiles) {
+        answerFiles.hidden = true;
+        answerFiles.innerHTML = "";
+    }
     $("#answerAsText").hidden = true;
     pre.hidden = true;
     pre.textContent = "";
@@ -3246,6 +4460,16 @@ function renderResult() {
             pre.hidden = false;
         }
 
+        if (row.op === "Binwalk" && result.fileInput && result.bytes && answerFiles) {
+            let files = [];
+            try { files = CipherFlowMagic.binwalkCarve(result.bytes) || []; } catch { files = []; }
+            if (files.length) {
+                answerBinwalkFiles = files;
+                answerFiles.hidden = false;
+                answerFiles.innerHTML = `<div class="answer-files-head">Found files</div><ul class="inspector-strings">${files.map((file, index) => `<li class="binwalk-finding"><code>${escapeHtml(file.name)} · ${escapeHtml(formatSize(file.size))}</code><button type="button" class="btn-secondary code-result-btn binwalk-download" data-answer-binwalk-download="${index}" title="Download ${escapeHtml(file.name)}">Download</button></li>`).join("")}</ul>`;
+            }
+        }
+
         showNote(note);
         $("#copyAnswer").disabled = !copyText;
         $("#copyAnswer").textContent = "Copy";
@@ -3253,7 +4477,7 @@ function renderResult() {
         $("#downloadAnswer").textContent = downloadData && result.fileInput
             ? `Download ${downloadFileName(downloadData)}`
             : "Download";
-        $("#openInEditor").hidden = !result.settled || Boolean(result.error) || bridgeTooLarge;
+        $("#openInEditor").hidden = !result.settled || Boolean(result.error) || bridgeTooLarge || row.op === "Binwalk";
     } else {
         body.hidden = true;
         $("#answerOp").textContent = "";
@@ -4016,6 +5240,21 @@ function downloadCurrent() {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function downloadBytesFile(bytes, name) {
+    if (!bytes) return;
+    const fileName = downloadFileName({name: name || "binwalk-output.bin", bytes});
+    const blob = new Blob([bytes], {type: sniffMime(bytes, fileName)});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.rel = "noopener";
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 async function loadCatalogue() {
     setLibraryStatus("Loading the library…");
     try {
@@ -4288,6 +5527,27 @@ function init() {
             void readCodesFor(entry);
             return;
         }
+        if (ev.target.closest("[data-exif-read]")) {
+            readExifFor(entry);
+            return;
+        }
+        if (ev.target.closest("[data-binwalk-run]")) {
+            runBinwalkFor(entry);
+            return;
+        }
+        const binwalkDownload = ev.target.closest("[data-binwalk-download]");
+        if (binwalkDownload) {
+            const scan = binwalkReads.get(entry.id);
+            const index = Number(binwalkDownload.dataset.binwalkDownload);
+            const finding = scan && Array.isArray(scan.findings) ? scan.findings[index] : null;
+            if (finding) {
+                let files = [];
+                try { files = CipherFlowMagic.binwalkCarve(entry.bytes, scan.findings) || []; } catch { files = []; }
+                const file = files.find(item => item.offset === finding.offset && item.signature === finding.name);
+                if (file) downloadBytesFile(file.bytes, file.name);
+            }
+            return;
+        }
         const copyBtn = ev.target.closest("[data-code-copy]");
         if (copyBtn) {
             const scan = codeReads.get(entry.id);
@@ -4405,6 +5665,15 @@ function init() {
     });
     $("#copyAnswer").addEventListener("click", () => void copyCurrent());
     $("#downloadAnswer").addEventListener("click", downloadCurrent);
+    const answerFilesEl = $("#answerFiles");
+    if (answerFilesEl) {
+        answerFilesEl.addEventListener("click", ev => {
+            const button = ev.target.closest("[data-answer-binwalk-download]");
+            if (!button) return;
+            const file = answerBinwalkFiles[Number(button.dataset.answerBinwalkDownload)];
+            if (file) downloadBytesFile(file.bytes, file.name);
+        });
+    }
     $("#answerAsText").addEventListener("click", () => {
         if (!current || !current.answer || !current.answer.tryText) return;
         current.answerText = !current.answerText;

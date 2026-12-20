@@ -5274,12 +5274,15 @@ body {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    max-height: none;
     margin: 10px 0 0;
     padding: 0;
+    overflow: visible;
     list-style: none;
 }
 
 .file-row {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -5884,6 +5887,28 @@ body.viewer-expanded {
     overflow-wrap: anywhere;
 }
 
+.binwalk-finding {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.binwalk-finding code {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.binwalk-finding .binwalk-download {
+    flex: none;
+    height: 24px;
+    padding: 0 8px;
+    font-size: 10px;
+}
+
+.exif-results {
+    margin-top: 6px;
+}
+
 .code-reader {
     display: flex;
     flex-direction: column;
@@ -6236,6 +6261,19 @@ body.viewer-expanded {
     font-size: 11px;
     line-height: 1.45;
     white-space: pre;
+}
+
+.answer-files {
+    margin-top: 8px;
+}
+
+.answer-files-head {
+    margin: 0 0 4px;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
 }
 
 .answer-binary {

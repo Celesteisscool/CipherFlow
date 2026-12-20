@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.1.0.15">
+<meta name="cipherflow-version" content="1.1.0.16">
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4838,7 +4838,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.15">CipherFlow · v1.1.0.15</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.16">CipherFlow · v1.1.0.16</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -5138,7 +5138,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.1.0.15">CipherFlow v1.1.0.15</span>
+            <span class="settings-version" title="CipherFlow version 1.1.0.16">CipherFlow v1.1.0.16</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -13218,11 +13218,222 @@ globalThis.CipherFlowMagicIdentifier = {
     }
 
 
+    /* ---------------------------------------------------------------- Binwalk
+     * A fast signature scan in the spirit of binwalk: walk the file once and note every
+     * known file magic at the offset where it starts. The scan is bounded to the first
+     * 8 MB and 100 findings so a large carrier cannot freeze the page. It is shared by
+     * the Simple file inspector's Binwalk button and Magic's file sweeps.
+     */
+    const BINWALK_MAX_BYTES = 8 * 1024 * 1024;
+    const BINWALK_MAX_FINDINGS = 100;
+    const BINWALK_SIGNATURES = [
+        {name: "PNG image", ext: "png", magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]},
+        {name: "JPEG image", ext: "jpg", magic: [0xff, 0xd8, 0xff]},
+        {name: "GIF image", ext: "gif", magic: "GIF8"},
+        {name: "TIFF image (little-endian)", ext: "tif", magic: [0x49, 0x49, 0x2a, 0x00]},
+        {name: "TIFF image (big-endian)", ext: "tif", magic: [0x4d, 0x4d, 0x00, 0x2a]},
+        {name: "Photoshop document", ext: "psd", magic: "8BPS"},
+        {name: "RIFF AVI video", ext: "avi", magic: "RIFF", check: (bytes, at, limit) => binwalkAscii(bytes, at + 8, "AVI ", limit)},
+        {name: "RIFF WAV audio", ext: "wav", magic: "RIFF", check: (bytes, at, limit) => binwalkAscii(bytes, at + 8, "WAVE", limit)},
+        {name: "RIFF WebP image", ext: "webp", magic: "RIFF", check: (bytes, at, limit) => binwalkAscii(bytes, at + 8, "WEBP", limit)},
+        {name: "MP4/MOV video", ext: "mp4", magic: "ftyp", adjust: -4, check: (bytes, at) => at >= 4},
+        {name: "Matroska/WebM video", ext: "webm", magic: [0x1a, 0x45, 0xdf, 0xa3]},
+        {name: "FLV video", ext: "flv", magic: "FLV\x01"},
+        {name: "FLAC audio", ext: "flac", magic: "fLaC"},
+        {name: "Ogg audio", ext: "ogg", magic: "OggS"},
+        {name: "MP3 audio (ID3)", ext: "mp3", magic: "ID3", check: (bytes, at) => at + 5 < bytes.length && bytes[at + 3] >= 2 && bytes[at + 3] <= 4 && bytes[at + 4] !== 0xff && bytes[at + 5] !== 0xff},
+        {name: "MIDI audio", ext: "mid", magic: "MThd"},
+        {name: "PDF document", ext: "pdf", magic: "%PDF-"},
+        {name: "Zip archive", ext: "zip", magic: [0x50, 0x4b, 0x03, 0x04]},
+        {name: "Zip archive (empty)", ext: "zip", magic: [0x50, 0x4b, 0x05, 0x06]},
+        {name: "Zip archive (spanned)", ext: "zip", magic: [0x50, 0x4b, 0x07, 0x08]},
+        {name: "Gzip archive", ext: "gz", magic: [0x1f, 0x8b, 0x08]},
+        {name: "Bzip2 archive", ext: "bz2", magic: "BZh", check: (bytes, at) => bytes[at + 3] >= 0x31 && bytes[at + 3] <= 0x39},
+        {name: "XZ archive", ext: "xz", magic: [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]},
+        {name: "7-Zip archive", ext: "7z", magic: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]},
+        {name: "RAR archive", ext: "rar", magic: "Rar!\x1a\x07"},
+        {name: "Zstandard archive", ext: "zst", magic: [0x28, 0xb5, 0x2f, 0xfd]},
+        {name: "LZ4 frame", ext: "lz4", magic: [0x04, 0x22, 0x4d, 0x18]},
+        {name: "LZIP archive", ext: "lz", magic: "LZIP"},
+        {name: "Tar archive", ext: "tar", magic: "ustar", adjust: -257, check: (bytes, at) => at >= 257},
+        {name: "AR archive", ext: "a", magic: "!<arch>\n"},
+        {name: "RPM package", ext: "rpm", magic: [0xed, 0xab, 0xee, 0xdb]},
+        {name: "SQLite database", ext: "sqlite", magic: "SQLite format 3\0"},
+        {name: "OLE2 compound document", ext: "ole", magic: [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]},
+        {name: "ELF executable", ext: "elf", magic: [0x7f, 0x45, 0x4c, 0x46]},
+        {name: "Java class", ext: "class", magic: [0xca, 0xfe, 0xba, 0xbe]},
+        {name: "WebAssembly module", ext: "wasm", magic: [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]},
+        {name: "RTF document", ext: "rtf", magic: "{\\rtf"},
+        {name: "PCAP capture", ext: "pcap", magic: [0xd4, 0xc3, 0xb2, 0xa1]},
+        {name: "PCAP capture (big-endian)", ext: "pcap", magic: [0xa1, 0xb2, 0xc3, 0xd4]},
+        {name: "PCAP-NG capture", ext: "pcapng", magic: [0x0a, 0x0d, 0x0d, 0x0a]}
+    ];
+    let binwalkBuckets = null;
+
+    function binwalkAscii(bytes, at, text, limit) {
+        if (at < 0 || at + text.length > limit) return false;
+        for (let i = 0; i < text.length; i++) {
+            if (bytes[at + i] !== text.charCodeAt(i)) return false;
+        }
+        return true;
+    }
+
+    function binwalkFormatFindings(findings) {
+        return findings.map(item => `0x${item.offset.toString(16).toUpperCase().padStart(8, "0")}  ${item.name}`).join("\n");
+    }
+
+    function binwalkInputBytes(input) {
+        return input instanceof Uint8Array
+            ? input
+            : input instanceof ArrayBuffer
+                ? new Uint8Array(input)
+                : ArrayBuffer.isView(input)
+                    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+                    : new Uint8Array(0);
+    }
+
+    function binwalkScan(input) {
+        const bytes = binwalkInputBytes(input);
+        if (!binwalkBuckets) {
+            binwalkBuckets = new Map();
+            for (const sig of BINWALK_SIGNATURES) {
+                const magic = typeof sig.magic === "string"
+                    ? Array.from(sig.magic, ch => ch.charCodeAt(0) & 0xff)
+                    : sig.magic;
+                sig.bytes = magic;
+                let bucket = binwalkBuckets.get(magic[0]);
+                if (!bucket) binwalkBuckets.set(magic[0], bucket = []);
+                bucket.push(sig);
+            }
+        }
+        const limit = Math.min(bytes.length, BINWALK_MAX_BYTES);
+        const findings = [];
+        const seen = new Set();
+        let stopped = false;
+        for (let i = 0; i < limit && !stopped; i++) {
+            const bucket = binwalkBuckets.get(bytes[i]);
+            if (!bucket) continue;
+            for (const sig of bucket) {
+                const pat = sig.bytes;
+                if (i + pat.length > limit) continue;
+                let match = true;
+                for (let k = 1; k < pat.length; k++) {
+                    if (bytes[i + k] !== pat[k]) { match = false; break; }
+                }
+                if (!match) continue;
+                if (sig.check && !sig.check(bytes, i, limit)) continue;
+                const offset = i + (sig.adjust || 0);
+                if (offset < 0) continue;
+                const key = `${offset}:${sig.name}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                findings.push({offset, name: sig.name, ext: sig.ext || "bin"});
+                if (findings.length >= BINWALK_MAX_FINDINGS) { stopped = true; break; }
+            }
+        }
+        findings.sort((a, b) => a.offset - b.offset || a.name.localeCompare(b.name));
+        return {
+            findings,
+            report: binwalkFormatFindings(findings),
+            truncated: bytes.length > limit,
+            stopped,
+            scanned: limit,
+            total: bytes.length
+        };
+    }
+
+    // Exact end of a PNG or ZIP block when its structure gives one; other signatures fall
+    // back to the next finding (or end of file) when they are carved for download.
+    function binwalkPngEnd(bytes, offset) {
+        let pos = offset + 8;
+        while (pos + 12 <= bytes.length) {
+            const len = ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+            if (len > bytes.length - pos - 12) return -1;
+            const end = pos + 12 + len;
+            if (bytes[pos + 4] === 0x49 && bytes[pos + 5] === 0x45 && bytes[pos + 6] === 0x4e && bytes[pos + 7] === 0x44) return end;
+            pos = end;
+        }
+        return -1;
+    }
+
+    function binwalkZipEnd(bytes, offset) {
+        for (let i = offset; i + 22 <= bytes.length; i++) {
+            if (bytes[i] !== 0x50 || bytes[i + 1] !== 0x4b || bytes[i + 2] !== 0x05 || bytes[i + 3] !== 0x06) continue;
+            const comment = bytes[i + 20] | (bytes[i + 21] << 8);
+            const end = i + 22 + comment;
+            if (end <= bytes.length) return end;
+        }
+        return -1;
+    }
+
+    function binwalkFormatEnd(bytes, item) {
+        if (item.name === "PNG image") return binwalkPngEnd(bytes, item.offset);
+        if (String(item.name).startsWith("Zip archive")) return binwalkZipEnd(bytes, item.offset);
+        return -1;
+    }
+
+    // Carve the embedded findings into named files ready for download. Offset 0 is the
+    // carrier itself and is left out. The next finding ends the previous file unless the
+    // format has a known end; signatures inside a carved file (inner ZIP headers, a PNG
+    // stored in a ZIP) are not offered again as separate files.
+    function binwalkCarve(input, findings) {
+        const bytes = binwalkInputBytes(input);
+        const list = Array.isArray(findings) ? findings : binwalkScan(bytes).findings;
+        const embedded = list
+            .filter(item => item && item.offset > 0)
+            .slice()
+            .sort((a, b) => a.offset - b.offset || String(a.name).localeCompare(String(b.name)));
+        const files = [];
+        const ranges = [];
+        for (const item of embedded) {
+            if (ranges.some(range => item.offset > range.start && item.offset < range.end)) continue;
+            let end = binwalkFormatEnd(bytes, item);
+            if (!(end > item.offset)) {
+                end = bytes.length;
+                for (const other of embedded) {
+                    if (other.offset > item.offset) { end = Math.min(end, other.offset); break; }
+                }
+            }
+            end = Math.min(end, bytes.length);
+            if (end <= item.offset) continue;
+            const ext = item.ext || "bin";
+            const name = `binwalk-0x${item.offset.toString(16).toUpperCase().padStart(8, "0")}.${ext}`;
+            files.push({
+                name,
+                filename: name,
+                signature: item.name,
+                offset: item.offset,
+                ext,
+                size: end - item.offset,
+                bytes: bytes.slice(item.offset, end)
+            });
+            ranges.push({start: item.offset, end});
+        }
+        return files;
+    }
+
     function rankMagicResults(results, inputText, limit = Infinity, memo = null, includeEncoders = true, identification = null) {
         const baseline = magicInputQuality(inputText);
         const best = new Map();
+        const scanRows = [];
         for (const result of results) {
             if (!result.ok || !result.text) continue;
+            if (result.op === "Binwalk") {
+                // The embedded-signature report describes the file; it is never scored as a
+                // decode and is placed after the best finding so it cannot steal the answer.
+                const text = String(result.text);
+                const row = {
+                    op: "Binwalk", label: "Binwalk", keyed: false, recoveredKey: false,
+                    stego: false, carrier: false, args: [], fold: false, score: 30, gain: 0,
+                    features: {}, matchKey: `binwalk\u0000${text}`, modelDelta: 0,
+                    notes: ["signature scan"], solid: false, signature: false, reportOnly: false,
+                    structural: false, scriptFinding: false, reads: false, knownWords: 0, ms: 0,
+                    preview: text.replace(/\r/g, "").slice(0, MAGIC_PREVIEW_CHARS)
+                };
+                row.tier = "Runners-up";
+                scanRows.push(row);
+                continue;
+            }
             // When encoders are turned off, a stale encoder row cannot slip past the
             // candidate filter if one is echoed back anyway.
             if (!includeEncoders && magicOpClass(result.op) === "encode") continue;
@@ -13470,7 +13681,8 @@ globalThis.CipherFlowMagicIdentifier = {
         if (!Number.isFinite(limit)) {
             const confident = findings.some(row => row.tier === "Confirmed" || row.tier === "Likely");
             const unlimited = confident ? findings : findings.concat(nearMisses.slice(0, 6));
-            return unlimited.length ? [...unlimited].sort(byScore) : ranked.slice(0, 6);
+            const base = unlimited.length ? [...unlimited].sort(byScore) : ranked.slice(0, 6);
+            return scanRows.length ? base.concat(scanRows) : base;
         }
         // Encoders are an explicit opt-in: when one exists, keep a slot for it so turning the
         // option on still shows what it added, even when the decodes fill the count.
@@ -13482,7 +13694,12 @@ globalThis.CipherFlowMagicIdentifier = {
             if (out.length >= limit) break;
             if (!out.includes(row)) out.push(row);
         }
-        return out.sort(byScore);
+        const sorted = out.sort(byScore);
+        if (!scanRows.length || limit < 2) return sorted;
+        const kept = sorted.slice(0, limit - scanRows.length);
+        if (kept.length > 1) kept.splice(1, 0, ...scanRows);
+        else kept.push(...scanRows);
+        return kept;
     }
 
     /* ---------------------------------------------------------------- Magic pool
@@ -13741,7 +13958,27 @@ globalThis.CipherFlowMagicIdentifier = {
         const inputText = utf8(inputBytes).slice(0, 4000);
         const carrier = magicCarrierKind(inputBytes);
         const baseCandidates = magicBaseCandidates(scope, includeSlow, keys, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
+        // Magic also runs the binwalk signature scanner on file input, so embedded files
+        // (an appended zip, a polyglot, archive entries) show up as a Binwalk row. The file's
+        // own signature at offset 0 is left out: it is not embedded content.
+        const binwalkRows = [];
+        if (fileInput) {
+            try {
+                const scan = binwalkScan(inputBytes);
+                const embedded = scan.findings.filter(item => item.offset > 0);
+                if (embedded.length) {
+                    const text = binwalkFormatFindings(embedded);
+                    binwalkRows.push({
+                        op: "Binwalk", args: [], label: "Binwalk", fold: false,
+                        ok: true, text, length: text.length, kind: "string", ms: 0
+                    });
+                }
+            } catch { /* the scan is best effort */ }
+        }
         if (!baseCandidates.length) {
+            if (binwalkRows.length) {
+                return {results: binwalkRows, cancelled: false, probed: 0, ran: binwalkRows.length, error: ""};
+            }
             return {
                 results: [], cancelled: false, probed: 0, ran: 0,
                 error: !includeStego && fileInput ? "Steganography is off for this sweep" : "No operations matched that scope"
@@ -13805,6 +14042,7 @@ globalThis.CipherFlowMagicIdentifier = {
         const baseProbe = await probeStage(baseCandidates, "base");
         baseResults = baseProbe.results || [];
         cancelled = Boolean(baseProbe.cancelled);
+        if (!cancelled && !shouldStop()) baseResults.push(...binwalkRows);
         const baseRanked = rankMagicResults(baseResults, inputText, Infinity, null, includeEncoders);
         const wantsDeep = !cancelled && depth >= 2 && (depth >= 3 || magicRankIsWeak(baseRanked));
         if (wantsDeep) {
@@ -13849,9 +14087,18 @@ globalThis.CipherFlowMagicIdentifier = {
      * throwing, so both pages can show it beside the rows that did work.
      */
     async function bakeRow(row, input, options = {}) {
+        const inputBytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+        if (row && row.op === "Binwalk") {
+            const scan = binwalkScan(inputBytes);
+            const embedded = scan.findings.filter(item => item.offset > 0);
+            if (!embedded.length) return {bytes: null, files: null, error: "No embedded file signatures were found."};
+            const carved = binwalkCarve(inputBytes, scan.findings);
+            if (!carved.length) return {bytes: null, files: null, error: "No embedded files could be carved from this input."};
+            const files = carved.map(file => ({name: file.name, size: file.size, bytes: file.bytes}));
+            return {bytes: files[0].bytes, files, error: ""};
+        }
         const primary = config.primaryEngine;
         if (!primary) return {bytes: null, files: null, error: "The engine is not running"};
-        const inputBytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
         // A fingerprint candidate probed the input with lookalikes folded; the pick has to bake
         // exactly what the probe saw, or the row's preview and its output disagree.
         const source = row.fold
@@ -14066,6 +14313,8 @@ globalThis.CipherFlowMagicIdentifier = {
         MAGIC_BIG_INTEGER_OPS,
         MAGIC_BIG_INTEGER_LIMIT,
         magicCarrierKind,
+        binwalkScan,
+        binwalkCarve,
         magicStegoCandidates,
         magicBaseCandidates,
         magicRotVariants,

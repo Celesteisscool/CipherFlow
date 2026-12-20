@@ -5,7 +5,8 @@
  * Random's published seed-0 sequence), then runs the real operation classes over
  * OpenStego fixtures built here, over the committed vendor JPHide 0.3 and 0.51
  * fixtures, over the committed vendor StegoShare 1.01 carriers, over the
- * committed vendor StegFS volumes and OutGuess 0.2 and 0.4 carriers, and over a fresh
+ * committed vendor StegFS volumes and OutGuess 0.2 and 0.4 carriers, over Outguess
+ * Rebirth (OGR Web) carriers, and over a fresh
  * JPEG hidden by the reference jphide from the original JPHS package when
  * /tmp/jphs-ref is present, over the JSteg fixture written by Upham's own
  * jpeg-jsteg-v4 build, over the plain, compressed and encrypted text
@@ -560,6 +561,35 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     const png = PNG.sync.write({width: 20, height: 20, data: makeRgba(20, 20)}, {colorType: 6});
     await throws("OutGuess rejects a non-JPEG", () => runOp("OutGuess Extract", png, ["", false]));
+}
+
+/* ----------------------------------------------------- Outguess Rebirth (OGR) */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "Outguess Rebirth Extract");
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const got = await runOpFile(fixture.operation, carrier, fixture.values);
+            bytes(`${fixture.id} · ${fixture.tool}`, got.bytes, expected);
+            check(`${fixture.id} · stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const carrier = fs.readFileSync(new URL("ogr-text.jpg", fixtureDir));
+    await throws("Outguess Rebirth rejects a wrong password",
+        () => runOpFile("Outguess Rebirth Extract", carrier, ["wrong-password"]));
+    await throws("Outguess Rebirth rejects a 3-character password",
+        () => runOpFile("Outguess Rebirth Extract", carrier, ["abc"]));
+    await throws("Outguess Rebirth rejects a 33-character password",
+        () => runOpFile("Outguess Rebirth Extract", carrier, ["a".repeat(33)]));
+    await throws("Outguess Rebirth rejects a plain JPEG",
+        () => runOpFile("Outguess Rebirth Extract", fs.readFileSync(new URL("jsteg.jpg", fixtureDir)), ["ogr-browser-pass"]));
+    await throws("Outguess Rebirth rejects a truncated carrier",
+        () => runOpFile("Outguess Rebirth Extract", carrier.subarray(0, Math.floor(carrier.length / 2)), ["ogr-browser-pass"]));
 }
 
 /* -------------------------------------------------------------------- JSteg */

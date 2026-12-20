@@ -3464,6 +3464,36 @@
       "cover": "ffmpeg testsrc2 320x240 at 12 fps, 24 frames, libx264 CRF 20 yuv420p; cover not committed",
       "command": "same host; vendor stegpy.video.encode_payload with stegpy.crypt.encrypt_info('stegpy-video-pass', stegv3 payload for secret.bin)",
       "verified": "vendor stegpy.video.decode_payload + stegpy.crypt.decrypt_embedded_info read the 32-byte payload byte-for-byte back"
+    },
+    {
+      "id": "ogr-text",
+      "operation": "Outguess Rebirth Extract",
+      "values": [
+        "ogr-browser-pass"
+      ],
+      "carrier": "ogr-text.jpg",
+      "payload": "ogr-text.payload.txt",
+      "mime": "image/jpeg",
+      "storedName": "ogr-note.txt",
+      "tool": "OGR Web (Outguess Rebirth JS), https://nightfallen.com/tools/ogr-web/ (fetched 2026-12-20)",
+      "cover": "procedural 640x480 RGB gradient/checker JPEG at quality 75; cover not committed",
+      "command": "Node harness in /tmp/ogr-ref: concatenated the page's headers.js, jpeg.js, jcap.js and ogr.js from https://nightfallen.com/tools/ogr-web/ in one vm context and called embed(coverBytes, \"ogr-note.txt\", data, \"ogr-browser-pass\", false, undefined, 75)",
+      "verified": "reference extract(carrier, \"ogr-browser-pass\") returned valid: true, filename ogr-note.txt and the payload byte-for-byte"
+    },
+    {
+      "id": "ogr-compressed",
+      "operation": "Outguess Rebirth Extract",
+      "values": [
+        "ogr-compress-pass"
+      ],
+      "carrier": "ogr-compressed.jpg",
+      "payload": "ogr-compressed.payload.txt",
+      "mime": "image/jpeg",
+      "storedName": "ogr-note.txt",
+      "tool": "OGR Web (Outguess Rebirth JS), https://nightfallen.com/tools/ogr-web/ (fetched 2026-12-20)",
+      "cover": "procedural 640x480 RGB gradient/checker JPEG at quality 75; cover not committed",
+      "command": "Node harness in /tmp/ogr-ref: concatenated the page's headers.js, jpeg.js, jcap.js and ogr.js from https://nightfallen.com/tools/ogr-web/ in one vm context and called embed(coverBytes, \"ogr-note.txt\", data, \"ogr-compress-pass\", true, undefined, 75)",
+      "verified": "reference extract(carrier, \"ogr-compress-pass\") returned valid: true, filename ogr-note.txt and the payload byte-for-byte; reference huffmanCompress(data).length is 253 against 300 input bytes"
     }
   ]
 }

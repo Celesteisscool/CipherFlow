@@ -5884,6 +5884,7 @@
         ["Steg Extract", ["text"]],
         ["StegFS Extract", []],
         ["OutGuess Extract", ["jpeg"]],
+        ["Outguess Rebirth Extract", ["jpeg"]],
         ["StegoShare Extract", ["png", "gif", "bmp", "jpeg", "zip"]],
         ["HiddenWave Extract", ["wav"]],
         ["Stegano Extract", ["png"]],

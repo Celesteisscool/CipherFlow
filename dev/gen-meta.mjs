@@ -100,6 +100,7 @@ const STEGO_LAB_FIXTURES = {
     "pdf_hide Extract": "pdfhide",
     "StegFS Extract": "stegfs-gallery",
     "OutGuess Extract": "outguess-04-default",
+    "Outguess Rebirth Extract": "ogr-text",
     "StegoShare Extract": "stegoshare-set",
     "WavSteg Extract": "wavsteg-8-mono",
     "HiddenWave Extract": "hiddenwave-wav16",

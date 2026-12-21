@@ -943,5 +943,15 @@ const simpleRedirectHtml = `<!doctype html>
 fs.mkdirSync(path.join(ROOT, "Simple"), {recursive: true});
 fs.writeFileSync(path.join(ROOT, "Simple", "index.html"), simpleRedirectHtml);
 fs.writeFileSync(path.join(ROOT, "index.html"), simpleHtml);
+// Sitemap for the canonical public pages. Simple/ is only a redirect with noindex, so it is
+// not listed. Add new public pages here when they are published, and remove pages that go
+// away, so the next build keeps /sitemap.xml in step with the site.
+const SITE_ORIGIN = "https://cipherflow.org";
+const SITEMAP_PAGES = ["/", "/Advanced/"];
+const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    SITEMAP_PAGES.map(p => `  <url>\n    <loc>${SITE_ORIGIN}${p}</loc>\n  </url>\n`).join("") +
+    `</urlset>\n`;
+fs.writeFileSync(path.join(ROOT, "sitemap.xml"), sitemapXml);
+console.log("wrote sitemap.xml", SITEMAP_PAGES.length, "urls");
 console.log("wrote index.html (Simple)", (simpleHtml.length / 1024).toFixed(1), "KB", "and Simple/index.html (redirect)");
 console.log("worker", worker.length, "modules", modules.length);

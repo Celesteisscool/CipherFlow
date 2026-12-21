@@ -3,4 +3,7 @@ Allow: /$
 Allow: /index.html$
 Allow: /Advanced/$
 Allow: /Advanced/index.html$
+Allow: /sitemap.xml$
 Disallow: /
+
+Sitemap: https://cipherflow.org/sitemap.xml

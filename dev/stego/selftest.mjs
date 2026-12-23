@@ -27,14 +27,23 @@
  * Rijndael block sizes, every Tier 2 and Tier 3 cipher and every block-cipher
  * mode, plus 24/8/4-bit BMP, 8/16-bit PCM WAV and mu-law/PCM8/PCM16 AU
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
- * built from StegoSuite 0.9.4's source, and over MPEG-1 Layer III carriers
- * written by the official MP3Stego 1.1.19 encoder.
+ * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
+ * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
+ * 4.00 vendor PNG/ZIP carriers (A-only, password-triple, chain, decoy, ZIP/CFOP
+ * expansion and failure cases).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
  * single-DES mode (K1=K2=K3), not with this runtime. PNG encoding/decoding is the
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
+ *
+ * The `OpenPuff` block runs all ten committed OpenPuff 4.01/4.00 vendor fixtures,
+ * including Auto/explicit version, passwords, bit levels, chain order, decoys,
+ * ZIP/CFOP envelope handling and the exported size/limit helpers. The `OpenPuff
+ * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
+ * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
+ * SKEIN512 determinism and password/length rejection.
  */
 import fs from "node:fs";
 import zlib from "node:zlib";
@@ -590,6 +599,396 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOpFile("Outguess Rebirth Extract", fs.readFileSync(new URL("jsteg.jpg", fixtureDir)), ["ogr-browser-pass"]));
     await throws("Outguess Rebirth rejects a truncated carrier",
         () => runOpFile("Outguess Rebirth Extract", carrier.subarray(0, Math.floor(carrier.length / 2)), ["ogr-browser-pass"]));
+}
+
+/* ----------------------------------------------------------------- OpenPuff */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "OpenPuff Extract");
+    const GENERIC = "OpenPuff: no embedded file matched the selected version, mode, passwords, carrier order and bit selection level (or the carriers are damaged).";
+    const A = "OpenPuff-Alpha-71";
+    const B = "Zebra$Quartz-92";
+    const C = "Mango#Velvet-47";
+    const DEC = "Cobalt!Lantern-84";
+    const FAKE = "Saffron%Harbor-39";
+    const W_A = "Wrong-Alpha-99";
+    const W_B = "Wrong-Beta-99";
+    const W_C = "Wrong-Gamma-99";
+
+    async function expectOpenPuffThrow(label, fn, kind, fragment) {
+        let err = null;
+        try {
+            await fn();
+        } catch (e) {
+            err = e;
+        }
+        if (!err) {
+            report(label, "did not throw");
+            return;
+        }
+        const msg = String(err && err.message ? err.message : err);
+        if (!msg.startsWith("OpenPuff: ")) {
+            report(label, `not an OpenPuff error: ${msg}`);
+            return;
+        }
+        if (kind === "generic" && msg !== GENERIC) {
+            report(label, `expected the generic OpenPuff error, got: ${msg}`);
+            return;
+        }
+        if (kind === "specific") {
+            if (msg === GENERIC) {
+                report(label, "expected a specific OpenPuff error, got the generic error");
+                return;
+            }
+            if (fragment && msg.indexOf(fragment) < 0) {
+                report(label, `expected "${fragment}" in: ${msg}`);
+                return;
+            }
+        }
+        if (kind === "contains" && msg.indexOf(fragment) < 0) {
+            report(label, `expected "${fragment}" in: ${msg}`);
+            return;
+        }
+        pass(label);
+    }
+
+    function makeOpenPuffZip(entries) {
+        const locals = [];
+        const centrals = [];
+        let offset = 0;
+        for (const e of entries) {
+            const nameBuf = Buffer.from(e.name, "utf8");
+            const raw = Buffer.from(e.data || []);
+            const method = e.method == null ? 0 : e.method;
+            const stored = method === 0 ? raw : method === 8 ? zlib.deflateRawSync(raw) : raw;
+            const flags = e.flags || 0;
+            const crc = e.crc == null ? (zlib.crc32(raw) >>> 0) : e.crc;
+            const local = Buffer.alloc(30);
+            local.writeUInt32LE(0x04034b50, 0);
+            local.writeUInt16LE(20, 4);
+            local.writeUInt16LE(flags, 6);
+            local.writeUInt16LE(method, 8);
+            local.writeUInt32LE(0, 10);
+            local.writeUInt32LE(crc, 14);
+            local.writeUInt32LE(stored.length, 18);
+            local.writeUInt32LE(raw.length, 22);
+            local.writeUInt16LE(nameBuf.length, 26);
+            local.writeUInt16LE(0, 28);
+            locals.push(local, nameBuf, stored);
+            const central = Buffer.alloc(46);
+            central.writeUInt32LE(0x02014b50, 0);
+            central.writeUInt16LE(20, 4);
+            central.writeUInt16LE(20, 6);
+            central.writeUInt16LE(flags, 8);
+            central.writeUInt16LE(method, 10);
+            central.writeUInt32LE(0, 12);
+            central.writeUInt32LE(crc, 16);
+            central.writeUInt32LE(stored.length, 20);
+            central.writeUInt32LE(raw.length, 24);
+            central.writeUInt16LE(nameBuf.length, 28);
+            central.writeUInt16LE(0, 30);
+            central.writeUInt16LE(0, 32);
+            central.writeUInt16LE(0, 34);
+            central.writeUInt16LE(0, 36);
+            central.writeUInt32LE(0, 38);
+            central.writeUInt32LE(offset, 42);
+            centrals.push(central, nameBuf);
+            offset += local.length + nameBuf.length + stored.length;
+        }
+        const centralBuf = Buffer.concat(centrals);
+        const eocd = Buffer.alloc(22);
+        eocd.writeUInt32LE(0x06054b50, 0);
+        eocd.writeUInt16LE(0, 4);
+        eocd.writeUInt16LE(0, 6);
+        eocd.writeUInt16LE(entries.length, 8);
+        eocd.writeUInt16LE(entries.length, 10);
+        eocd.writeUInt32LE(centralBuf.length, 12);
+        eocd.writeUInt32LE(offset, 16);
+        eocd.writeUInt16LE(0, 20);
+        return Buffer.concat([...locals, centralBuf, eocd]);
+    }
+
+    function openpuffCfopHeader(count, reserved = 0, version = 1) {
+        const b = Buffer.alloc(12);
+        b.write("CFOP", 0, "ascii");
+        b.writeUInt16LE(version, 4);
+        b.writeUInt16LE(count, 6);
+        b.writeUInt32LE(reserved, 8);
+        return b;
+    }
+
+    function mutateOpenPuffIhdr(pngBytes, mutate) {
+        const out = Buffer.from(pngBytes);
+        mutate(out, 16);
+        out.writeUInt32BE(zlib.crc32(out.subarray(12, 29)) >>> 0, 29);
+        return out;
+    }
+
+    check("OpenPuff has ten vendor fixtures", fixtures.length === 10, JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const got = await runOpFile(fixture.operation, carrier, fixture.values);
+            bytes(`${fixture.id}`, got.bytes, expected);
+            check(`${fixture.id} · stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+            const autoValues = fixture.values.slice();
+            autoValues[4] = "Auto";
+            const autoGot = await runOpFile(fixture.operation, carrier, autoValues);
+            bytes(`${fixture.id} · Auto version`, autoGot.bytes, expected);
+            check(`${fixture.id} · Auto stored file name`, autoGot.name === fixture.storedName, `got ${autoGot.name}`);
+        } catch (err) {
+            report(fixture.id, String(err && err.message ? err.message : err));
+        }
+    }
+
+    const a401 = fs.readFileSync(new URL("openpuff-401-a-rgba.png", fixtureDir));
+    const a400 = fs.readFileSync(new URL("openpuff-400-a-rgba.png", fixtureDir));
+    const bcd401 = fs.readFileSync(new URL("openpuff-401-bcd-rgb.png", fixtureDir));
+    const bcd400 = fs.readFileSync(new URL("openpuff-400-bcd-rgb.png", fixtureDir));
+    const chain401_1 = fs.readFileSync(new URL("openpuff-401-chain-1.png", fixtureDir));
+    const chain401_2 = fs.readFileSync(new URL("openpuff-401-chain-2.png", fixtureDir));
+    const decoy401 = fs.readFileSync(new URL("openpuff-401-decoy.png", fixtureDir));
+    const decoy400 = fs.readFileSync(new URL("openpuff-400-decoy.png", fixtureDir));
+    const chainPayload401 = fs.readFileSync(new URL("openpuff-401-chain.payload.txt", fixtureDir));
+
+    await expectOpenPuffThrow("OpenPuff rejects a 4.01 carrier with explicit Version 4.00",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.00", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a 4.00 carrier with explicit Version 4.01",
+        () => runOpFile("OpenPuff Extract", a400, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    await expectOpenPuffThrow("OpenPuff rejects a wrong A password",
+        () => runOpFile("OpenPuff Extract", bcd401, [W_A, B, C, "Maximum", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong B password",
+        () => runOpFile("OpenPuff Extract", bcd401, [A, W_B, C, "Maximum", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong C password",
+        () => runOpFile("OpenPuff Extract", bcd401, [A, B, W_C, "Maximum", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong B password on the 4.00 carrier",
+        () => runOpFile("OpenPuff Extract", bcd400, [A, W_B, "", "Maximum", "4.00", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong C password on the 4.00 carrier",
+        () => runOpFile("OpenPuff Extract", bcd400, [A, "", W_C, "Maximum", "4.00", "Auto"]), "generic");
+
+    const badPasswords = [
+        ["7 chars", "1234567"],
+        ["33 chars", "a".repeat(33)],
+        ["non-ASCII", "Pässwörd-123"],
+        ["NUL", "OpenPuff-Alpha-71\u0000x"]
+    ];
+    await expectOpenPuffThrow("OpenPuff rejects an empty Password A",
+        () => runOpFile("OpenPuff Extract", a401, ["", "", "", "Medium", "4.01", "Auto"]), "specific", "Password A");
+    for (const [tag, value] of badPasswords) {
+        await expectOpenPuffThrow(`OpenPuff rejects ${tag} in Password A`,
+            () => runOpFile("OpenPuff Extract", a401, [value, "", "", "Medium", "4.01", "Auto"]), "specific", "Password A");
+        await expectOpenPuffThrow(`OpenPuff rejects ${tag} in Password B`,
+            () => runOpFile("OpenPuff Extract", a401, [A, value, "", "Medium", "4.01", "Auto"]), "specific", "Password B");
+        await expectOpenPuffThrow(`OpenPuff rejects ${tag} in Password C`,
+            () => runOpFile("OpenPuff Extract", a401, [A, "", value, "Medium", "4.01", "Auto"]), "specific", "Password C");
+    }
+    await expectOpenPuffThrow("OpenPuff accepts similar valid passwords without a Hamming check",
+        () => runOpFile("OpenPuff Extract", bcd401, [A, "OpenPuff-Alpha-72", C, "Maximum", "4.01", "Auto"]), "generic");
+
+    await expectOpenPuffThrow("OpenPuff rejects a wrong bit level on a Medium carrier",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "High", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong bit level on a Maximum carrier",
+        () => runOpFile("OpenPuff Extract", bcd401, [A, B, C, "Medium", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong bit level on a 4.00 Medium carrier",
+        () => runOpFile("OpenPuff Extract", a400, [A, "", "", "Low", "4.00", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a wrong bit level on a 4.00 Maximum carrier",
+        () => runOpFile("OpenPuff Extract", bcd400, [A, "", "", "Medium", "4.00", "Auto"]), "generic");
+
+    const reversedZip = makeOpenPuffZip([
+        {name: "openpuff-401-chain-2.png", data: chain401_2},
+        {name: "openpuff-401-chain-1.png", data: chain401_1}
+    ]);
+    await expectOpenPuffThrow("OpenPuff rejects a reversed chain ZIP",
+        () => runOpFile("OpenPuff Extract", reversedZip, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a single chain carrier",
+        () => runOpFile("OpenPuff Extract", chain401_1, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+    const extraCarrierEnvelope = T.openpuff.packCarriers([chain401_1, a401, chain401_2]);
+    await expectOpenPuffThrow("OpenPuff rejects an extra middle carrier",
+        () => runOpFile("OpenPuff Extract", extraCarrierEnvelope, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects an empty carrier",
+        () => runOpFile("OpenPuff Extract", Buffer.alloc(0), [A, "", "", "Medium", "4.01", "Auto"]), "specific", "Carrier 1");
+    await expectOpenPuffThrow("OpenPuff rejects missing carriers",
+        () => T.openpuff.extractCarriers([], {passwordA: A, bitLevel: "Medium", version: "4.01", mode: "Auto"}), "specific", "no carriers");
+
+    const plainPng = PNG.sync.write({width: 64, height: 64, data: makeRgba(64, 64)}, {colorType: 6});
+    await expectOpenPuffThrow("OpenPuff rejects a plain PNG",
+        () => runOpFile("OpenPuff Extract", plainPng, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+    for (const [tag, mutate] of [
+        ["palette", (b, d) => { b[d + 9] = 3; }],
+        ["grayscale", (b, d) => { b[d + 9] = 0; }],
+        ["16-bit", (b, d) => { b[d + 8] = 16; }],
+        ["interlaced", (b, d) => { b[d + 12] = 1; }]
+    ]) {
+        const bad = mutateOpenPuffIhdr(a401, mutate);
+        await expectOpenPuffThrow(`OpenPuff rejects a ${tag} PNG carrier`,
+            () => runOpFile("OpenPuff Extract", bad, [A, "", "", "Medium", "4.01", "Auto"]),
+            "specific", "this extractor supports only 8-bit non-interlaced RGB or RGBA PNG carriers");
+    }
+    await expectOpenPuffThrow("OpenPuff rejects a truncated PNG",
+        () => runOpFile("OpenPuff Extract", a401.subarray(0, Math.floor(a401.length / 2)), [A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "truncated");
+    const decodedCarrier = PNG.sync.read(Buffer.from(a401));
+    let flippedSelected = 0;
+    for (let i = 0; i < decodedCarrier.data.length && flippedSelected < 1000; i += 4) {
+        for (let ch = 0; ch < 3 && flippedSelected < 1000; ch++) {
+            const v = decodedCarrier.data[i + ch];
+            if (v >= 8 && v <= 247) {
+                decodedCarrier.data[i + ch] = v ^ 1;
+                flippedSelected++;
+            }
+        }
+    }
+    const damagedPng = PNG.sync.write({width: decodedCarrier.width, height: decodedCarrier.height, data: decodedCarrier.data}, {colorType: 6});
+    check("OpenPuff damaged-carrier test PNG flips selected LSBs", flippedSelected === 1000, String(flippedSelected));
+    await expectOpenPuffThrow("OpenPuff rejects damaged carrier bits",
+        () => runOpFile("OpenPuff Extract", damagedPng, [A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    for (const [version, prefix, decoy] of [["4.01", "401", decoy401], ["4.00", "400", decoy400]]) {
+        const realExpected = fs.readFileSync(new URL(`openpuff-${prefix}-decoy-real.payload.txt`, fixtureDir));
+        const fakeExpected = fs.readFileSync(new URL(`openpuff-${prefix}-decoy-fake.payload.txt`, fixtureDir));
+        const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-decoy-data · Auto`, realAuto.bytes, realExpected);
+        check(`openpuff-${prefix}-decoy-data · Auto stored file name`, realAuto.name === "openpuff-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-decoy-data · Data only`, realDataOnly.bytes, realExpected);
+        check(`openpuff-${prefix}-decoy-data · Data only stored file name`, realDataOnly.name === "openpuff-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-decoy-fake · Auto`, fakeAuto.bytes, fakeExpected);
+        check(`openpuff-${prefix}-decoy-fake · Auto stored file name`, fakeAuto.name === "openpuff-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, fakeExpected);
+        check(`openpuff-${prefix}-decoy-fake · Decoy only stored file name`, fakeDecoyOnly.name === "openpuff-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+    }
+    const aDataOnly = await runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.01", "Data only"]);
+    bytes("OpenPuff Data only on a non-decoy carrier", aDataOnly.bytes, fs.readFileSync(new URL("openpuff-401-a-rgba.payload.txt", fixtureDir)));
+    check("OpenPuff Data only on a non-decoy carrier stored file name", aDataOnly.name === "openpuff-note.txt", `got ${aDataOnly.name}`);
+    await expectOpenPuffThrow("OpenPuff rejects Decoy only on a non-decoy carrier",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.01", "Decoy only"]), "generic");
+
+    // Vendor fixtures do not contain a carrier where both data and decoy validate under
+    // the same password set; chooseResults is the unit evidence for that case.
+    const dataFile = new File([Buffer.from("data")], "data.txt");
+    const decoyFile = new File([Buffer.from("decoy")], "decoy.txt");
+    const bothFiles = T.openpuff.chooseResults(dataFile, decoyFile, "Auto");
+    check("OpenPuff chooseResults Auto returns data then decoy",
+        Array.isArray(bothFiles) && bothFiles.length === 2 && bothFiles[0] === dataFile && bothFiles[1] === decoyFile);
+    const oneDataFile = T.openpuff.chooseResults(dataFile, null, "Auto");
+    check("OpenPuff chooseResults Auto returns a single data file",
+        Array.isArray(oneDataFile) && oneDataFile.length === 1 && oneDataFile[0] === dataFile);
+    const oneDecoyFile = T.openpuff.chooseResults(null, decoyFile, "Auto");
+    check("OpenPuff chooseResults Auto returns a single decoy file",
+        Array.isArray(oneDecoyFile) && oneDecoyFile.length === 1 && oneDecoyFile[0] === decoyFile);
+    const onlyDataFile = T.openpuff.chooseResults(dataFile, decoyFile, "Data only");
+    check("OpenPuff chooseResults Data only returns only data",
+        Array.isArray(onlyDataFile) && onlyDataFile.length === 1 && onlyDataFile[0] === dataFile);
+    const onlyDecoyFile = T.openpuff.chooseResults(dataFile, decoyFile, "Decoy only");
+    check("OpenPuff chooseResults Decoy only returns only decoy",
+        Array.isArray(onlyDecoyFile) && onlyDecoyFile.length === 1 && onlyDecoyFile[0] === decoyFile);
+    check("OpenPuff chooseResults empty Auto returns null", T.openpuff.chooseResults(null, null, "Auto") === null);
+    check("OpenPuff chooseResults empty stream returns null",
+        T.openpuff.chooseResults(null, decoyFile, "Data only") === null &&
+        T.openpuff.chooseResults(dataFile, null, "Decoy only") === null);
+
+    const chainValues = [A, "", "", "Medium", "4.01", "Auto"];
+    const cfopRowZip = makeOpenPuffZip([
+        {name: "note.txt", data: Buffer.from("ignore me")},
+        {name: "openpuff-401-chain-2.png", data: chain401_2},
+        {name: "dir/", data: Buffer.alloc(0)}
+    ]);
+    const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain401_1, cfopRowZip]), chainValues);
+    bytes("OpenPuff CFOP row-1 PNG and row-2 ZIP expands in place", cfopChain.bytes, chainPayload401);
+    check("OpenPuff CFOP row-2 ZIP stored file name", cfopChain.name === "openpuff-chain.txt", `got ${cfopChain.name}`);
+    const mixedZip = makeOpenPuffZip([
+        {name: "note.txt", data: Buffer.from("ignore me")},
+        {name: "openpuff-401-chain-1.png", data: chain401_1},
+        {name: "dir/", data: Buffer.alloc(0)},
+        {name: "openpuff-401-chain-2.png", data: chain401_2}
+    ]);
+    const mixedZipResult = await runOpFile("OpenPuff Extract", mixedZip, chainValues);
+    bytes("OpenPuff ZIP skips non-PNG entries and folders in entry order", mixedZipResult.bytes, chainPayload401);
+    check("OpenPuff ZIP skips non-PNG entries stored file name", mixedZipResult.name === "openpuff-chain.txt", `got ${mixedZipResult.name}`);
+
+    await expectOpenPuffThrow("OpenPuff rejects a ZIP with only folders and non-PNG entries",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([
+            {name: "folder/", data: Buffer.alloc(0)},
+            {name: "notes.txt", data: Buffer.from("hello")},
+            {name: "nested/", data: Buffer.alloc(0)}
+        ]), chainValues), "specific", "no PNG entries");
+    const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
+    await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.png", data: tinyPng, flags: 1}]), chainValues),
+        "specific", "secret.png");
+    await expectOpenPuffThrow("OpenPuff rejects an unsupported ZIP compression method",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.png", data: tinyPng, method: 12}]), chainValues),
+        "specific", "weird.png");
+    const seventeenEntries = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.png`, data: tinyPng}));
+    await expectOpenPuffThrow("OpenPuff rejects a ZIP expanding past 16 carriers",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenEntries), chainValues),
+        "specific", "too many carriers");
+
+    for (const [tag, fn, fragment] of [
+        ["truncated header", () => T.openpuff.unpackCarriers(openpuffCfopHeader(1).subarray(0, 8)), "truncated"],
+        ["bad magic", () => {
+            const b = Buffer.from(openpuffCfopHeader(1));
+            b[0] = 0x58;
+            return T.openpuff.unpackCarriers(b);
+        }, "magic"],
+        ["version 2", () => T.openpuff.unpackCarriers(openpuffCfopHeader(1, 0, 2)), "version"],
+        ["count 0", () => T.openpuff.unpackCarriers(openpuffCfopHeader(0)), "count"],
+        ["count 17", () => T.openpuff.unpackCarriers(openpuffCfopHeader(17)), "count"],
+        ["reserved field", () => T.openpuff.unpackCarriers(openpuffCfopHeader(1, 1)), "reserved"],
+        ["trailing bytes", () => T.openpuff.unpackCarriers(Buffer.concat([Buffer.from(T.openpuff.packCarriers([new Uint8Array([1])])), Buffer.from([0])])), "trailing"],
+        ["length mismatch", () => {
+            const len = Buffer.alloc(4);
+            len.writeUInt32LE(10, 0);
+            return T.openpuff.unpackCarriers(Buffer.concat([openpuffCfopHeader(1), len, Buffer.from([1, 2, 3, 4, 5])]));
+        }, "truncated"]
+    ]) {
+        await expectOpenPuffThrow(`OpenPuff rejects CFOP ${tag}`, fn, "specific", fragment);
+    }
+    await expectOpenPuffThrow("OpenPuff Extract rejects a truncated CFOP input",
+        () => runOpFile("OpenPuff Extract", openpuffCfopHeader(1).subarray(0, 8), chainValues), "specific", "truncated");
+
+    const roundOne = T.openpuff.unpackCarriers(T.openpuff.packCarriers([new Uint8Array([1, 2, 3])]));
+    check("OpenPuff packCarriers/unpackCarriers round-trip 1 carrier",
+        roundOne.length === 1 && Buffer.from(roundOne[0]).equals(Buffer.from([1, 2, 3])));
+    const sixteen = Array.from({length: 16}, (_, i) =>
+        Uint8Array.from({length: i + 1}, (_, j) => (i * 17 + j) & 0xff));
+    const roundSixteen = T.openpuff.unpackCarriers(T.openpuff.packCarriers(sixteen));
+    check("OpenPuff packCarriers/unpackCarriers round-trip 16 carriers",
+        roundSixteen.length === 16 && sixteen.every((c, i) => Buffer.from(roundSixteen[i]).equals(Buffer.from(c))));
+
+    check("OpenPuff exposes its limits",
+        T.openpuff.MAX_CARRIERS === 16 &&
+        T.openpuff.MAX_CARRIER_BYTES === 256 * 1024 * 1024 &&
+        T.openpuff.MAX_FILE_BYTES === 256 * 1024 * 1024);
+    const overCarrier = Buffer.concat([openpuffCfopHeader(1), (() => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32LE(T.openpuff.MAX_CARRIER_BYTES + 1, 0);
+        return len;
+    })()]);
+    await expectOpenPuffThrow("OpenPuff rejects a CFOP carrier over 256 MB before allocation",
+        () => T.openpuff.unpackCarriers(overCarrier), "specific", "256 MB");
+    const hugeHeader = Buffer.alloc(10);
+    hugeHeader.writeUInt16LE(0, 0);
+    hugeHeader.writeUInt32LE(T.openpuff.MAX_FILE_BYTES + 1, 2);
+    hugeHeader.writeUInt32LE(0, 6);
+    check("OpenPuff rejects an over-256 MB recovered-file header before allocation",
+        T.openpuff.parseEmbeddedStream(hugeHeader) === null);
+
+    await expectOpenPuffThrow("OpenPuff rejects an unknown Version option",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.02", "Auto"]), "specific", "version");
+    await expectOpenPuffThrow("OpenPuff rejects an unknown bit selection option",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Extreme", "4.01", "Auto"]), "specific", "bit selection");
+    await expectOpenPuffThrow("OpenPuff rejects an unknown Mode option",
+        () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.01", "Both"]), "specific", "mode");
 }
 
 /* -------------------------------------------------------------------- JSteg */
@@ -2359,6 +2758,79 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
             report(`${label} filename`, String(err && err.message ? err.message : err));
         }
     }
+}
+
+/* ------------------------------------------------------------ OpenPuff crypto */
+{
+    const CF = T.openpuffCrypto;
+    const engine = await CF.create();
+    const zeroIvs = new Uint8Array(256);
+    const multiIn = new Uint8Array(32).fill(0x33);
+    const multiEnc = engine.multiEncrypt(multiIn, zeroIvs, "testpass1", "password2", 2023);
+    bytes("OpenPuff crypto · Multi known vector", multiEnc,
+        [248,175,201,135,113,165,88,220,59,250,187,253,33,80,211,38,
+         130,159,146,77,198,71,19,197,54,154,108,199,65,92,127,116]);
+    bytes("OpenPuff crypto · Multi decrypt round-trip",
+        engine.multiDecrypt(multiEnc, zeroIvs, "testpass1", "password2", 2023), multiIn);
+
+    const shaRng = engine.newCsprng("SHA512", "password", 0x1234);
+    const shaBytes = new Uint8Array(32);
+    for (let i = 0; i < shaBytes.length; i++) shaBytes[i] = shaRng.nextByte();
+    bytes("OpenPuff crypto · CSPRNG SHA512 known vector", shaBytes,
+        [172,204,233,30,154,246,92,90,94,189,31,247,50,220,59,160,
+         216,196,36,151,113,176,27,173,43,130,212,60,50,144,238,227]);
+
+    const scrambleIn = Uint8Array.from({length: 10}, (_, i) => i + 1);
+    const scrambled = engine.scramble(scrambleIn, "testpassword1", 13);
+    bytes("OpenPuff crypto · Scramble known vector", scrambled, [9,3,2,6,1,5,7,8,4,10]);
+    bytes("OpenPuff crypto · Scramble descramble round-trip",
+        engine.descramble(scrambled, "testpassword1", 13), scrambleIn);
+
+    const big = new Uint8Array(2 * 1024 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 31 + 7) & 0xff;
+    const bigMulti = engine.multiEncrypt(big, zeroIvs, "alpha", "beta", 7);
+    bytes("OpenPuff crypto · 2 MB Multi round-trip",
+        engine.multiDecrypt(bigMulti, zeroIvs, "alpha", "beta", 7), big);
+    const bigScrambled = engine.scramble(big, "alpha", 7);
+    bytes("OpenPuff crypto · 2 MB Scramble round-trip",
+        engine.descramble(bigScrambled, "alpha", 7), big);
+    const bigRng = engine.newCsprng("SHA512", "alpha", 7);
+    const bigStream = new Uint8Array(big.length);
+    for (let i = 0; i < bigStream.length; i++) bigStream[i] = bigRng.nextByte();
+    let streamNonZero = false;
+    for (let i = 0; i < bigStream.length; i++) if (bigStream[i] !== 0) { streamNonZero = true; break; }
+    check("OpenPuff crypto · 2 MB CSPRNG stream", streamNonZero && bigStream.length === big.length);
+
+    const fresh = await CF.create();
+    bytes("OpenPuff crypto · fresh engine Multi is identical",
+        fresh.multiEncrypt(multiIn, zeroIvs, "testpass1", "password2", 2023), multiEnc);
+    bytes("OpenPuff crypto · fresh engine Scramble is identical",
+        fresh.scramble(scrambleIn, "testpassword1", 13), scrambled);
+    bytes("OpenPuff crypto · fresh engine decrypts 2 MB Multi",
+        fresh.multiDecrypt(bigMulti, zeroIvs, "alpha", "beta", 7), big);
+    bytes("OpenPuff crypto · fresh engine descrambles 2 MB Scramble",
+        fresh.descramble(bigScrambled, "alpha", 7), big);
+    const freshRng = fresh.newCsprng("SHA512", "alpha", 7);
+    const freshStream = new Uint8Array(bigStream.length);
+    for (let i = 0; i < freshStream.length; i++) freshStream[i] = freshRng.nextByte();
+    bytes("OpenPuff crypto · fresh engine CSPRNG 2 MB is identical", freshStream, bigStream);
+
+    const skeinA = engine.newCsprng("SKEIN512", "password", 0x1234);
+    const skeinB = engine.newCsprng("SKEIN512", "password", 0x1234);
+    const skeinBytesA = new Uint8Array(64);
+    const skeinBytesB = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+        skeinBytesA[i] = skeinA.nextByte();
+        skeinBytesB[i] = skeinB.nextByte();
+    }
+    bytes("OpenPuff crypto · SKEIN512 CSPRNG is deterministic", skeinBytesA, skeinBytesB);
+
+    throws("OpenPuff crypto · rejects a password longer than 32 bytes",
+        () => engine.multiEncrypt(multiIn, zeroIvs, "x".repeat(33), "password2", 2023));
+    throws("OpenPuff crypto · rejects a NUL byte in a password",
+        () => engine.scramble(scrambleIn, "a\0b", 13));
+    throws("OpenPuff crypto · rejects a non-multiple-of-16 data length",
+        () => engine.multiEncrypt(new Uint8Array(17), zeroIvs, "testpass1", "password2", 2023));
 }
 
 console.log(failures ? `\n${failures} problem(s) across ${executed} executed check(s)` : `\nall ${executed} checks passed`);

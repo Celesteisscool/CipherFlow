@@ -4812,6 +4812,137 @@
         return best[0] && best[0].pieces >= 2 ? best[0].split.join(" ") : null;
     }
 
+    /* Leet (1337) spelling swaps letters for lookalike digits and symbols:
+     * "h3ll0 w0rld" is "hello world", and a cipher whose answer arrives in leet
+     * should rank like the sentence it spells. The raw text is still what the row
+     * previews and the node outputs; this returns a letters-only copy for scoring
+     * only, or null when the raw text already reads or the copy does not. */
+    const MAGIC_LEET_PAIRS = [
+        ["|-|", "h"], ["|_|", "u"], ["|\\|", "n"], ["/\\/\\", "m"], ["/\\", "m"], ["\\X/", "w"],
+        ["|)", "d"], ["|=", "f"], ["|<", "k"], ["|*", "p"], ["|_", "l"], ["_/", "j"],
+        ["><", "x"], ["}{", "x"], ["\u042F", "r"], ["\u04B0", "y"], ["(", "c"],
+        ["@", "a"], ["$", "s"], ["!", "i"], ["+", "t"], ["|", "i"], ["{", "c"],
+        ["0", "o"], ["1", "i"], ["2", "z"], ["3", "e"], ["4", "a"], ["5", "s"],
+        ["6", "g"], ["7", "t"], ["8", "b"], ["9", "g"]
+    ];
+    // A leet run: letters, digits and the symbols the table uses. Spaces and ordinary
+    // sentence punctuation stay outside so the replacement keeps the text's layout.
+    const MAGIC_LEET_RUN = /[A-Za-z0-9@$!|(){}\[\]<>*\/\\+_^~=-]+/g;
+
+    function magicLeetToken(token, oneAsL) {
+        let out = "", changed = false;
+        for (let i = 0; i < token.length;) {
+            let hit = null;
+            for (const [symbol, letter] of MAGIC_LEET_PAIRS) {
+                if (token.startsWith(symbol, i)) {
+                    hit = {
+                        symbol,
+                        replacement: oneAsL && (symbol === "1" || symbol === "|") ? "l" : letter
+                    };
+                    break;
+                }
+            }
+            if (!hit) { out += token[i++]; continue; }
+            out += hit.replacement;
+            if (!/^[A-Za-z]$/.test(hit.symbol)) changed = true;
+            i += hit.symbol.length;
+        }
+        return changed ? out : null;
+    }
+
+    function magicLeetReading(text, inputText = "") {
+        const source = String(text || "");
+        let changed = false;
+        const normalized = source.replace(MAGIC_LEET_RUN, token => {
+            if (!/[^A-Za-z]/.test(token)) return token;
+            // A bare symbol run is Morse or a table border, not a word, and a longer
+            // run of digits is a number: decimal bytes such as "83 97 109" must not
+            // read as "be ...". Only one- and two-digit leet ("15" for "is") pass.
+            if (!/[A-Za-z0-9]/.test(token)) return token;
+            const pureDigits = /^[0-9]+$/.test(token);
+            if (pureDigits && token.length !== 2 && token !== "1337") return token;
+            // A trailing "!" is usually the sentence mark, not an I: try the whole
+            // token first, then the stem with the mark put back.
+            const forms = token.endsWith("!")
+                ? [[token, ""], [token.slice(0, -1), "!"]]
+                : [[token, ""]];
+            for (const [form, suffix] of forms) {
+                for (const oneAsL of [false, true]) {
+                    const read = magicLeetToken(form, oneAsL);
+                    if (!read) continue;
+                    const clean = read.replace(/[^A-Za-z]/g, "");
+                    // One letter is a symbol misread ("|" for "i"); real leet words
+                    // are at least two letters ("0f" for "of").
+                    if (clean.length < 2) continue;
+                    if (magicKnownWord(clean)) {
+                        changed = true;
+                        return read + suffix;
+                    }
+                    const split = magicSpacedRun(clean);
+                    if (split) {
+                        changed = true;
+                        return split + suffix;
+                    }
+                }
+            }
+            return token;
+        });
+        if (!changed) return null;
+        // A repeated-letter result such as "III5IIIIIIIIIS" can split into dictionary
+        // Roman numerals ("iiis iii iii iiis"); two distinct letters are not spelled text.
+        const distinct = new Set((normalized.match(/[A-Za-z]/g) || []).map(ch => ch.toLowerCase()));
+        if (distinct.size < 3) return null;
+        const tokensOf = value => String(value || "").match(MAGIC_WORD) || [];
+        const rawTokens = tokensOf(source);
+        const normTokens = tokensOf(normalized);
+        const knownCount = tokens => tokens.filter(token => magicKnownWord(token)).length;
+        const rawKnown = knownCount(rawTokens);
+        const normKnown = knownCount(normTokens);
+        const rawRatio = rawTokens.length ? rawKnown / rawTokens.length : 0;
+        const normRatio = normTokens.length ? normKnown / normTokens.length : 0;
+        const longKnown = normTokens.filter(token => token.length >= 3 && magicKnownWord(token)).length;
+        // Raw text that already reads is not leet just because it holds a number.
+        if (rawRatio >= 0.75) return null;
+        // Converting readable prose to leet spelling ("Convert Leet Speak") changes the
+        // characters, not the message. When the input already reads and the normalized
+        // text is made of the same letters, reject the reading as a presentation change.
+        if (inputText) {
+            const inputRaw = String(inputText);
+            const inputTokens = tokensOf(inputRaw);
+            const inputKnown = knownCount(inputTokens);
+            const inputRatio = inputTokens.length ? inputKnown / inputTokens.length : 0;
+            if (inputTokens.length && inputRatio >= 0.75) {
+                const bag = value => {
+                    const out = new Map();
+                    for (const ch of String(value).toLowerCase()) {
+                        if (ch >= "a" && ch <= "z") out.set(ch, (out.get(ch) || 0) + 1);
+                    }
+                    return out;
+                };
+                const inputBag = bag(inputRaw);
+                const normBag = bag(normalized);
+                let inputLetters = 0, normLetters = 0, matched = 0;
+                for (const [ch, count] of inputBag) {
+                    inputLetters += count;
+                    matched += Math.min(count, normBag.get(ch) || 0);
+                }
+                for (const count of normBag.values()) normLetters += count;
+                if (inputLetters >= 4 && matched >= inputLetters * 0.9
+                    && normLetters >= inputLetters * 0.75) {
+                    return null;
+                }
+            }
+        }
+        const reads = longKnown >= 1 && (
+            (normTokens.length >= 2 && normKnown >= 2 && normRatio >= 0.55) ||
+            (normTokens.length === 1 && normKnown === 1 && normTokens[0].length >= 5)
+        );
+        if (!reads) return null;
+        // The reading has to improve on the raw text, not just differ from it.
+        if (normKnown <= rawKnown && normRatio <= rawRatio + 0.15) return null;
+        return normalized;
+    }
+
     /* Morse and some other encoders drop punctuation, so a contraction can arrive without its
      * apostrophe ("youre"). These are the forms a reader still recognizes; ambiguous spellings
      * that are already dictionary words ("well", "were", "wed") are left to the dictionary. */
@@ -4822,7 +4953,7 @@
         "dcode", "morse", "gronsfeld", "vigenere", "caesar", "atbash", "bacon",
         "polybius", "playfair", "bifid", "trifid", "enigma", "scytale", "columnar",
         "railfence", "affine", "beaufort", "porta", "hill", "a1z26", "adfgvx", "adfgx",
-        "trithemius", "rot13", "rot47", "rot18"
+        "trithemius", "rot13", "rot47", "rot18", "leet", "leetspeak"
     ]);
 
     const MAGIC_CONTRACTIONS = new Map(Object.entries({
@@ -5423,14 +5554,20 @@
         // An unspaced decode has no tokens to recognize. When the run hides at least two
         // dictionary words, score the spaced form; everything else keeps the raw text.
         const spaced = scriptPath ? null : magicSpacedRun(text);
-        const analysis = spaced || text;
-        const wordSpaces = scriptPath ? profile.spaces : (spaced ? (spaced.match(/\s/g) || []).length : spaces);
+        // Leet output ("h3ll0 w0rld") is a sentence spelled with digits and symbols.
+        // Score the letters-only reading when it clearly beats the raw text; the raw
+        // text is still what the row previews and the node outputs.
+        const leet = scriptPath || spaced ? null : magicLeetReading(text, inputText);
+        const analysis = spaced || leet || text;
+        const wordSpaces = scriptPath ? profile.spaces
+            : (spaced || leet ? (analysis.match(/\s/g) || []).length : spaces);
         const tokens = scriptPath ? (analysis.match(MAGIC_UNICODE_WORD) || []) : (analysis.match(MAGIC_WORD) || []);
         const techWords = scriptPath ? 0 : tokens.filter(word => MAGIC_TECH_WORDS.has(word.toLowerCase())).length;
         if (techWords >= 3 || (techWords >= 2 && techWords / Math.max(1, tokens.length) >= 0.4)) {
             return {score: -999, notes: ["message, not data"]};
         }
         if (spaced) notes.push("hidden word breaks");
+        if (leet) notes.push("leetspeak");
         const knownWords = scriptPath ? 0 : tokens.filter(token => token.length >= 3 && magicKnownWord(token)).length;
         const knownRatio = scriptPath ? 0 : (tokens.length ? tokens.filter(token => magicKnownWord(token)).length / tokens.length : 0);
         // A short sentence can carry a name or a noun the built-in dictionary does not have
@@ -5441,7 +5578,7 @@
         const shortReading = !scriptPath && tokens.length >= 3 && tokens.length <= 8
             && shortWords >= 2 && shortWords / tokens.length >= 0.3 && wordSpaces >= tokens.length - 2;
         let scriptFinding = false;
-        const magicEvidence = {opName, text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
+        const magicEvidence = {opName, text: leet ? analysis : text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
 
         // The scorer's inputs, kept so a learned model can see the same evidence the hand-tuned
         // weights use. This is diagnostic data only; it never feeds back into the score here.
@@ -5497,7 +5634,7 @@
                 monogram: 0, bigram: 0, words: 0, longWords: 0, uppercase: false
             };
         } else {
-            const lower = text.toLowerCase();
+            const lower = analysis.toLowerCase();
             let bigramHits = 0;
             for (const bigram of MAGIC_BIGRAMS) {
                 let at = -1;
@@ -5508,16 +5645,21 @@
             // readable characters, an English letter mix, common letter pairs, real words, letters
             // grouped into words at all, and sentence shape.
             const readable = clamp(printable / total, 0, 1);
-            const monogram = monogramScore(text);
-            const bigramDensity = clamp(bigramHits / Math.max(6, letters) / 0.32, 0, 1);
+            const monogram = monogramScore(analysis);
+            const analysisLetters = leet ? (analysis.match(/[A-Za-z]/g) || []).length : letters;
+            const bigramDensity = clamp(bigramHits / Math.max(6, analysisLetters) / 0.32, 0, 1);
             const words = wordEvidenceScore(tokens);
-            const shape = wordShapeScore(tokens, wordSpaces, total);
+            const shapeTotal = leet ? Math.max(1, analysis.length) : total;
+            const shape = wordShapeScore(tokens, wordSpaces, shapeTotal);
+            // The normalised reading supplies the sentence shape when it is the one being read.
+            const scoringTrimmed = leet ? analysis.trim() : trimmed;
             const structure = clamp(
                 (tokens.length >= 2 ? 0.4 : 0) +
                 (tokens.length >= 2 && wordSpaces >= tokens.length - 1 ? 0.2 : 0) +
-                (/[.!?]/.test(trimmed) ? 0.2 : 0) +
-                (/^[A-Z][a-z]/.test(trimmed) || /[.!?]\s+[A-Z]/.test(trimmed) ? 0.2 : 0), 0, 1);
-            const digitPenalty = clamp(1 - (digits / Math.max(1, total)) * 1.8, 0, 1);
+                (/[.!?]/.test(scoringTrimmed) ? 0.2 : 0) +
+                (/^[A-Z][a-z]/.test(scoringTrimmed) || /[.!?]\s+[A-Z]/.test(scoringTrimmed) ? 0.2 : 0), 0, 1);
+            const analysisDigits = leet ? (analysis.match(/[0-9]/g) || []).length : digits;
+            const digitPenalty = clamp(1 - (analysisDigits / Math.max(1, leet ? analysis.length : total)) * 1.8, 0, 1);
 
             score = 100 * (
                 MAGIC_WEIGHTS.readable * readable +
@@ -5533,19 +5675,19 @@
             score += Math.min(longWords * 4, 10);
             // Shouting is evidence only when it is several words: one long run of capitals is a
             // cipher string, not a headline.
-            if (/^[A-Z ]{8,}$/.test(trimmed) && tokens.length >= 2) {
+            if (/^[A-Z ]{8,}$/.test(scoringTrimmed) && tokens.length >= 2) {
                 score += 3;
                 notes.push("uppercase text");
             }
             if (control > total * 0.1) score -= 60;
             if (printable / total < 0.75) score -= 120;
             // Random-looking bytes carry no message even when every character is printable.
-            const entropy = shannonEntropy(text.slice(0, 400));
+            const entropy = shannonEntropy((leet ? analysis : text).slice(0, 400));
             if (entropy > 4.5) score -= (entropy - 4.5) * 12;
             branchFeatures = {
                 readable, scriptCoherence: 0, shape, structure, entropy, digitPenalty,
                 monogram, bigram: bigramDensity, words, longWords,
-                uppercase: /^[A-Z ]{8,}$/.test(trimmed)
+                uppercase: /^[A-Z ]{8,}$/.test(scoringTrimmed)
             };
         }
         magicEvidence.scriptFinding = scriptFinding;
@@ -5672,7 +5814,7 @@
         // scramble. Five letters is the shortest answer the short-result cap now admits
         // (HELLO); anything shorter is an article-sized fragment.
         const singleReading = !scriptPath && tokens.length === 1 && knownWords === 1
-            && trimmed.length >= 5;
+            && (leet ? analysis.trim() : trimmed).length >= 5;
         const reads = structural || scriptFinding || shortReading || singleReading
             || (knownWords >= 2 && knownRatio >= 0.55);
         const features = {
@@ -5682,7 +5824,12 @@
             structural, codeish, documentMarkup, pemEnvelope, scriptFinding,
             expansion: inputText ? total / Math.max(1, inputText.length) : 1
         };
-        return {score, notes, knownWords, knownRatio, structural, scriptFinding, reads, features};
+        return {
+            score, notes, knownWords, knownRatio, structural, scriptFinding, reads, features,
+            // Leet results are scored on their letters-only reading; later caps must judge
+            // the same text, not the digits and symbols the row still previews.
+            scoringText: leet ? analysis : null
+        };
     }
 
     // ROT13 with another amount is a Caesar shift, and the amount is exactly the part its author
@@ -5899,7 +6046,8 @@
         ["MP3Stego Extract", ["mp3"]],
         ["StegX Extract", ["bmp", "png", "wav", "avi", "flv", "mp3"]],
         ["StegX (Delta-Sec) Extract", ["png"]],
-        ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]]
+        ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]],
+        ["OpenPuff Extract", ["png", "zip"]]
     ]);
     // Base58 and Base62 turn the whole input into one big integer, so their cost grows far
     // faster than the input. A 94 KB PNG spent the whole 120-second probe budget inside To
@@ -5965,6 +6113,18 @@
             return [];
         }
         const defaults = (meta.defaults || []).slice();
+        if (name === "OpenPuff Extract") {
+            // OpenPuff has no unkeyed path: Password A is required and its key list maps
+            // to Password A, B and C in order, with extra keys ignored.
+            const keys = magicKeyList(key);
+            const passwordA = keys[0] || "";
+            if (!keys.length || passwordA.length < 8 || passwordA.length > 32 || !/^[\x20-\x7e]+$/.test(passwordA)) return [];
+            const args = defaults.slice();
+            args[0] = passwordA;
+            args[1] = keys[1] || "";
+            args[2] = keys[2] || "";
+            return [{op: name, args, label: "OpenPuff Extract"}];
+        }
         const keyAt = magicKeyArgIndex(meta);
         const variants = [defaults];
         const add = args => {
@@ -7342,6 +7502,8 @@
             }
             if (scored.score <= -400 && !stego) continue;
             const {knownWords, structural, reads, scriptFinding} = scored;
+            const capText = scored.scoringText || text;
+            const capTokens = (capText.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length;
             // Notes are added to below when a prior applies; the cached copy must not collect
             // the same line again on the next paint.
             const notes = scored.notes.slice();
@@ -7366,10 +7528,10 @@
                 if (keyed || recovered) score += MAGIC_KEYED_PRIOR;
                 score = magicApplyCaps(score, {
                     opName: result.op,
-                    text,
+                    text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
-                    tokens: (text.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length,
+                    tokens: capTokens,
                     structural,
                     scriptFinding
                 });
@@ -7398,10 +7560,10 @@
             if (familyPrior) {
                 const adjusted = magicApplyCaps(score + familyPrior, {
                     opName: result.op,
-                    text,
+                    text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
-                    tokens: (text.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length,
+                    tokens: capTokens,
                     structural,
                     scriptFinding
                 });
@@ -7443,10 +7605,10 @@
             if (modelDelta) {
                 const adjusted = magicApplyCaps(score + modelDelta, {
                     opName: result.op,
-                    text,
+                    text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
-                    tokens: (text.match(scriptFinding ? MAGIC_UNICODE_WORD : MAGIC_WORD) || []).length,
+                    tokens: capTokens,
                     structural,
                     scriptFinding
                 });
@@ -8148,6 +8310,7 @@
         scriptShapeScore,
         wordShapeScore,
         magicSpacedRun,
+        magicLeetReading,
         magicKnownWord,
         wordEvidenceScore,
         magicOpClass,

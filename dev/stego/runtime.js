@@ -919,25 +919,55 @@ var CF_STEGO = (function () {
         return -1;
     }
 
-    async function inflateRaw(bytes) {
+    async function inflateRaw(bytes, maxSize, name) {
         if (typeof DecompressionStream !== "function") {
             fail("This browser cannot decompress the ZIP's DEFLATE entries (DecompressionStream is missing).");
         }
+        var label = name ? " \"" + name + "\"" : "";
+        var reader;
         try {
-            var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-            return new Uint8Array(await new Response(stream).arrayBuffer());
+            reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
         } catch (err) {
-            fail("Could not decompress a ZIP entry: " + (err && err.message ? err.message : err));
+            fail("Could not decompress ZIP entry" + label + ": " + (err && err.message ? err.message : err));
         }
+        var chunks = [];
+        var total = 0;
+        var limitError = null;
+        try {
+            for (;;) {
+                var part = await reader.read();
+                if (part.done) break;
+                var chunk = part.value instanceof Uint8Array ? part.value : new Uint8Array(part.value);
+                total += chunk.length;
+                if (maxSize && total > maxSize) {
+                    limitError = new Error("The ZIP entry" + label + " inflates past the " + maxSize + " byte limit.");
+                    try { await reader.cancel(); } catch (cancelErr) { /* stream already closed */ }
+                    throw limitError;
+                }
+                chunks.push(chunk);
+            }
+        } catch (err) {
+            if (err === limitError) throw err;
+            fail("Could not decompress ZIP entry" + label + ": " + (err && err.message ? err.message : err));
+        }
+        var out = new Uint8Array(total);
+        var at = 0;
+        for (var i = 0; i < chunks.length; i++) {
+            out.set(chunks[i], at);
+            at += chunks[i].length;
+        }
+        return out;
     }
 
-    async function readZipEntries(bytes) {
+    async function readZipEntries(bytes, options) {
+        var strict = Boolean(options && options.strict);
+        var maxEntrySize = options && typeof options.maxEntrySize === "number" && options.maxEntrySize > 0 ? options.maxEntrySize : 0;
         var end = zipEnd(bytes);
         if (end < 0) fail("The input starts like a ZIP but has no end-of-central-directory record.");
         var count = zipU16(bytes, end + 10);
         var directory = zipU32(bytes, end + 16);
         if (count === 0xffff || directory === 0xffffffff) {
-            fail("ZIP64 archives are not supported; use a normal ZIP of the images.");
+            fail("ZIP64 archives are not supported; use a normal ZIP archive.");
         }
         if (directory + 4 > bytes.length) fail("The ZIP central directory is outside the file.");
         var entries = [];
@@ -958,22 +988,29 @@ var CF_STEGO = (function () {
             if (nameStart + nameLength > bytes.length) fail("A ZIP entry name is outside the file.");
             var name = utf8Decode(bytes.subarray(nameStart, nameStart + nameLength));
             at = nameStart + nameLength + extraLength + commentLength;
-            if (flags & 1) fail("The ZIP entry \"" + name + "\" is encrypted; StegoShare does not encrypt its images.");
+            if (flags & 1) fail("The ZIP entry \"" + name + "\" is encrypted.");
             if (name.charAt(name.length - 1) === "/") continue;
             if (localOffset + 30 > bytes.length || zipU32(bytes, localOffset) !== 0x04034b50) {
                 fail("The ZIP entry \"" + name + "\" has a damaged local header.");
+            }
+            if (maxEntrySize && (compressedSize > maxEntrySize || uncompressedSize > maxEntrySize)) {
+                fail("The ZIP entry \"" + name + "\" is larger than the " + maxEntrySize + " byte limit.");
             }
             var dataStart = localOffset + 30 + zipU16(bytes, localOffset + 26) + zipU16(bytes, localOffset + 28);
             if (dataStart + compressedSize > bytes.length) fail("The ZIP entry \"" + name + "\" runs past the end of the file.");
             var compressed = bytes.subarray(dataStart, dataStart + compressedSize);
             var data;
             if (method === 0) data = compressed;
-            else if (method === 8) data = await inflateRaw(compressed);
+            else if (method === 8) data = await inflateRaw(compressed, maxEntrySize, name);
+            else if (strict) fail("The ZIP entry \"" + name + "\" uses unsupported compression method " + method + ".");
             else continue; // an archiver may use an algorithm we cannot read; skip it
             if (uncompressedSize && data.length !== uncompressedSize) {
                 fail("The ZIP entry \"" + name + "\" shrank to " + data.length + " bytes, not the recorded " + uncompressedSize + ".");
             }
             if (data.length > MAX_OUTPUT) fail("The ZIP entry \"" + name + "\" is larger than this page will decode.");
+            if (maxEntrySize && data.length > maxEntrySize) {
+                fail("The ZIP entry \"" + name + "\" is larger than the " + maxEntrySize + " byte limit.");
+            }
             entries.push({name: name, data: data});
         }
         return entries;
@@ -12398,6 +12435,10 @@ var CF_STEGO = (function () {
 
     return {
         toBytes: toBytes,
+        toNamedFile: toNamedFile,
+        isPngInput: isPng,
+        isZipInput: isZipInput,
+        readZipEntries: readZipEntries,
         extractStegX: stegxExtract,
         stegxReadSignature: stegxReadSignature,
         stegxMetadataPayload: stegxMetadataPayload,

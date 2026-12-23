@@ -62,14 +62,29 @@ Blowfish reference tables
   Constants from Bruce Schneier's public-domain Blowfish reference
   implementation, in dev/stego/blowfish-tables.js.
 
+libObfuscate 2.00 / tweqx libObfuscate
+  The vendored C sources under dev/stego/openpuff-libobfuscate/ and the generated
+  WebAssembly module and wrapper in dev/stego/openpuff-crypto.js come from
+  tweqx/libObfuscate at commit 4fe7c5a9c3e19606d05a1bed39ce01d06c27eade
+  (https://github.com/tweqx/libObfuscate), a POSIX port of EmbeddedSW's
+  libObfuscate v2.00 (www.embeddedsw.net/libobfuscate.html). EmbeddedSW's
+  libObfuscate v2.00 is Copyright www.embeddedsw.net and released under the GNU
+  Lesser General Public License version 3.0; the tweqx port modifications are
+  Copyright 2023 tweqx and released under the GNU General Public License
+  version 3.0. See LICENSES/LGPL-3.0.txt,
+  dev/stego/openpuff-libobfuscate/LICENSE-EmbeddedSW.txt,
+  dev/stego/openpuff-libobfuscate/COPYING and
+  dev/stego/openpuff-libobfuscate/PORT-FIXES.md. The wasm32 shim and generated
+  wrapper are distributed under GPL-3.0-or-later with CipherFlow.
+
 Format references
 -----------------
 
 The steganography decoders under dev/stego are CipherFlow's own JavaScript
 implementations, written from the published formats and behaviour of the
-projects below. Their source files are not vendored in this repository; the
-projects are acknowledged here because their formats and documentation made
-the implementations possible.
+projects below. Their source files are not vendored in this repository (except
+for the bundled libObfuscate bridge listed above); the projects are acknowledged
+here because their formats and documentation made the implementations possible.
 
   OpenStego 0.8.6              GPL-2.0              Samir Vaidya
   JPHide / JPSeek 0.3, 0.51    GPL                  Allan Latham
@@ -91,6 +106,9 @@ the implementations possible.
   steghide 0.5.1 / 0.6.0       GPL-2.0-or-later     Stefan Hetzl
   HStego 0.6.1                 MIT                  Daniel Lerch
   Twofish                      LGPL-2.1             Brian Gladman; Bruce Schneier et al.
+  OpenPuff 4.00 / 4.01         proprietary          www.embeddedsw.net
+  libObfuscate 2.00            LGPL-3.0             www.embeddedsw.net
+  LibrePuff                    GPL-3.0              tweqx
 
 The StegCloak decoder follows KuroLabs' MIT-licensed StegCloak 1.1.1
 implementation and Rotem Dan's MIT-licensed LZUTF8 0.5.5 format. Both are

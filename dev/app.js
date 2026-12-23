@@ -43,6 +43,10 @@ const LEGACY_TITLES = {input: "Text input", file: "File input"};
 const INPUT_ENCODINGS = new Set(["utf8", "hex", "base64", "latin1"]);
 const normalizeInputEncoding = encoding =>
     typeof encoding === "string" && INPUT_ENCODINGS.has(encoding) ? encoding : "utf8";
+// OpenPuff Extract uses ordered carrier rows instead of a normal input row.
+const OPENPUFF_OP = "OpenPuff Extract";
+const OPENPUFF_MAX_ROWS = 16;
+const OPENPUFF_MAX_CARRIER_BYTES = 256 * 1024 * 1024;
 
 const CAT_COLORS = {
     "Data format": "#159b89",
@@ -570,8 +574,11 @@ function remapFunctionInstancePorts(fnId, isInput, index) {
 // The ports a node takes wires on.
 function nodeInPorts(node, lookup) {
     switch (node.type) {
-        case "op":
-            return ["main", ...(OPS[node.op]?.args || []).map((a, i) => argTypeWirable(a.type) ? "arg:" + i : null).filter(Boolean)];
+        case "op": {
+            const argPorts = (OPS[node.op]?.args || []).map((a, i) => argTypeWirable(a.type) ? "arg:" + i : null).filter(Boolean);
+            if (node.op === OPENPUFF_OP) return [...openpuffRows(node).map(openpuffPort), ...argPorts];
+            return ["main", ...argPorts];
+        }
         case "join":
             return Array.from({length: node.joinCount || 0}, (_, i) => "join:" + i);
         case "diff":
@@ -822,6 +829,107 @@ function normalizeFilePreviews(value) {
     return out.length ? out : undefined;
 }
 
+/* ---------------------------------------------------------------- OpenPuff rows
+ * Carrier rows keep stable integer ids (ports are `cp:<id>`), so reordering moves the
+ * row, its attachment and its wire together without rewriting any edge.
+ */
+function newOpenPuffRow(node) {
+    let maxId = 0;
+    for (const row of Array.isArray(node?.openpuffRows) ? node.openpuffRows : []) {
+        const id = Number(row?.id);
+        if (Number.isInteger(id) && id > maxId) maxId = id;
+    }
+    return {id: maxId + 1, fileName: "", fileSize: 0, fileMime: "", fileData: "", fileAttached: false};
+}
+function openpuffPort(row) {
+    return "cp:" + row.id;
+}
+// Read rows from a saved graph or paste. Valid unique positive ids stay; missing,
+// duplicate or invalid ids get fresh unused numbers so saved edges still connect.
+function sanitizeOpenPuffRows(raw) {
+    const items = (Array.isArray(raw) ? raw : [])
+        .filter(item => item && typeof item === "object" && !Array.isArray(item))
+        .slice(0, OPENPUFF_MAX_ROWS);
+    const reserved = new Set();
+    for (const item of items) {
+        const id = Number(item.id);
+        if (Number.isInteger(id) && id > 0 && !reserved.has(id)) reserved.add(id);
+    }
+    const used = new Set();
+    let next = 1;
+    const out = [];
+    for (const item of items) {
+        let id = Number(item.id);
+        if (!Number.isInteger(id) || id <= 0 || used.has(id)) {
+            while (used.has(next) || reserved.has(next)) next++;
+            id = next++;
+            reserved.add(id);
+        }
+        used.add(id);
+        const fileData = typeof item.fileData === "string" ? item.fileData : "";
+        const size = Number(item.fileSize);
+        out.push({
+            id,
+            fileName: typeof item.fileName === "string" ? item.fileName : "",
+            fileSize: Number.isFinite(size) && size > 0 ? Math.floor(size) : 0,
+            fileMime: typeof item.fileMime === "string" ? item.fileMime : "",
+            fileData,
+            fileAttached: Boolean(item.fileAttached) || fileData !== ""
+        });
+    }
+    if (!out.length) out.push({id: 1, fileName: "", fileSize: 0, fileMime: "", fileData: "", fileAttached: false});
+    return out;
+}
+function openpuffRows(node) {
+    if (!Array.isArray(node.openpuffRows) || !node.openpuffRows.length) {
+        node.openpuffRows = sanitizeOpenPuffRows([]);
+    } else if (node.openpuffRows.length > OPENPUFF_MAX_ROWS) {
+        node.openpuffRows = node.openpuffRows.slice(0, OPENPUFF_MAX_ROWS);
+    }
+    return node.openpuffRows;
+}
+// Build the internal CFOP envelope consumed by CF_OPENPUFF.extractInput. Keep in sync
+// with unpackCarriers in dev/stego/openpuff.js: magic "CFOP", u16LE version 1, u16LE
+// count, u32LE reserved 0, then each u32LE length + carrier bytes in row order.
+function packOpenPuffCarriers(carriers) {
+    if (!Array.isArray(carriers)) throw new Error("OpenPuff: carriers must be an ordered array.");
+    const count = carriers.length;
+    if (count < 1) throw new Error("OpenPuff: no carriers were supplied.");
+    if (count > OPENPUFF_MAX_ROWS) throw new Error(`OpenPuff: too many carriers (${count}); the limit is ${OPENPUFF_MAX_ROWS}.`);
+    const parts = [];
+    let total = 12;
+    for (let i = 0; i < count; i++) {
+        const value = carriers[i];
+        let bytes;
+        if (value instanceof Uint8Array) bytes = value;
+        else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
+        else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        else throw new Error(`OpenPuff: Carrier ${i + 1} must be a binary PNG or ZIP stream.`);
+        if (bytes.length > OPENPUFF_MAX_CARRIER_BYTES) throw new Error(`OpenPuff: Carrier ${i + 1} is larger than 256 MB.`);
+        parts.push(bytes);
+        total += 4 + bytes.length;
+    }
+    let out;
+    try {
+        out = new Uint8Array(total);
+    } catch (err) {
+        throw new Error("OpenPuff: CFOP carrier envelope is too large to build.");
+    }
+    out[0] = 0x43; out[1] = 0x46; out[2] = 0x4f; out[3] = 0x50;
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    view.setUint16(4, 1, true);
+    view.setUint16(6, count, true);
+    view.setUint32(8, 0, true);
+    let at = 12;
+    for (let i = 0; i < count; i++) {
+        view.setUint32(at, parts[i].length, true);
+        at += 4;
+        out.set(parts[i], at);
+        at += parts[i].length;
+    }
+    return out;
+}
+
 function makeNode(type, opts = {}) {
     const node = {
         id: opts.id ?? nodeSeq++,
@@ -852,6 +960,7 @@ function makeNode(type, opts = {}) {
         node.inputFileMime = opts.inputFileMime || "";
         // A zero-byte file is still an attachment; keep that fact separately from its bytes.
         node.inputFileAttached = Boolean(node.inputFileData) || Boolean(opts.inputFileAttached);
+        if (node.op === OPENPUFF_OP) node.openpuffRows = sanitizeOpenPuffRows(opts.openpuffRows);
     } else if (type === "input") {
         node.text = opts.text ?? "Hello, World!";
         node.encoding = normalizeInputEncoding(opts.encoding);
@@ -1070,6 +1179,14 @@ function cleanNodeForSave(n) {
         inputFileSize: n.type === "op" ? n.inputFileSize : undefined,
         inputFileMime: n.type === "op" ? n.inputFileMime : undefined,
         inputFileAttached: n.type === "op" && n.inputFileAttached ? true : undefined,
+        openpuffRows: n.type === "op" && n.op === OPENPUFF_OP ? openpuffRows(n).slice(0, OPENPUFF_MAX_ROWS).map(row => ({
+            id: row.id,
+            fileName: row.fileName,
+            fileSize: row.fileSize,
+            fileMime: row.fileMime,
+            fileData: row.fileData,
+            fileAttached: Boolean(row.fileAttached)
+        })) : undefined,
         fileName: n.fileName,
         fileSize: n.fileSize,
         fileData: n.fileData,
@@ -1209,6 +1326,7 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
             inputFileSize: raw.inputFileSize,
             inputFileMime: raw.inputFileMime,
             inputFileAttached: raw.inputFileAttached,
+            openpuffRows: raw.openpuffRows,
             fileName: raw.fileName,
             fileSize: raw.fileSize,
             fileData: raw.fileData,
@@ -1364,7 +1482,15 @@ function saveLocalNow() {
             payload.nodes = payload.nodes.map(n => {
                 if (n.type === "file") return {...n, fileData: "", fileAttached: false};
                 if (n.type === "spectrogram" && n.specFileAttached) return {...n, specFileData: "", specFileAttached: false};
-                if (n.type === "op" && n.inputFileAttached) return {...n, inputFileData: "", inputFileAttached: false};
+                if (n.type === "op" && (n.inputFileAttached || Array.isArray(n.openpuffRows))) {
+                    return {
+                        ...n,
+                        ...(n.inputFileAttached ? {inputFileData: "", inputFileAttached: false} : {}),
+                        ...(Array.isArray(n.openpuffRows)
+                            ? {openpuffRows: n.openpuffRows.map(row => ({...row, fileData: "", fileAttached: false}))}
+                            : {})
+                    };
+                }
                 return n;
             });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -2499,8 +2625,12 @@ function buildNode(node) {
         // Only the ports are drawn, so the wires stay anchored to the node.
         el.appendChild(collapsedPorts(node));
     } else if (node.type === "op") {
-        body.appendChild(mainInputRow(node));
-        body.appendChild(opInputControl(node));
+        if (node.op === OPENPUFF_OP) {
+            body.appendChild(buildOpenPuffNode(node));
+        } else {
+            body.appendChild(mainInputRow(node));
+            body.appendChild(opInputControl(node));
+        }
         body.appendChild(renderArgs(node));
         body.appendChild(buildPreview(node));
         body.appendChild(buildError(node));
@@ -2623,7 +2753,11 @@ function collapsedPorts(node) {
     wrap.className = "collapsed-ports";
     const ports = [];
     if (node.type === "op") {
-        ports.push({name: "main", label: "In"});
+        if (node.op === OPENPUFF_OP) {
+            openpuffRows(node).forEach((row, i) => ports.push({name: openpuffPort(row), label: "Carrier " + (i + 1)}));
+        } else {
+            ports.push({name: "main", label: "In"});
+        }
         (OPS[node.op]?.args || []).forEach((arg, i) => {
             if (!argTypeWirable(arg.type)) return;
             if (!edgeInto(node.id, "arg:" + i)) return;
@@ -3132,6 +3266,185 @@ async function readFileToOpInput(node, file) {
         renderAllNodes();
         onGraphEdited(true);
         toast(`Input file: ${file.name}`);
+    } catch (err) {
+        toast("Could not read that file: " + err.message, "error");
+    }
+}
+
+// An OpenPuff node replaces the normal input row with ordered carrier rows. Each row
+// has a stable wire port, an optional attached PNG/ZIP, a picker and a drag handle.
+function buildOpenPuffNode(node) {
+    const rows = openpuffRows(node);
+    const wrap = document.createElement("div");
+    wrap.className = "openpuff-node";
+    wrap.appendChild(fnNote("WIP — OpenPuff Extract is a work in progress."));
+    const list = document.createElement("div");
+    list.className = "openpuff-list";
+    rows.forEach((row, index) => list.appendChild(buildOpenPuffRow(node, row, index, rows.length)));
+    const hint = document.createElement("div");
+    hint.className = "openpuff-hint";
+    hint.title = "PNG or ZIP · 16 rows max · 256 MB per PNG carrier";
+    hint.textContent = "PNG or ZIP · 16 rows max · 256 MB per PNG carrier";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "join-add openpuff-add";
+    add.dataset.action = "openpuff-add-row";
+    add.dataset.node = String(node.id);
+    const full = rows.length >= OPENPUFF_MAX_ROWS;
+    add.disabled = full;
+    add.title = full ? "OpenPuff supports up to 16 carrier rows." : "Add another carrier row";
+    add.innerHTML = `${iconFill("plus")}<span>Add input</span>`;
+    wrap.append(list, hint, add);
+    return wrap;
+}
+
+function buildOpenPuffRow(node, row, index, rowCount) {
+    const port = openpuffPort(row);
+    const edge = edgeInto(node.id, port);
+    const src = edge ? edgeSource(edge) : null;
+    const rowEl = document.createElement("div");
+    rowEl.className = "openpuff-row" + (edge ? " wired" : "");
+    rowEl.dataset.openpuffRow = String(row.id);
+    rowEl.dataset.rowId = String(row.id);
+    const attachChip = row.fileAttached
+        ? `<span class="openpuff-file" title="${esc(row.fileName || "Attached file")}"><span class="openpuff-file-icon">${iconFill("file")}</span><span class="openpuff-file-name">${esc(row.fileName || "Attached file")}</span><span class="bytes">${formatBytes(row.fileSize || 0)}</span></span>`
+        : `<span class="openpuff-file-hint">PNG or ZIP</span>`;
+    rowEl.innerHTML = `
+        <button type="button" class="openpuff-drag" title="Drag to reorder Carrier ${index + 1}" aria-label="Drag to reorder Carrier ${index + 1}">⋮⋮</button>
+        <span class="openpuff-label">Carrier ${index + 1}</span>
+        <span class="port in${edge ? " connected" : ""}" data-port="${esc(port)}" title="${edge ? `Carrier ${index + 1} is wired; the wire overrides the attachment` : `Wire a PNG or ZIP into Carrier ${index + 1}`}"></span>
+        <span class="openpuff-wire">${edge ? chipHtml(src, edge) : ""}</span>
+        <div class="openpuff-attach${edge ? " overridden" : ""}">
+            ${attachChip}
+            ${edge ? `<span class="openpuff-wire-used" title="The wire into Carrier ${index + 1} overrides the attached file; the attachment stays saved.">wire used</span>` : ""}
+            <button type="button" class="openpuff-pick" title="Choose a PNG or ZIP for Carrier ${index + 1}">${iconFill("folder")}<span>${row.fileAttached ? "Replace" : "Choose"}</span></button>
+            <input type="file" hidden accept=".png,.zip,image/png,application/zip">
+        </div>
+        ${rowCount > 1 ? `<button type="button" class="openpuff-remove" data-action="openpuff-remove-row" data-node="${node.id}" data-row="${row.id}" title="Remove Carrier ${index + 1}" aria-label="Remove Carrier ${index + 1}">${iconFill("x")}</button>` : ""}
+    `;
+    bindInputPort($(".port.in", rowEl), node.id, port);
+    const pick = $(".openpuff-pick", rowEl);
+    const fileInput = $("input[type=file]", rowEl);
+    pick.addEventListener("click", ev => {
+        ev.stopPropagation();
+        fileInput.click();
+    });
+    fileInput.addEventListener("change", () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (file) readFileToOpenPuffRow(node, row.id, file);
+    });
+    const handle = $(".openpuff-drag", rowEl);
+    handle.addEventListener("click", ev => ev.stopPropagation());
+    handle.addEventListener("pointerdown", ev => startOpenPuffRowDrag(node, rowEl, row.id, ev));
+    return rowEl;
+}
+
+// Reorder one carrier row by dragging its handle. The row identity, attachment and
+// wire stay together because the splice only moves the row object in the array.
+function startOpenPuffRowDrag(node, rowEl, rowId, ev) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const list = rowEl.closest(".openpuff-list");
+    if (!list || openpuffRows(node).length < 2) return;
+    let drop = null;
+    const clearMarks = () => {
+        for (const el of $$(".openpuff-row.drop-before, .openpuff-row.drop-after", list)) {
+            el.classList.remove("drop-before", "drop-after");
+        }
+    };
+    const cleanup = () => {
+        clearMarks();
+        rowEl.classList.remove("dragging");
+        list.classList.remove("reordering");
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", cleanup);
+        document.removeEventListener("keydown", onKey);
+        window.removeEventListener("blur", cleanup);
+    };
+    const onMove = e => {
+        clearMarks();
+        drop = null;
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        const over = under?.closest?.(".openpuff-row");
+        if (!over || over === rowEl || !list.contains(over)) return;
+        const targetId = Number(over.dataset.openpuffRow);
+        if (!Number.isInteger(targetId)) return;
+        const rect = over.getBoundingClientRect();
+        const before = e.clientY < rect.top + rect.height / 2;
+        over.classList.add(before ? "drop-before" : "drop-after");
+        drop = {targetId, before};
+    };
+    const onUp = () => {
+        const chosen = drop;
+        cleanup();
+        if (!chosen) return;
+        const rows = openpuffRows(node);
+        const from = rows.findIndex(row => row.id === rowId);
+        if (from < 0) return;
+        const moved = rows[from];
+        const without = rows.slice();
+        without.splice(from, 1);
+        const target = without.findIndex(row => row.id === chosen.targetId);
+        if (target < 0) return;
+        without.splice(chosen.before ? target : target + 1, 0, moved);
+        node.openpuffRows = without;
+        node._sig = "";
+        renderAllNodes();
+        onGraphEdited();
+    };
+    const onKey = e => {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            cleanup();
+        }
+    };
+    rowEl.classList.add("dragging");
+    list.classList.add("reordering");
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", cleanup);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", cleanup);
+}
+
+async function openpuffFileLooksLikePng(file) {
+    if (file.type === "image/png") return true;
+    if (/\.png$/i.test(file.name || "")) return true;
+    try {
+        const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+        return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 &&
+            head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+    } catch {
+        return false;
+    }
+}
+
+async function readFileToOpenPuffRow(node, rowId, file) {
+    try {
+        const rows = openpuffRows(node);
+        const index = rows.findIndex(row => row.id === rowId);
+        if (index < 0) return;
+        if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikePng(file)) {
+            toast(`OpenPuff: Carrier ${index + 1} PNG is larger than 256 MB.`, "error");
+            return;
+        }
+        const buffer = await file.arrayBuffer();
+        const target = openpuffRows(node).find(row => row.id === rowId);
+        if (!target) return;
+        target.fileData = bytesToB64(new Uint8Array(buffer));
+        target.fileAttached = true;
+        target.fileName = file.name || "";
+        target.fileSize = file.size;
+        target.fileMime = file.type || "application/octet-stream";
+        node._sig = "";
+        node._error = "";
+        renderAllNodes();
+        onGraphEdited(true);
+        toast(`Carrier file: ${file.name}`);
     } catch (err) {
         toast("Could not read that file: " + err.message, "error");
     }
@@ -6794,6 +7107,21 @@ function normalizeArgForRecipe(arg, value) {
 
 function inputSignature(node, incoming, results, opts) {
     if (node.type === "op") {
+        if (node.op === OPENPUFF_OP) {
+            const rowSigs = openpuffRows(node).map(row => {
+                const port = openpuffPort(row);
+                const edge = incoming.get(node.id)?.get(port);
+                if (edge) {
+                    const s = sourceBytesForPort(incoming, node.id, port, results);
+                    return [row.id, ["wire", port, edge.id, edge.from, edge.fromPort || "out", s.sig]];
+                }
+                if (row.fileAttached) {
+                    return [row.id, ["file", row.fileName, row.fileSize, fnvBytes(b64ToBytes(row.fileData || ""))]];
+                }
+                return [row.id, "empty"];
+            });
+            return JSON.stringify(["openpuff-node", rowSigs]);
+        }
         const main = sourceBytesForPort(incoming, node.id, "main", results);
         const argSigs = [];
         for (const port of incoming.get(node.id)?.keys() || []) {
@@ -7381,21 +7709,66 @@ async function executeGraph(nodes, edges, opts = {}) {
                     reused++;
                     countIt = false;
                 } else if (!error) {
+                    const isOpenPuff = node.op === OPENPUFF_OP;
                     // A wired input wins; otherwise the text typed into the node is used.
-                    const inputBytes = main.bytes != null ? main.bytes : opInputBytes(node);
+                    const inputBytes = isOpenPuff ? new Uint8Array(0) : main.bytes != null ? main.bytes : opInputBytes(node);
                     // A bundle on any port — the main pipe or a wirable argument — turns the
                     // operation into one run per entry. Arguments that carry a single value
-                    // are broadcast, and two bundles are zipped by index.
+                    // are broadcast, and two bundles are zipped by index. OpenPuff carrier
+                    // rows are packed explicitly below, so it never uses list broadcasting.
                     const opArgs = OPS[node.op]?.args || [];
-                    const mainItems = isListValue(main.bytes) ? main.bytes.__items : null;
+                    const mainItems = isOpenPuff ? null : isListValue(main.bytes) ? main.bytes.__items : null;
                     const argLists = [];
-                    for (let i = 0; i < opArgs.length; i++) {
-                        const src = sourceBytesForPort(incoming, node.id, "arg:" + i, results);
-                        if (isListValue(src.bytes)) argLists.push({index: i, arg: opArgs[i], items: src.bytes.__items});
+                    if (!isOpenPuff) {
+                        for (let i = 0; i < opArgs.length; i++) {
+                            const src = sourceBytesForPort(incoming, node.id, "arg:" + i, results);
+                            if (isListValue(src.bytes)) argLists.push({index: i, arg: opArgs[i], items: src.bytes.__items});
+                        }
                     }
-                    const listMode = Boolean(mainItems) || argLists.length > 0;
+                    const listMode = isOpenPuff ? false : Boolean(mainItems) || argLists.length > 0;
                     const listCount = Math.max(mainItems ? mainItems.length : 0, ...argLists.map(a => a.items.length), 0);
-                    if (node.op === "Magic") {
+                    if (isOpenPuff) {
+                        const carriers = [];
+                        const rows = openpuffRows(node);
+                        for (let i = 0; i < rows.length; i++) {
+                            const row = rows[i];
+                            const port = openpuffPort(row);
+                            const label = "Carrier " + (i + 1);
+                            if (incoming.get(node.id)?.has(port)) {
+                                const src = sourceBytesForPort(incoming, node.id, port, results);
+                                if (src.error) throw new Error("Upstream error: " + src.error);
+                                if (src.bytes == null || isListValue(src.bytes)) {
+                                    throw new Error(`OpenPuff: ${label} must be a single PNG or ZIP stream.`);
+                                }
+                                carriers.push(src.bytes);
+                            } else {
+                                if (!row.fileAttached) throw new Error(`OpenPuff: ${label} has no file or wire.`);
+                                try {
+                                    carriers.push(b64ToBytes(row.fileData || ""));
+                                } catch (err) {
+                                    throw new Error(`OpenPuff: ${label} attachment data is invalid.`);
+                                }
+                            }
+                        }
+                        const cfop = packOpenPuffCarriers(carriers);
+                        if (shouldStop()) break;
+                        const response = await engine.bakeOp(node.op, resolved.values, cfop.buffer.slice(cfop.byteOffset, cfop.byteOffset + cfop.byteLength), {
+                            returnType: "ArrayBuffer",
+                            timeout: opts.timeout || 300000
+                        });
+                        if (shouldStop()) break;
+                        if (response?.error) throw new Error(response.error.displayStr || String(response.error));
+                        const files = await dishFiles(response?.dish);
+                        if (shouldStop()) break;
+                        node._magic = null;
+                        if (files) {
+                            node._files = files;
+                            out = files[preferredFileIndex(node, files)].bytes;
+                        } else {
+                            node._files = null;
+                            out = dishBytes(response?.dish) || normalizeEngineResult(response?.result, response?.type);
+                        }
+                    } else if (node.op === "Magic") {
                         const sourceNode = main.source == null ? null : nodeByIdIn(nodes, main.source);
                         const magic = await runMagicNode(node, inputBytes, resolved.values, {
                             fileInput: Boolean(node.inputFileAttached) || sourceNode?.type === "file",
@@ -8674,7 +9047,10 @@ function graphHadInput() {
             try { return inputNodeBytes(node).length > 0; } catch { return false; }
         }
         if (node.type === "file") return Boolean(node.fileData);
-        if (node.type === "op") return Boolean(node.inputFileAttached) || String(node.inputText || "").length > 0;
+        if (node.type === "op") {
+            if (node.op === OPENPUFF_OP) return openpuffRows(node).some(row => row.fileAttached && Boolean(row.fileData));
+            return Boolean(node.inputFileAttached) || String(node.inputText || "").length > 0;
+        }
         return false;
     });
 }
@@ -11112,6 +11488,16 @@ function shareableGraph() {
         if (!node || typeof node !== "object") return;
         if (node.fileAttached || node.fileData) { node.fileData = ""; node.fileAttached = false; stripped++; }
         if (node.specFileAttached || node.specFileData) { node.specFileData = ""; node.specFileAttached = false; stripped++; }
+        if (Array.isArray(node.openpuffRows)) {
+            for (const row of node.openpuffRows) {
+                if (!row || typeof row !== "object") continue;
+                if (row.fileAttached || row.fileData) {
+                    row.fileData = "";
+                    row.fileAttached = false;
+                    stripped++;
+                }
+            }
+        }
         if (Array.isArray(node.ports)) {
             for (const port of node.ports) {
                 if (port && typeof port === "object" && port.sampleFileData) {
@@ -16392,6 +16778,35 @@ function onNodeActionClick(ev) {
         if (node && node.joinCount > 1) {
             node.joinCount--;
             state.edges = state.edges.filter(e => !(e.to === node.id && e.toPort === "join:" + node.joinCount));
+            node._sig = "";
+            renderAllNodes();
+            onGraphEdited();
+        }
+    } else if (action === "openpuff-add-row") {
+        ev.stopPropagation();
+        if (node && node.op === OPENPUFF_OP) {
+            const rows = openpuffRows(node);
+            if (rows.length >= OPENPUFF_MAX_ROWS) {
+                toast("OpenPuff supports up to 16 carrier rows.", "error");
+                return;
+            }
+            rows.push(newOpenPuffRow(node));
+            node._sig = "";
+            renderAllNodes();
+            onGraphEdited();
+        }
+    } else if (action === "openpuff-remove-row") {
+        ev.stopPropagation();
+        if (node && node.op === OPENPUFF_OP) {
+            const rows = openpuffRows(node);
+            if (rows.length <= 1) return;
+            const rowId = Number(btn.dataset.row);
+            if (!Number.isInteger(rowId)) return;
+            const index = rows.findIndex(row => row.id === rowId);
+            if (index < 0) return;
+            const port = "cp:" + rowId;
+            state.edges = state.edges.filter(e => !(e.to === node.id && e.toPort === port));
+            rows.splice(index, 1);
             node._sig = "";
             renderAllNodes();
             onGraphEdited();

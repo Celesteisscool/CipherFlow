@@ -13,7 +13,7 @@ import {ops} from "./ops.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "gifshuffle-tables.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "outguess-rebirth.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "gifshuffle-tables.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "openpuff-crypto.js", "openpuff.js", "outguess-rebirth.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
 
 export function allOps() {
     return ops;
@@ -35,6 +35,8 @@ export function renderModule(options = {}) {
     const internals = options.exposeInternals ? `
 // Self-test hook: never present unless dev/stego/selftest.mjs asks for it.
 self.CipherFlowStegoTest = {
+    openpuffCrypto: CF_OPENPUFF_CRYPTO,
+    openpuff: CF_OPENPUFF,
     hstego: CF_HSTEGO,
     stegxDelta: CF_STEGX,
     ogr: CF_OGR,

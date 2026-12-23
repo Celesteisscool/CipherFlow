@@ -1829,6 +1829,117 @@ select.control { padding-right: 4px; }
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 13%, transparent);
 }
+/* OpenPuff carrier rows: ordered PNG/ZIP inputs with stable wire ports and a drag handle. */
+.openpuff-node { display: flex; flex-direction: column; gap: 5px; margin-bottom: 2px; }
+.openpuff-list { display: flex; flex-direction: column; gap: 4px; }
+.openpuff-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "drag label wire remove"
+        "drag attach attach remove";
+    align-items: center;
+    gap: 3px 5px;
+    padding: 4px 5px 5px 6px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel-2);
+    min-width: 0;
+}
+.openpuff-row.wired { border-color: color-mix(in srgb, var(--node-accent) 45%, var(--line)); }
+.openpuff-drag {
+    grid-area: drag;
+    align-self: stretch;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 5px;
+    color: var(--faint);
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: -2px;
+    cursor: grab;
+    touch-action: none;
+}
+.openpuff-drag:hover { color: var(--ink); background: var(--line); }
+.openpuff-drag:active { cursor: grabbing; }
+.openpuff-row.dragging { opacity: .48; }
+.openpuff-row.drop-before { box-shadow: 0 -2px 0 0 var(--node-accent); }
+.openpuff-row.drop-after { box-shadow: 0 2px 0 0 var(--node-accent); }
+.openpuff-label { grid-area: label; font-size: 9.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.openpuff-wire { grid-area: wire; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; }
+.openpuff-wire .chip { min-width: 0; }
+.openpuff-attach { grid-area: attach; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.openpuff-attach.overridden .openpuff-file { opacity: .6; }
+.openpuff-file {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px 5px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 9px;
+}
+.openpuff-file-icon { display: inline-flex; flex: 0 0 auto; }
+.openpuff-file-icon svg { width: 11px; height: 11px; stroke: currentColor; }
+.openpuff-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.openpuff-file .bytes { flex: 0 0 auto; color: var(--faint); }
+.openpuff-file-hint { color: var(--faint); font-size: 9px; white-space: nowrap; }
+.openpuff-wire-used {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--node-accent);
+    background: color-mix(in srgb, var(--node-accent) 12%, transparent);
+    font-size: 8px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .03em;
+    white-space: nowrap;
+}
+.openpuff-pick {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 21px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 8.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.openpuff-pick:hover { border-color: var(--line-strong); color: var(--ink); }
+.openpuff-pick svg { width: 10px; height: 10px; stroke: currentColor; }
+.openpuff-remove {
+    grid-area: remove;
+    align-self: start;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    color: var(--faint);
+}
+.openpuff-remove svg { width: 10px; height: 10px; stroke: currentColor; }
+.openpuff-remove:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.openpuff-hint { color: var(--faint); font-size: 8.5px; line-height: 1.35; }
+.openpuff-add { margin-top: 2px; }
+.openpuff-add:disabled { opacity: .45; cursor: not-allowed; }
+.openpuff-add:disabled:hover { color: var(--muted); border-color: var(--line-strong); background: transparent; }
 /* Magic's Key argument is a list: one field per key, each with the same small X used for
  * join rows. A second key is what turns the keyed part of a sweep into one run per key. */
 .magic-key-list {

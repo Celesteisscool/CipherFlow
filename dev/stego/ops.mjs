@@ -514,5 +514,30 @@ export const ops = [
         run: async function (input, args) {
             return CF_STEGO.extractMobiStego(input, args[0] == null ? "" : args[0]);
         }
+    },
+    {
+        name: "OpenPuff Extract",
+        group: "Steganography",
+        description: "Extracts a file hidden by OpenPuff 4.01 or 4.00. Extraction only. The single input is an ordered chain of 8-bit non-interlaced RGB or RGBA PNG carriers, or one normal ZIP whose PNG entries are used in archive order (folders and non-PNG entries are skipped; a ZIP with no PNG entries fails). The node editor sends carrier rows in a CFOP envelope, with PNG and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per carrier PNG and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error. Use the original PNG carriers that OpenPuff wrote; re-saving or recompressing them can change the carrier bits.",
+        args: [
+            {name: "Password A", type: "string", value: ""},
+            {name: "Password B", type: "string", value: ""},
+            {name: "Password C", type: "string", value: ""},
+            {name: "Bit selection", type: "option", value: ["Minimum", "Very Low", "Low", "Medium", "High", "Very High", "Maximum"], defaultIndex: 3},
+            {name: "Version", type: "option", value: ["Auto", "4.01", "4.00"], defaultIndex: 0},
+            {name: "Mode", type: "option", value: ["Auto", "Data only", "Decoy only"], defaultIndex: 0}
+        ],
+        inputType: "ArrayBuffer",
+        outputType: "List<File>",
+        run: async function (input, args) {
+            return CF_OPENPUFF.extractInput(input, {
+                passwordA: args[0] == null ? "" : args[0],
+                passwordB: args[1] == null ? "" : args[1],
+                passwordC: args[2] == null ? "" : args[2],
+                bitLevel: args[3] == null ? "Medium" : args[3],
+                version: args[4] == null ? "Auto" : args[4],
+                mode: args[5] == null ? "Auto" : args[5]
+            });
+        }
     }
 ];

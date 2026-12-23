@@ -18016,10 +18016,18 @@ var CF_OPENPUFF_CRYPTO = (function () {
 /* CipherFlow OpenPuff extraction runtime ----------------------------------------
  * Import-free plain script, concatenated into the generated CipherFlowStego worker
  * module after openpuff-crypto.js. It reconstructs the 4.01 and 4.00 carrier rules
- * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3):
+ * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3,
+ * and .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule):
  *
- *   - 8-bit non-interlaced RGB/RGBA PNG carriers only; alpha is ignored; walk rows,
- *     pixels, channels R,G,B, select samples with 8 <= v <= 247 and read v & 1;
+ *   - PNG and MP4/M4A carriers use a shared decoded-carrier interface: label, kind,
+ *     selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
+ *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
+ *     with 8 <= v <= 247 and read v & 1;
+ *   - MP4/M4A is a direct bounds-checked ISO BMFF walk. Every recognized leaf box
+ *     selected 24 bits from bytes 1..3 of its first FullBox word; then each selected
+ *     non-last chunk (chunks sorted by carrier offset) contributes the 8 bits of the
+ *     one inserted gap byte at chunk.offset + chunk.size. Sample payload bytes are
+ *     never selected or copied. co64, iloc and stz2 are rejected unsupported;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -18130,7 +18138,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, MP4 or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -18427,17 +18435,295 @@ var CF_OPENPUFF = (function () {
         return {width: ihdr.width, height: ihdr.height, bpp: ihdr.bpp, stride: ihdr.stride, pixels: pixels};
     }
 
-    function countSelected(png) {
-        var count = 0;
+    function makePngCarrier(label, png) {
         var pixels = png.pixels;
         var bpp = png.bpp;
-        for (var i = 0; i < pixels.length; i += bpp) {
-            for (var ch = 0; ch < 3; ch++) {
-                var v = pixels[i + ch];
-                if (v >= 8 && v <= 247) count++;
+        return {
+            label: label,
+            kind: "png",
+            width: png.width,
+            height: png.height,
+            bpp: bpp,
+            stride: png.stride,
+            pixels: pixels,
+            forEachSelectedBit: function (callback) {
+                var count = 0;
+                for (var i = 0; i < pixels.length; i += bpp) {
+                    for (var ch = 0; ch < 3; ch++) {
+                        var v = pixels[i + ch];
+                        if (v < 8 || v > 247) continue;
+                        if (callback) callback(v & 1);
+                        count++;
+                    }
+                }
+                return count;
+            }
+        };
+    }
+
+    function countCarrierBits(carrier) {
+        return carrier.forEachSelectedBit(null);
+    }
+
+    /* ------------------------------------------------------------ MP4 carrier decode
+     * Direct ISO BMFF walker (no library, canvas or copy of the file). The selected
+     * bit order and structural contract match recovered-mp4.md exactly.
+     */
+    var MP4_CONTAINERS = ["dinf", "edts", "mdia", "meco", "meta", "mfra", "minf", "moof", "moov", "mvex", "stbl", "tfad", "traf", "trak", "udta"];
+    var MP4_LEAVES = ["co64", "cprt", "ctts", "dref", "elst", "hdlr", "hmhd", "iinf", "iloc", "iods", "ipro", "mdhd", "mehd", "mere", "meta", "mfhd", "mfro", "mvhd", "padb", "pdin", "pitm", "sbgp", "sdtp", "sgpd", "sidx", "smhd", "stco", "stdp", "stsc", "stsd", "stsh", "stss", "stsz", "stts", "stz2", "subs", "tfma", "tfra", "trex", "tsel"];
+    var MP4_UNSUPPORTED = ["co64", "iloc", "stz2"];
+
+    function failMp4(label, detail) {
+        failFatal(label + ": " + detail);
+    }
+
+    function isMp4Input(bytes) {
+        if (!bytes || bytes.length < 8) return false;
+        if (bytes[4] !== 0x66 || bytes[5] !== 0x74 || bytes[6] !== 0x79 || bytes[7] !== 0x70) return false;
+        var size = readBE32(bytes, 0);
+        if (size === 0) return true;
+        if (size === 1) {
+            if (bytes.length < 16) return false;
+            var high = readBE32(bytes, 8);
+            var low = readBE32(bytes, 12);
+            return high === 0 && low >= 16;
+        }
+        return size >= 8;
+    }
+
+    function parseMp4Range(bytes, start, end, depth, currentTrack, ctx, label) {
+        if (depth > 32) failMp4(label, "MP4 box nesting is deeper than 32 levels.");
+        var o = start;
+        while (o < end) {
+            if (end - o < 8) failMp4(label, "truncated MP4 box header at offset " + o + ".");
+            var size = readBE32(bytes, o);
+            var type = String.fromCharCode(bytes[o + 4], bytes[o + 5], bytes[o + 6], bytes[o + 7]);
+            var hdr = 8;
+            if (size === 1) {
+                if (end - o < 16) failMp4(label, "truncated MP4 largesize box at offset " + o + ".");
+                var high = readBE32(bytes, o + 8);
+                var low = readBE32(bytes, o + 12);
+                if (high !== 0) failMp4(label, "MP4 box \"" + type + "\" size is out of range.");
+                size = low;
+                hdr = 16;
+                if (size < 16) failMp4(label, "MP4 box \"" + type + "\" has invalid largesize " + size + ".");
+            } else if (size === 0) {
+                size = end - o;
+            } else if (size < 8) {
+                failMp4(label, "MP4 box \"" + type + "\" at offset " + o + " has invalid size " + size + ".");
+            }
+            if (o + size > end) failMp4(label, "MP4 box \"" + type + "\" at offset " + o + " extends past its parent.");
+            var payload = o + hdr;
+            var boxEnd = o + size;
+            if (depth === 0 && o === 0) ctx.firstType = type;
+            if (depth === 0) {
+                if (type === "ftyp") ctx.topFtyp = true;
+                else if (type === "moov") ctx.topMoov = true;
+                else if (type === "mdat") ctx.topMdat = true;
+            }
+            if (MP4_UNSUPPORTED.indexOf(type) >= 0) {
+                failMp4(label, "MP4 " + type + " box is not supported by OpenPuff.");
+            }
+            if (type === "mdat") ctx.mdats.push({start: payload, end: boxEnd});
+            if (MP4_LEAVES.indexOf(type) >= 0) {
+                if (payload + 4 > boxEnd) failMp4(label, "MP4 " + type + " box is too short for its fullbox word.");
+                ctx.leafOffsets.push(payload);
+            }
+            if (type === "trak") {
+                if (currentTrack) failMp4(label, "MP4 has a nested trak box.");
+                ctx.trackCount++;
+                if (ctx.trackCount > 32) failMp4(label, "MP4 has more than 32 tracks (maximum is 32).");
+                var track = {stsc: null, stco: null, stsz: null};
+                parseMp4Range(bytes, payload, boxEnd, depth + 1, track, ctx, label);
+                if (track.stsc && track.stco && track.stsz) ctx.tracks.push(track);
+            } else if (MP4_CONTAINERS.indexOf(type) >= 0) {
+                var childStart = type === "meta" ? payload + 4 : payload;
+                if (childStart > boxEnd) failMp4(label, "MP4 " + type + " box is too short.");
+                parseMp4Range(bytes, childStart, boxEnd, depth + 1, currentTrack, ctx, label);
+            } else if (type === "stsz" || type === "stco" || type === "stsc") {
+                if (!currentTrack) failMp4(label, "MP4 " + type + " box is outside a trak.");
+                if (currentTrack[type]) failMp4(label, "MP4 trak has duplicate " + type + " boxes.");
+                if (type === "stsz") {
+                    if (payload + 12 > boxEnd) failMp4(label, "MP4 stsz box is truncated.");
+                    var fixed = readBE32(bytes, payload + 4);
+                    var sampleCount = readBE32(bytes, payload + 8);
+                    if (!fixed && sampleCount > Math.floor((boxEnd - payload - 12) / 4)) {
+                        failMp4(label, "MP4 stsz box is truncated.");
+                    }
+                    currentTrack.stsz = {fixedSize: fixed, sampleCount: sampleCount, dataStart: payload + 12};
+                } else if (type === "stco") {
+                    if (payload + 8 > boxEnd) failMp4(label, "MP4 stco box is truncated.");
+                    var chunkCount = readBE32(bytes, payload + 4);
+                    if (chunkCount > Math.floor((boxEnd - payload - 8) / 4)) failMp4(label, "MP4 stco box is truncated.");
+                    currentTrack.stco = {entryCount: chunkCount, dataStart: payload + 8};
+                } else {
+                    if (payload + 8 > boxEnd) failMp4(label, "MP4 stsc box is truncated.");
+                    var entryCount = readBE32(bytes, payload + 4);
+                    if (entryCount > Math.floor((boxEnd - payload - 8) / 12)) failMp4(label, "MP4 stsc box is truncated.");
+                    currentTrack.stsc = {entryCount: entryCount, dataStart: payload + 8};
+                }
+            }
+            o = boxEnd;
+        }
+    }
+
+    function mp4StscValid(bytes, track) {
+        var stsc = track.stsc, stco = track.stco, stsz = track.stsz;
+        var n = stsc.entryCount, nChunks = stco.entryCount, nSamples = stsz.sampleCount;
+        if (n < 1 || nChunks < 1) return false;
+        var prevFirst = 0, prevSpc = 0, sum = 0;
+        for (var i = 0; i < n; i++) {
+            var base = stsc.dataStart + 12 * i;
+            var first = readBE32(bytes, base);
+            var spc = readBE32(bytes, base + 4);
+            if (i === 0) {
+                if (first !== 1) return false;
+            } else {
+                if (first <= prevFirst) return false;
+                var count = first - prevFirst;
+                if (prevSpc > 0 && count > Math.floor(9007199254740991 / prevSpc)) return false;
+                sum += count * prevSpc;
+                if (sum > 9007199254740991) return false;
+            }
+            if (first > nChunks) return false;
+            prevFirst = first;
+            prevSpc = spc;
+        }
+        var lastCount = nChunks - prevFirst + 1;
+        if (lastCount < 1) return false;
+        if (prevSpc > 0 && lastCount > Math.floor(9007199254740991 / prevSpc)) return false;
+        sum += lastCount * prevSpc;
+        return sum <= 9007199254740991 && sum === nSamples;
+    }
+
+    function mp4FillTrackChunks(bytes, track, chunkOffsets, chunkSizes, cursor, label) {
+        var stsc = track.stsc, stco = track.stco, stsz = track.stsz;
+        var nChunks = stco.entryCount;
+        var entryIndex = 0;
+        var spc = readBE32(bytes, stsc.dataStart + 4);
+        var nextFirst = stsc.entryCount > 1 ? readBE32(bytes, stsc.dataStart + 12) : -1;
+        var sampleIndex = 0;
+        for (var ci = 0; ci < nChunks; ci++) {
+            while (entryIndex + 1 < stsc.entryCount && nextFirst <= ci + 1) {
+                entryIndex++;
+                spc = readBE32(bytes, stsc.dataStart + 12 * entryIndex + 4);
+                nextFirst = entryIndex + 1 < stsc.entryCount ? readBE32(bytes, stsc.dataStart + 12 * (entryIndex + 1)) : -1;
+            }
+            var size = 0;
+            if (stsz.fixedSize) {
+                if (spc > 0 && stsz.fixedSize > Math.floor(9007199254740991 / spc)) {
+                    failMp4(label, "MP4 sample size total is out of range.");
+                }
+                size = stsz.fixedSize * spc;
+                sampleIndex += spc;
+                if (sampleIndex > stsz.sampleCount) failMp4(label, "MP4 sample table is shorter than stsc/stco describe.");
+            } else {
+                if (spc > stsz.sampleCount - sampleIndex) failMp4(label, "MP4 sample table is shorter than stsc/stco describe.");
+                for (var k = 0; k < spc; k++) {
+                    size += readBE32(bytes, stsz.dataStart + 4 * sampleIndex);
+                    if (size > 9007199254740991) failMp4(label, "MP4 sample size total is out of range.");
+                    sampleIndex++;
+                }
+            }
+            if (size > 0xffffffff) failMp4(label, "MP4 sample range is out of range.");
+            if (cursor >= chunkOffsets.length) failMp4(label, "MP4 sample table is inconsistent.");
+            chunkOffsets[cursor] = readBE32(bytes, stco.dataStart + 4 * ci);
+            chunkSizes[cursor] = size;
+            cursor++;
+        }
+        if (sampleIndex !== stsz.sampleCount) failMp4(label, "MP4 sample table has unassigned samples.");
+        return cursor;
+    }
+
+    function makeMp4Carrier(label, bytes, leafOffsets, gapPositions) {
+        return {
+            label: label,
+            kind: "mp4",
+            leafOffsets: leafOffsets,
+            gapPositions: gapPositions,
+            forEachSelectedBit: function (callback) {
+                var count = 0;
+                for (var i = 0; i < leafOffsets.length; i++) {
+                    var p = leafOffsets[i];
+                    for (var j = 1; j <= 3; j++) {
+                        var v = bytes[p + j];
+                        for (var k = 7; k >= 0; k--) {
+                            if (callback) callback((v >> k) & 1);
+                            count++;
+                        }
+                    }
+                }
+                for (var g = 0; g < gapPositions.length; g++) {
+                    var gapByte = bytes[gapPositions[g]];
+                    for (var bk = 7; bk >= 0; bk--) {
+                        if (callback) callback((gapByte >> bk) & 1);
+                        count++;
+                    }
+                }
+                return count;
+            }
+        };
+    }
+
+    function parseMp4Carrier(bytes, label) {
+        var ctx = {firstType: "", topFtyp: false, topMoov: false, topMdat: false, trackCount: 0, tracks: [], mdats: [], leafOffsets: []};
+        parseMp4Range(bytes, 0, bytes.length, 0, null, ctx, label);
+        if (ctx.firstType !== "ftyp" || !ctx.topFtyp) failMp4(label, "MP4 does not start with an ftyp box at offset 0.");
+        if (!ctx.topMoov) failMp4(label, "MP4 is missing its required moov box.");
+        if (!ctx.topMdat) failMp4(label, "MP4 is missing its required mdat box.");
+        if (!ctx.tracks.length) failMp4(label, "MP4 has no usable sample table/chunks.");
+        var usable = [];
+        var totalChunks = 0;
+        for (var t = 0; t < ctx.tracks.length; t++) {
+            var track = ctx.tracks[t];
+            if (!mp4StscValid(bytes, track)) continue;
+            usable.push(track);
+            totalChunks += track.stco.entryCount;
+            if (totalChunks > 0xffffffff) failMp4(label, "MP4 sample table is too large.");
+        }
+        if (!usable.length || totalChunks < 1) failMp4(label, "MP4 has no usable sample table/chunks.");
+        var chunkOffsets = new Uint32Array(totalChunks);
+        var chunkSizes = new Uint32Array(totalChunks);
+        var cursor = 0;
+        for (t = 0; t < usable.length; t++) {
+            cursor = mp4FillTrackChunks(bytes, usable[t], chunkOffsets, chunkSizes, cursor, label);
+        }
+        if (cursor !== totalChunks) failMp4(label, "MP4 sample table is inconsistent.");
+        for (var c = 0; c < totalChunks; c++) {
+            var off = chunkOffsets[c], chunkSize = chunkSizes[c];
+            var inside = false;
+            for (var m = 0; m < ctx.mdats.length; m++) {
+                if (off >= ctx.mdats[m].start && off + chunkSize <= ctx.mdats[m].end) {
+                    inside = true;
+                    break;
+                }
+            }
+            if (!inside) failMp4(label, "MP4 sample range is outside mdat.");
+        }
+        var order = new Uint32Array(totalChunks);
+        for (c = 0; c < totalChunks; c++) order[c] = c;
+        order.sort(function (a, b) {
+            var diff = chunkOffsets[a] - chunkOffsets[b];
+            return diff || (a - b);
+        });
+        var gaps = [];
+        for (var k = 0; k + 1 < totalChunks; k++) {
+            var ia = order[k], ib = order[k + 1];
+            var gapOffset = chunkOffsets[ia], gapChunkSize = chunkSizes[ia];
+            if (gapOffset + gapChunkSize + 1 > chunkOffsets[ib]) continue;
+            var gapPos = gapOffset + gapChunkSize;
+            for (m = 0; m < ctx.mdats.length; m++) {
+                if (gapPos >= ctx.mdats[m].start && gapPos < ctx.mdats[m].end) {
+                    gaps.push(gapPos);
+                    break;
+                }
             }
         }
-        return count;
+        var leafOffsets = new Uint32Array(ctx.leafOffsets.length);
+        for (var l = 0; l < ctx.leafOffsets.length; l++) leafOffsets[l] = ctx.leafOffsets[l];
+        var gapPositions = new Uint32Array(gaps.length);
+        for (var g = 0; g < gaps.length; g++) gapPositions[g] = gaps[g];
+        return makeMp4Carrier(label, bytes, leafOffsets, gapPositions);
     }
 
     /* ------------------------------------------------- whitening, framing, crypto */
@@ -18470,32 +18756,27 @@ var CF_OPENPUFF = (function () {
         return table;
     }
 
-    function unwhitenPng(png, selectedCount, eng) {
+    function unwhitenCarrier(carrier, eng) {
+        var selectedCount = carrier.selectedCount;
         var outBits = Math.floor(selectedCount / 13) * 6;
         var out = new Uint8Array(Math.ceil(outBits / 8));
         var table = whiteningTable(selectedCount, eng);
-        var pixels = png.pixels;
-        var bpp = png.bpp;
         var chunk = 0;
         var have = 0;
         var outPos = 0;
-        for (var i = 0; i < pixels.length; i += bpp) {
-            for (var ch = 0; ch < 3; ch++) {
-                var v = pixels[i + ch];
-                if (v < 8 || v > 247) continue;
-                chunk = (chunk << 1) | (v & 1);
-                have++;
-                if (have === 13) {
-                    var value = table[chunk];
-                    for (var b = 5; b >= 0; b--) {
-                        if ((value >>> b) & 1) out[outPos >> 3] |= 1 << (7 - (outPos & 7));
-                        outPos++;
-                    }
-                    chunk = 0;
-                    have = 0;
+        carrier.forEachSelectedBit(function (bit) {
+            chunk = (chunk << 1) | bit;
+            have++;
+            if (have === 13) {
+                var value = table[chunk];
+                for (var b = 5; b >= 0; b--) {
+                    if ((value >>> b) & 1) out[outPos >> 3] |= 1 << (7 - (outPos & 7));
+                    outPos++;
                 }
+                chunk = 0;
+                have = 0;
             }
-        }
+        });
         return {bytes: out, length: outBits};
     }
 
@@ -18609,7 +18890,7 @@ var CF_OPENPUFF = (function () {
                     if (n <= 0 || 2048 + (n - 1) * div + 2 > unwhBits) return null;
                     dataStart = 2048;
                 }
-                var unwh = unwhitenPng(carrier, carrier.selectedCount, eng);
+                var unwh = unwhitenCarrier(carrier, eng);
                 var key = (prekey * 0x10000 + BASE_KEY + ci) >>> 0;
                 var iv;
                 if (version === "4.01") {
@@ -18668,7 +18949,10 @@ var CF_OPENPUFF = (function () {
             if (bytes.length === 0) failOpenPuff(label + " is empty.");
             if (CF_STEGO.isPngInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
-                list.push({label: label, bytes: bytes});
+                list.push({label: label, bytes: bytes, kind: "png"});
+            } else if (isMp4Input(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "mp4"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -18678,22 +18962,23 @@ var CF_OPENPUFF = (function () {
                     if (message.indexOf("OpenPuff:") === 0) throw err;
                     failOpenPuff(label + " ZIP: " + message);
                 }
-                var pngCount = 0;
+                var supportedCount = 0;
                 for (var e = 0; e < entries.length; e++) {
                     var entry = entries[e];
-                    if (!CF_STEGO.isPngInput(entry.data)) continue;
+                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isMp4Input(entry.data) ? "mp4" : "");
+                    if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
                     }
                     if (list.length >= MAX_CARRIERS) {
                         failOpenPuff("too many carriers after expanding ZIP rows; the limit is " + MAX_CARRIERS + ".");
                     }
-                    list.push({label: label + " ZIP entry \"" + entry.name + "\"", bytes: entry.data});
-                    pngCount++;
+                    list.push({label: label + " ZIP entry \"" + entry.name + "\"", bytes: entry.data, kind: entryKind});
+                    supportedCount++;
                 }
-                if (!pngCount) failOpenPuff(label + " ZIP contains no PNG entries.");
+                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries.");
             } else {
-                failOpenPuff(label + " must be a PNG or ZIP file.");
+                failOpenPuff(label + " must be a PNG, MP4 or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -18707,15 +18992,21 @@ var CF_OPENPUFF = (function () {
         var prepared = await prepareCarriers(carriers);
         var decoded = [];
         for (var i = 0; i < prepared.length; i++) {
-            var png;
+            var carrier;
             try {
-                png = await decodePng(prepared[i].bytes, prepared[i].label);
+                if (prepared[i].kind === "mp4") {
+                    carrier = parseMp4Carrier(prepared[i].bytes, prepared[i].label);
+                } else {
+                    var png = await decodePng(prepared[i].bytes, prepared[i].label);
+                    carrier = makePngCarrier(prepared[i].label, png);
+                }
             } catch (err) {
                 if (err && (err.cfOpenpuffFatal || String(err.message || "").indexOf("OpenPuff:") === 0)) throw err;
+                if (prepared[i].kind === "mp4") failMp4(prepared[i].label, "malformed or truncated MP4.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
-            png.selectedCount = countSelected(png);
-            decoded.push(png);
+            carrier.selectedCount = countCarrierBits(carrier);
+            decoded.push(carrier);
         }
         var versions = pwd.version === "Auto" ? ["4.01", "4.00"] : [pwd.version];
         for (var v = 0; v < versions.length; v++) {
@@ -23178,7 +23469,7 @@ var CF_SPECS = [
     {
         name: "OpenPuff Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OpenPuff 4.01 or 4.00. Extraction only. The single input is an ordered chain of 8-bit non-interlaced RGB or RGBA PNG carriers, or one normal ZIP whose PNG entries are used in archive order (folders and non-PNG entries are skipped; a ZIP with no PNG entries fails). The node editor sends carrier rows in a CFOP envelope, with PNG and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per carrier PNG and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error. Use the original PNG carriers that OpenPuff wrote; re-saving or recompressing them can change the carrier bits.",
+        description: "Extracts a file hidden by OpenPuff 4.01 or 4.00. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers, or progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name), or one normal ZIP whose supported entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG or MP4 entries fails). Supported MP4/M4A carriers start with an ftyp box at offset 0 and have up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. The node editor sends carrier rows in a CFOP envelope, with PNG, MP4 and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG or MP4 carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error. Use the original PNG, MP4 or M4A carriers that OpenPuff wrote; re-saving, recompressing or remuxing them can change the carrier bits.",
         args: [{"name":"Password A","type":"string","value":""},{"name":"Password B","type":"string","value":""},{"name":"Password C","type":"string","value":""},{"name":"Bit selection","type":"option","value":["Minimum","Very Low","Low","Medium","High","Very High","Maximum"],"defaultIndex":3},{"name":"Version","type":"option","value":["Auto","4.01","4.00"],"defaultIndex":0},{"name":"Mode","type":"option","value":["Auto","Data only","Decoy only"],"defaultIndex":0}],
         inputType: "ArrayBuffer",
         outputType: "List<File>",

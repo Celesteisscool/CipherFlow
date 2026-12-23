@@ -116,7 +116,7 @@ const STEGO_LAB_FIXTURES = {
     "StegX Extract": ["stegx-avi-junk", "stegx-flv-eoc", "stegx-bmp-lsb-random", "stegx-png-metadata", "stegx-wav-lsb", "stegx-mp3-lsb", "stegx-mp3-id3v1-eof"],
     "StegX (Delta-Sec) Extract": ["stegx-delta-rgb", "stegx-delta-matrix", "stegx-delta-brotli", "stegx-delta-adaptive", "stegx-delta-legacy"],
     "MobiStego Extract": ["mobistego", "mobistego-password", "mobistego-utf8"],
-    "OpenPuff Extract": "openpuff-401-a-rgba"
+    "OpenPuff Extract": ["openpuff-401-a-rgba", "openpuff-401-mp4-a"]
 };
 // The name the carrier stores, for the extractors that hand back a List<File>.
 // It is not always the fixture's payload filename (SilentEye's is the message

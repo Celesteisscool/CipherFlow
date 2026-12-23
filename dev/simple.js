@@ -267,7 +267,7 @@ function setRunningChrome(on) {
     for (const button of $$("#textKeyList [data-key-remove]")) button.disabled = on;
     $("#swapTextKey").disabled = on;
     $("#addTextKey").disabled = on;
-    $("#filesKey").disabled = on;
+    for (const input of $$("#filesKeyList [data-file-key]")) input.disabled = on;
     $("#fileInput").disabled = on;
     $("#dropZone").disabled = on;
     $("#encoderSearch").disabled = on;
@@ -4586,13 +4586,15 @@ function saveState() {
     const text = $("#simpleText");
     if (!text) return;
     const keys = textKeys();
+    const fileKeyValues = fileKeys();
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
             version: 1,
             text: text.value,
             textKey: keys[0] || "",
             textKeys: keys,
-            filesKey: $("#filesKey").value,
+            filesKey: fileKeyValues[0] || "",
+            filesKeys: fileKeyValues,
             direction,
             depth
         }));
@@ -4763,7 +4765,8 @@ function restoreState() {
             textKey: typeof saved.textKey === "string" ? saved.textKey : "",
             textKeys: (Array.isArray(saved.textKeys) ? saved.textKeys : [saved.textKey])
                 .filter(key => typeof key === "string"),
-            filesKey: typeof saved.filesKey === "string" ? saved.filesKey : "",
+            filesKeys: (Array.isArray(saved.filesKeys) ? saved.filesKeys : [saved.filesKey])
+                .filter(key => typeof key === "string"),
             direction: saved.direction === "encode" ? "encode" : "decode",
             depth: saved.depth === "thorough" ? "thorough" : "quick"
         };
@@ -4776,6 +4779,24 @@ function restoreState() {
 function ensureEngine() {
     if (!engine) engine = CipherFlowMagic.createEngine();
     return engine;
+}
+
+// Start the engine and its three extra workers while the page is idle, then load every
+// module, so the first Run finds them already warm. A run that starts first owns the work.
+let engineWarmQueued = false;
+function warmEngineWhenIdle() {
+    if (engineWarmQueued) return;
+    engineWarmQueued = true;
+    const start = () => {
+        if (running || !libraryReady) return;
+        ensureEngine();
+        void CipherFlowMagic.warmMagicPool().catch(() => { /* a run retries anything that failed */ });
+    };
+    if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(start, {timeout: 2000});
+    } else {
+        setTimeout(start, 300);
+    }
 }
 
 function queuePrefix() {
@@ -4867,6 +4888,16 @@ function textKeys() {
     return out;
 }
 
+// Every key typed in the file boxes, in order, trimmed and without blanks or repeats.
+function fileKeys() {
+    const out = [];
+    for (const input of $$("#filesKeyList [data-file-key]")) {
+        const key = input.value.trim();
+        if (key && !out.includes(key)) out.push(key);
+    }
+    return out;
+}
+
 const KEY_REMOVE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
 function addTextKey(value = "") {
@@ -4925,7 +4956,7 @@ function fileItem(entry) {
         bytes: entry.bytes,
         inputText: decoder.decode(entry.bytes.slice(0, SWEEP_BYTES)),
         fileInput: true,
-        key: $("#filesKey").value,
+        key: fileKeys(),
         entry,
         result: null
     };
@@ -5277,6 +5308,7 @@ async function loadCatalogue() {
         updateFileChrome();
         renderEncodeList();
         renderDecoderList();
+        warmEngineWhenIdle();
     } catch (err) {
         setLibraryStatus("The operation library could not be loaded. Check the connection and reload.", "error");
         window.__simpleError = String(err && err.message || err);
@@ -5430,7 +5462,8 @@ function init() {
         markTextInputStale();
         scheduleSave();
     });
-    $("#filesKey").addEventListener("input", () => {
+    $("#filesKeyList").addEventListener("input", ev => {
+        if (!ev.target.matches("[data-file-key]")) return;
         markFilesKeyStale();
         scheduleSave();
     });
@@ -5439,7 +5472,9 @@ function init() {
         const keys = saved.textKeys.length ? saved.textKeys : [saved.textKey];
         $("#textKey").value = keys[0] || "";
         for (const key of keys.slice(1)) addTextKey(key);
-        $("#filesKey").value = saved.filesKey;
+        $$("#filesKeyList [data-file-key]").forEach((input, index) => {
+            input.value = saved.filesKeys[index] || "";
+        });
     }
     growText();
     updateTextMeta();

@@ -29,8 +29,8 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG/ZIP carriers (A-only, password-triple, chain, decoy, ZIP/CFOP
- * expansion and failure cases).
+ * 4.00 vendor PNG, MP4/M4A and ZIP carriers (A-only, password-triple, chain,
+ * decoy, MP4 structural failures, ZIP/CFOP expansion and failure cases).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -38,9 +38,10 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all ten committed OpenPuff 4.01/4.00 vendor fixtures,
- * including Auto/explicit version, passwords, bit levels, chain order, decoys,
- * ZIP/CFOP envelope handling and the exported size/limit helpers. The `OpenPuff
+ * The `OpenPuff` block runs all twenty committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG and ten MP4/M4A), including Auto/explicit version, passwords, bit levels,
+ * chain order, decoys, MP4 structural failures, ZIP/CFOP envelope handling and the
+ * exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -615,6 +616,11 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const W_A = "Wrong-Alpha-99";
     const W_B = "Wrong-Beta-99";
     const W_C = "Wrong-Gamma-99";
+    const MP4_A = "OpenPuff-Mp4-Alpha-91";
+    const MP4_B = "Quartz$Marlin-27";
+    const MP4_C = "Velvet#Comet-53";
+    const MP4_DEC = "Cobalt!Lantern-84";
+    const MP4_FAKE = "Saffron%Harbor-39";
 
     async function expectOpenPuffThrow(label, fn, kind, fragment) {
         let err = null;
@@ -725,7 +731,49 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return out;
     }
 
-    check("OpenPuff has ten vendor fixtures", fixtures.length === 10, JSON.stringify(fixtures.map(f => f.id)));
+    function makeOpenPuffBox(type, payload = Buffer.alloc(0)) {
+        const body = Buffer.from(payload);
+        const box = Buffer.alloc(8 + body.length);
+        box.writeUInt32BE(box.length, 0);
+        box.write(type, 4, "latin1");
+        body.copy(box, 8);
+        return box;
+    }
+
+    // Minimal valid plain MP4 (ftyp + moov/trak/stsz/stsc/stco + mdat) with no
+    // hidden payload; it has one usable track and its chunk lies inside mdat.
+    function makeOpenPuffPlainMp4() {
+        const ftyp = makeOpenPuffBox("ftyp", Buffer.from("isom\0\0\0\0isom", "latin1"));
+        const stszPayload = Buffer.alloc(12);
+        stszPayload.writeUInt32BE(8, 4);
+        stszPayload.writeUInt32BE(2, 8);
+        const stsz = makeOpenPuffBox("stsz", stszPayload);
+        const stscPayload = Buffer.alloc(20);
+        stscPayload.writeUInt32BE(1, 4);
+        stscPayload.writeUInt32BE(1, 8);
+        stscPayload.writeUInt32BE(2, 12);
+        stscPayload.writeUInt32BE(1, 16);
+        const stsc = makeOpenPuffBox("stsc", stscPayload);
+        const makeStco = offset => {
+            const p = Buffer.alloc(12);
+            p.writeUInt32BE(1, 4);
+            p.writeUInt32BE(offset, 8);
+            return makeOpenPuffBox("stco", p);
+        };
+        const makeMoov = stco => makeOpenPuffBox("moov", makeOpenPuffBox("trak", Buffer.concat([stsz, stsc, stco])));
+        let moov = makeMoov(makeStco(0));
+        const chunkOffset = ftyp.length + moov.length + 8;
+        moov = makeMoov(makeStco(chunkOffset));
+        return Buffer.concat([ftyp, moov, makeOpenPuffBox("mdat", Buffer.alloc(32, 0x5a))]);
+    }
+
+    function makeOpenPuffOver32Mp4() {
+        const ftyp = makeOpenPuffBox("ftyp", Buffer.from("isom\0\0\0\0isom", "latin1"));
+        const traks = Buffer.concat(Array.from({length: 33}, () => makeOpenPuffBox("trak")));
+        return Buffer.concat([ftyp, makeOpenPuffBox("moov", traks), makeOpenPuffBox("mdat")]);
+    }
+
+    check("OpenPuff has twenty vendor fixtures", fixtures.length === 20, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -915,12 +963,12 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     bytes("OpenPuff ZIP skips non-PNG entries and folders in entry order", mixedZipResult.bytes, chainPayload401);
     check("OpenPuff ZIP skips non-PNG entries stored file name", mixedZipResult.name === "openpuff-chain.txt", `got ${mixedZipResult.name}`);
 
-    await expectOpenPuffThrow("OpenPuff rejects a ZIP with only folders and non-PNG entries",
+    await expectOpenPuffThrow("OpenPuff rejects a ZIP with only folders and non-carrier entries",
         () => runOpFile("OpenPuff Extract", makeOpenPuffZip([
             {name: "folder/", data: Buffer.alloc(0)},
             {name: "notes.txt", data: Buffer.from("hello")},
             {name: "nested/", data: Buffer.alloc(0)}
-        ]), chainValues), "specific", "no PNG entries");
+        ]), chainValues), "specific", "no PNG entries and no MP4 entries");
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
         () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.png", data: tinyPng, flags: 1}]), chainValues),
@@ -989,6 +1037,169 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Extreme", "4.01", "Auto"]), "specific", "bit selection");
     await expectOpenPuffThrow("OpenPuff rejects an unknown Mode option",
         () => runOpFile("OpenPuff Extract", a401, [A, "", "", "Medium", "4.01", "Both"]), "specific", "mode");
+
+    // MP4/M4A vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    const mp4A401 = fs.readFileSync(new URL("openpuff-401-mp4-a.mp4", fixtureDir));
+    const mp4A400 = fs.readFileSync(new URL("openpuff-400-mp4-a.mp4", fixtureDir));
+    const mp4Bcd401 = fs.readFileSync(new URL("openpuff-401-mp4-bcd.mp4", fixtureDir));
+    const mp4Bcd400 = fs.readFileSync(new URL("openpuff-400-mp4-bcd.mp4", fixtureDir));
+    const mp4Chain401_1 = fs.readFileSync(new URL("openpuff-401-mp4-chain-1.mp4", fixtureDir));
+    const mp4Chain401_2 = fs.readFileSync(new URL("openpuff-401-mp4-chain-2.mp4", fixtureDir));
+    const mp4Chain400_1 = fs.readFileSync(new URL("openpuff-400-mp4-chain-1.mp4", fixtureDir));
+    const mp4Chain400_2 = fs.readFileSync(new URL("openpuff-400-mp4-chain-2.mp4", fixtureDir));
+    const mp4Decoy401 = fs.readFileSync(new URL("openpuff-401-mp4-decoy.m4a", fixtureDir));
+    const mp4Decoy400 = fs.readFileSync(new URL("openpuff-400-mp4-decoy.m4a", fixtureDir));
+    const mp4ChainPayload401 = fs.readFileSync(new URL("openpuff-401-mp4-chain.payload.txt", fixtureDir));
+    const mp4ChainPayload400 = fs.readFileSync(new URL("openpuff-400-mp4-chain.payload.txt", fixtureDir));
+    const plainMp4 = makeOpenPuffPlainMp4();
+
+    await expectOpenPuffThrow("OpenPuff rejects a 4.01 MP4 carrier with explicit Version 4.00",
+        () => runOpFile("OpenPuff Extract", mp4A401, [MP4_A, "", "", "Medium", "4.00", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a 4.00 MP4 carrier with explicit Version 4.01",
+        () => runOpFile("OpenPuff Extract", mp4A400, [MP4_A, "", "", "Medium", "4.01", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a 4.01 MP4 BCD carrier with explicit Version 4.00",
+        () => runOpFile("OpenPuff Extract", mp4Bcd401, [MP4_A, MP4_B, MP4_C, "Maximum", "4.00", "Auto"]), "generic");
+    await expectOpenPuffThrow("OpenPuff rejects a 4.00 MP4 BCD carrier with explicit Version 4.01",
+        () => runOpFile("OpenPuff Extract", mp4Bcd400, [MP4_A, MP4_B, MP4_C, "Maximum", "4.01", "Auto"]), "generic");
+
+    for (const [version, carrier] of [["4.01", mp4Bcd401], ["4.00", mp4Bcd400]]) {
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} MP4 BCD carrier`,
+            () => runOpFile("OpenPuff Extract", carrier, [W_A, MP4_B, MP4_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} MP4 BCD carrier`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_A, W_B, MP4_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} MP4 BCD carrier`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_A, MP4_B, W_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} MP4 Maximum carrier`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_A, MP4_B, MP4_C, "Medium", version, "Auto"]), "generic");
+        const aCarrier = version === "4.01" ? mp4A401 : mp4A400;
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} MP4 Medium carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [MP4_A, "", "", "Maximum", version, "Auto"]), "generic");
+    }
+
+    for (const [version, prefix, chain1, chain2, chainPayload] of [
+        ["4.01", "401", mp4Chain401_1, mp4Chain401_2, mp4ChainPayload401],
+        ["4.00", "400", mp4Chain400_1, mp4Chain400_2, mp4ChainPayload400]
+    ]) {
+        const reversedZip = makeOpenPuffZip([
+            {name: `openpuff-${prefix}-mp4-chain-2.mp4`, data: chain2},
+            {name: `openpuff-${prefix}-mp4-chain-1.mp4`, data: chain1}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} MP4 chain ZIP`,
+            () => runOpFile("OpenPuff Extract", reversedZip, [MP4_A, "", "", "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a single ${version} MP4 chain carrier`,
+            () => runOpFile("OpenPuff Extract", chain1, [MP4_A, "", "", "Medium", version, "Auto"]), "generic");
+        const extraCarrierEnvelope = T.openpuff.packCarriers([chain1, version === "4.01" ? mp4A401 : mp4A400, chain2]);
+        await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} MP4 carrier`,
+            () => runOpFile("OpenPuff Extract", extraCarrierEnvelope, [MP4_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        const cfopRowZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-mp4-chain-2.mp4`, data: chain2}
+        ]);
+        const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, cfopRowZip]),
+            [MP4_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff CFOP row-1 MP4 and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+        check(`OpenPuff CFOP MP4 row-2 ZIP stored file name (${version})`,
+            cfopChain.name === "openpuff-mp4-chain.txt", `got ${cfopChain.name}`);
+
+        const mixedMp4Zip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: `openpuff-${prefix}-mp4-chain-1.mp4`, data: chain1},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-mp4-chain-2.mp4`, data: chain2}
+        ]);
+        const mixedMp4Result = await runOpFile("OpenPuff Extract", mixedMp4Zip,
+            [MP4_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff ZIP skips non-carrier entries and folders for MP4 in entry order (${version})`,
+            mixedMp4Result.bytes, chainPayload);
+        check(`OpenPuff MP4 ZIP order stored file name (${version})`,
+            mixedMp4Result.name === "openpuff-mp4-chain.txt", `got ${mixedMp4Result.name}`);
+    }
+
+    for (const [version, prefix, carrier] of [["4.01", "401", mp4Decoy401], ["4.00", "400", mp4Decoy400]]) {
+        const realExpected = fs.readFileSync(new URL(`openpuff-${prefix}-mp4-decoy-real.payload.txt`, fixtureDir));
+        const fakeExpected = fs.readFileSync(new URL(`openpuff-${prefix}-mp4-decoy-fake.payload.txt`, fixtureDir));
+        const realAuto = await runOpFile("OpenPuff Extract", carrier, [MP4_DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-mp4-decoy-data · Auto`, realAuto.bytes, realExpected);
+        check(`openpuff-${prefix}-mp4-decoy-data · Auto stored file name`,
+            realAuto.name === "openpuff-mp4-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", carrier, [MP4_DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-mp4-decoy-data · Data only`, realDataOnly.bytes, realExpected);
+        check(`openpuff-${prefix}-mp4-decoy-data · Data only stored file name`,
+            realDataOnly.name === "openpuff-mp4-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-mp4-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", carrier, [MP4_FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-mp4-decoy-fake · Auto`, fakeAuto.bytes, fakeExpected);
+        check(`openpuff-${prefix}-mp4-decoy-fake · Auto stored file name`,
+            fakeAuto.name === "openpuff-mp4-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", carrier, [MP4_FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-mp4-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, fakeExpected);
+        check(`openpuff-${prefix}-mp4-decoy-fake · Decoy only stored file name`,
+            fakeDecoyOnly.name === "openpuff-mp4-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-mp4-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_FAKE, "", "", "Medium", version, "Data only"]), "generic");
+    }
+
+    for (const [version, prefix, carrier] of [["4.01", "401", mp4A401], ["4.00", "400", mp4A400]]) {
+        const dataOnly = await runOpFile("OpenPuff Extract", carrier, [MP4_A, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-mp4-a · Data only`, dataOnly.bytes,
+            fs.readFileSync(new URL(`openpuff-${prefix}-mp4-a.payload.txt`, fixtureDir)));
+        check(`openpuff-${prefix}-mp4-a · Data only stored file name`,
+            dataOnly.name === "openpuff-mp4-note.txt", `got ${dataOnly.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only MP4 carrier`,
+            () => runOpFile("OpenPuff Extract", carrier, [MP4_A, "", "", "Medium", version, "Decoy only"]), "generic");
+    }
+
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a plain valid MP4",
+        () => runOpFile("OpenPuff Extract", plainMp4, [MP4_A, "", "", "Medium", "Auto", "Auto"]), "generic");
+    const plainMp4Zip = makeOpenPuffZip([
+        {name: "notes.txt", data: Buffer.from("hello")},
+        {name: "cover.mp4", data: plainMp4},
+        {name: "folder/", data: Buffer.alloc(0)}
+    ]);
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a ZIP with a plain MP4 entry",
+        () => runOpFile("OpenPuff Extract", plainMp4Zip, [MP4_A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    await expectOpenPuffThrow("OpenPuff rejects a truncated MP4 carrier",
+        () => runOpFile("OpenPuff Extract", mp4A401.subarray(0, Math.floor(mp4A401.length / 2)),
+            [MP4_A, "", "", "Medium", "4.01", "Auto"]), "specific", "Carrier 1: MP4");
+    const badMp4Size = Buffer.from(mp4A401);
+    const mp4MvhdType = badMp4Size.indexOf(Buffer.from("mvhd"));
+    badMp4Size.writeUInt32BE(4, mp4MvhdType - 4);
+    await expectOpenPuffThrow("OpenPuff rejects an MP4 with an invalid box size",
+        () => runOpFile("OpenPuff Extract", badMp4Size, [MP4_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "Carrier 1: MP4");
+    const missingMoovMp4 = Buffer.from(mp4A401);
+    const mp4MoovType = missingMoovMp4.indexOf(Buffer.from("moov"));
+    missingMoovMp4.write("free", mp4MoovType, "latin1");
+    await expectOpenPuffThrow("OpenPuff rejects an MP4 missing its required moov box",
+        () => runOpFile("OpenPuff Extract", missingMoovMp4, [MP4_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "missing its required moov");
+    await expectOpenPuffThrow("OpenPuff rejects an MP4 with more than 32 tracks",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffOver32Mp4(), [MP4_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "32 tracks");
+
+    // Step 2 rule: byte 45 is the first selected metadata byte (mvhd payload word
+    // byte 1), and byte 31899 is the inserted gap byte after chunk 0 for this carrier.
+    // Flip both without changing any box header or length.
+    const damagedMp4 = Buffer.from(mp4A401);
+    damagedMp4[mp4MvhdType + 5] ^= 0x80;
+    damagedMp4[31899] ^= 0x01;
+    await expectOpenPuffThrow("OpenPuff rejects an MP4 with flipped selected metadata and gap bits",
+        () => runOpFile("OpenPuff Extract", damagedMp4, [MP4_A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry containing an MP4 carrier",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.mp4", data: mp4A401, flags: 1}]),
+            [MP4_A, "", "", "Medium", "4.01", "Auto"]), "specific", "secret.mp4");
+    await expectOpenPuffThrow("OpenPuff rejects an unsupported ZIP compression method for an MP4 carrier",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.mp4", data: mp4A401, method: 12}]),
+            [MP4_A, "", "", "Medium", "4.01", "Auto"]), "specific", "weird.mp4");
+    const seventeenMp4 = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.mp4`, data: mp4Decoy401}));
+    await expectOpenPuffThrow("OpenPuff rejects a ZIP expanding past 16 MP4 carriers",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenMp4),
+            [MP4_A, "", "", "Medium", "4.01", "Auto"]), "specific", "too many carriers");
 }
 
 /* -------------------------------------------------------------------- JSteg */

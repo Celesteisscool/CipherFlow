@@ -292,6 +292,10 @@
             this.loading = null;
             this.modulesSent.clear();
             this.modulePromises.clear();
+            for (const waiter of this.moduleWaiters.values()) {
+                clearTimeout(waiter.timer);
+                waiter.reject(new Error("The engine was stopped."));
+            }
             this.moduleWaiters.clear();
             if (this.probeWaiter) {
                 clearTimeout(this.probeWaiter.timer);
@@ -339,7 +343,8 @@
         async sendModule(name) {
             if (this.modulesSent.has(name)) return;
             if (this.modulePromises.has(name)) return this.modulePromises.get(name);
-            const task = (async () => {
+            let task;
+            task = (async () => {
                 await this.start();
                 let source;
                 try {
@@ -347,6 +352,7 @@
                 } catch (err) {
                     throw new Error(`The ${name} module could not be loaded: ${err.message || err}`);
                 }
+                if (!this.worker) throw new Error("The engine was stopped.");
                 await new Promise((resolve, reject) => {
                     const timer = setTimeout(() => {
                         this.moduleWaiters.delete(name);
@@ -357,7 +363,7 @@
                 });
                 this.modulesSent.add(name);
             })().catch(err => {
-                this.modulePromises.delete(name);
+                if (this.modulePromises.get(name) === task) this.modulePromises.delete(name);
                 throw err;
             });
             this.modulePromises.set(name, task);
@@ -6047,7 +6053,7 @@
         ["StegX Extract", ["bmp", "png", "wav", "avi", "flv", "mp3"]],
         ["StegX (Delta-Sec) Extract", ["png"]],
         ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]],
-        ["OpenPuff Extract", ["png", "zip"]]
+        ["OpenPuff Extract", ["png", "zip", "mp4"]]
     ]);
     // Base58 and Base62 turn the whole input into one big integer, so their cost grows far
     // faster than the input. A 94 KB PNG spent the whole 120-second probe budget inside To
@@ -7757,16 +7763,19 @@
     // primary engine and starts the next sweep from cold again.
     let magicPoolHolds = 0;
     let magicRunToken = 0;
+    let magicWarmToken = 0;
 
     // A user stop owns the sweep: bump the token first so every in-flight worker knows its
     // rows are stale, then terminate the workers. The primary engine is reset too; the next
     // run starts a fresh one.
     function cancelMagicSweep() {
         magicRunToken++;
+        magicWarmToken++;
         stopMagicPool();
         config.primaryEngine?.cancelProbe();
     }
     function stopMagicPool() {
+        magicWarmToken++;
         clearTimeout(magicPoolTimer);
         magicPoolTimer = 0;
         for (const pooled of magicPool) {
@@ -7796,6 +7805,47 @@
         // Every worker needs the modules its own slice uses; the primary's cache does not help.
         for (const name of modules || []) await pooled.sendModule(name);
         return pooled;
+    }
+    // Warm all four workers while the page is idle: start the primary and the three extra
+    // engines and load every catalogue module, so the first Magic run starts probing instead
+    // of paying for startup. A run that begins first shares these same start and module
+    // promises. Workers or modules that fail here stay cold and the run retries them.
+    async function warmMagicPool() {
+        const primary = config.primaryEngine;
+        if (!primary) return false;
+        const token = ++magicWarmToken;
+        const cancelled = () => token !== magicWarmToken;
+        const names = [...new Set(Object.values(ops()).map(meta => meta.module))]
+            .filter(name => name && name !== "Default");
+        holdMagicPool();
+        try {
+            // Fetch modules beside the worker starts; sendModule below reuses the cached text.
+            for (const name of names) moduleSource(name).catch(() => {});
+            const starts = [primary.start()];
+            for (let i = 0; i < MAGIC_CHUNKS - 1; i++) {
+                starts.push((async () => {
+                    while (magicPool.length <= i) magicPool.push(new ChefEngine());
+                    const pooled = magicPool[i];
+                    await pooled.start();
+                    return pooled;
+                })());
+            }
+            const started = await Promise.allSettled(starts);
+            if (cancelled() || started[0].status !== "fulfilled") return false;
+            const engines = [primary, ...started.slice(1).filter(part => part.status === "fulfilled").map(part => part.value)];
+            const warm = async engine => {
+                for (const name of names) {
+                    if (cancelled()) return;
+                    try {
+                        await engine.sendModule(name);
+                    } catch { /* best effort: a run retries anything that failed */ }
+                }
+            };
+            await Promise.allSettled(engines.map(warm));
+            return !cancelled();
+        } finally {
+            releaseMagicPool();
+        }
     }
     // Four is only worth its memory when there is enough work to fill it. Below the cut-off
     // the sweep stays on the primary engine, where the fixed cost of starting a worker would
@@ -8423,6 +8473,7 @@
         stopMagicPool,
         holdMagicPool,
         releaseMagicPool,
+        warmMagicPool,
         normalizeEngineResult,
         dishBytes,
         dishFiles,

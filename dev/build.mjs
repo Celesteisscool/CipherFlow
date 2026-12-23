@@ -552,7 +552,7 @@ ${css}
                     <li><b>Spectrogram</b> draws audio as a frequency plot. Scroll to zoom time, hold <kbd>Shift</kbd> while scrolling to zoom frequency, drag to move and double-click to fit. <b>Merge channels</b> combines left and right. The output is a PNG.</li>
                     <li><b>Audio Levels</b> reports peak, RMS, DC offset, clipping and silence.</li>
                 </ul>
-                <p>The <b>Steganography</b> group has 37 extractors for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. Pick the extractor that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password and is extraction only, distinct from OutGuess 0.2-0.4. OpenPuff is extraction only for versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG carriers in ordered carrier rows or a ZIP, 8-32 printable-ASCII passwords, seven bit levels, and no signature requirement.</p>
+                <p>The <b>Steganography</b> group has 37 extractors for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. Pick the extractor that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password and is extraction only, distinct from OutGuess 0.2-0.4. OpenPuff is extraction only for versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG and MP4/M4A carriers in ordered carrier rows or a ZIP, 8-32 printable-ASCII passwords, seven bit levels, and no signature requirement.</p>
                 <p>All of these run in this page. Nothing is uploaded.</p>
             </details>
             <details class="help-section">
@@ -844,9 +844,22 @@ const simpleHtml = `<!doctype html>
                     </aside>
                 </div>
                 <div class="field">
-                    <label for="filesKey">Key for these files (optional)</label>
-                    <input id="filesKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
-                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                    <span class="label">Keys for these files (optional)</span>
+                    <div class="key-list" id="filesKeyList">
+                        <label class="file-key-row">
+                            <span>Key A (optional)</span>
+                            <input id="filesKeyA" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                        <label class="file-key-row">
+                            <span>Key B (optional)</span>
+                            <input id="filesKeyB" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                        <label class="file-key-row">
+                            <span>Key C (optional)</span>
+                            <input id="filesKeyC" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                    </div>
+                    <p class="hint">Used by keyed ciphers and password-protected steganography. OpenPuff uses these as its three passwords, in order.</p>
                 </div>
                 <div class="simple-actions">
                     <button class="btn-primary" id="runSelectedBtn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run selected</button>

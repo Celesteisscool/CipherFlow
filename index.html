@@ -28,7 +28,7 @@
 </script>
 <title>CipherFlow</title>
 <meta name="description" content="Paste text or drop a file and let CipherFlow Magic find what it is. Everything runs in your browser.">
-<meta name="cipherflow-version" content="1.1.0.19">
+<meta name="cipherflow-version" content="1.1.0.20">
 <link rel="stylesheet" href="assets/simple.css">
 <noscript><style>.simple-shell{display:none !important}</style></noscript>
 </head>
@@ -144,9 +144,22 @@
                     </aside>
                 </div>
                 <div class="field">
-                    <label for="filesKey">Key for these files (optional)</label>
-                    <input id="filesKey" type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
-                    <p class="hint">Used by keyed ciphers and password-protected steganography.</p>
+                    <span class="label">Keys for these files (optional)</span>
+                    <div class="key-list" id="filesKeyList">
+                        <label class="file-key-row">
+                            <span>Key A (optional)</span>
+                            <input id="filesKeyA" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                        <label class="file-key-row">
+                            <span>Key B (optional)</span>
+                            <input id="filesKeyB" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                        <label class="file-key-row">
+                            <span>Key C (optional)</span>
+                            <input id="filesKeyC" data-file-key type="text" autocomplete="off" spellcheck="false" placeholder="Passphrase, password or key">
+                        </label>
+                    </div>
+                    <p class="hint">Used by keyed ciphers and password-protected steganography. OpenPuff uses these as its three passwords, in order.</p>
                 </div>
                 <div class="simple-actions">
                     <button class="btn-primary" id="runSelectedBtn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run selected</button>
@@ -206,7 +219,7 @@
         </section>
 
         <footer class="simple-foot">
-            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.19</span></p>
+            <p>Nothing leaves this page. CipherFlow · v<span id="simpleVersion">1.1.0.20</span></p>
             <p><a href="Advanced/">Open the node editor</a></p>
         </footer>
     </main>

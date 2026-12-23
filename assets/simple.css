@@ -5212,6 +5212,26 @@ body {
     min-width: 0;
 }
 
+.file-key-row {
+    display: grid;
+    grid-template-columns: 118px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+}
+
+.file-key-row > span {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+@media (max-width: 520px) {
+    .file-key-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+}
+
 .key-remove {
     width: 34px;
     height: 34px;

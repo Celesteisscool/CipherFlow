@@ -543,6 +543,22 @@
     function utf8(bytes) {
         return magicDecoder.decode(bytes);
     }
+    // Magic only uses the first 4,000 UTF-16 units of its input as text. A UTF-8 sequence is
+    // at most 4 bytes and a replaced bad byte gives 1 unit per byte, so 16,000 bytes always
+    // hold those 4,000 units; decoding only that prefix keeps a large file from becoming a
+    // huge string on every sweep.
+    const MAGIC_INPUT_PREFIX_BYTES = 16000;
+    function magicInputText(input) {
+        const bytes = input instanceof Uint8Array
+            ? input
+            : input instanceof ArrayBuffer
+                ? new Uint8Array(input)
+                : ArrayBuffer.isView(input)
+                    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+                    : new Uint8Array(0);
+        const view = bytes.length > MAGIC_INPUT_PREFIX_BYTES ? bytes.subarray(0, MAGIC_INPUT_PREFIX_BYTES) : bytes;
+        return utf8(view).slice(0, 4000);
+    }
 
     /* ================================================================ Magic
      * Magic runs every operation in the library over one input, scores each result for
@@ -6597,7 +6613,7 @@
         // ciphertext and is left to its extractors, so there is nothing to add for them.
         if (carrier !== "text" && carrier !== "other") return [];
         if (fileInput && carrier !== "text") return [];
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         if (!inputText) return [];
         const loaded = loadedModuleSet();
         const allowed = candidate => {
@@ -8041,7 +8057,7 @@
         const maxChunks = Math.max(0, Math.floor(Number(options.maxChunks) || 0));
         const depth = magicSearchDepth(options.depth == null ? 5 : options.depth);
         const buffer = inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength);
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         const carrier = magicCarrierKind(inputBytes);
         const baseCandidates = magicBaseCandidates(scope, includeSlow, keys, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
         // Magic also runs the binwalk signature scanner on file input, so embedded files
@@ -8273,7 +8289,7 @@
             return {rows: [], cancelled: false, probed: 0, ran: 0, error: "The engine is not running"};
         }
         const key = typeof options.key === "string" ? options.key.trim() : "";
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         const candidates = encoderCandidates({key});
         const modules = [...new Set(candidates.map(c => ops()[c.op]?.module).filter(m => m && m !== "Default"))];
         for (const name of modules) {
@@ -8399,6 +8415,7 @@
         MAGIC_STEG_CARRIERS,
         MAGIC_BIG_INTEGER_OPS,
         MAGIC_BIG_INTEGER_LIMIT,
+        magicInputText,
         magicCarrierKind,
         binwalkScan,
         binwalkCarve,

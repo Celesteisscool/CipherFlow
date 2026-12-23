@@ -47,6 +47,12 @@ const normalizeInputEncoding = encoding =>
 const OPENPUFF_OP = "OpenPuff Extract";
 const OPENPUFF_MAX_ROWS = 16;
 const OPENPUFF_MAX_CARRIER_BYTES = 256 * 1024 * 1024;
+// File nodes and operation inputs keep their bytes as base64 in the graph, so they use the
+// same 64 MB ceiling as the Simple page's file list.
+const MAX_ATTACH_BYTES = 64 * 1024 * 1024;
+// A Magic input above this size runs on the primary worker only instead of being copied
+// into all four pool workers.
+const MAGIC_LARGE_INPUT_BYTES = 24 * 1024 * 1024;
 
 const CAT_COLORS = {
     "Data format": "#159b89",
@@ -3201,8 +3207,8 @@ async function readFileToSample(node, port, file) {
 }
 
 async function readFileToNode(node, file) {
-    if (file.size > 24 * 1024 * 1024) {
-        toast("That file is larger than 24 MB. The page keeps input in memory.", "error");
+    if (file.size > MAX_ATTACH_BYTES) {
+        toast("That file is larger than 64 MB. The page keeps input in memory.", "error");
         return;
     }
     try {
@@ -3250,8 +3256,8 @@ async function readFileToSpecNode(node, file) {
 // Attach a file to an operation's own input, for ops that read a carrier or a document and
 // do not need a separate File node in front of them.
 async function readFileToOpInput(node, file) {
-    if (file.size > 24 * 1024 * 1024) {
-        toast("That file is larger than 24 MB. The page keeps input in memory.", "error");
+    if (file.size > MAX_ATTACH_BYTES) {
+        toast("That file is larger than 64 MB. The page keeps input in memory.", "error");
         return;
     }
     try {
@@ -7410,6 +7416,7 @@ function base64ToArrayBuffer(b64) {
  */
 const {
     MAGIC_PREVIEW_CHARS,
+    magicInputText,
     magicOpClass,
     magicCarrierKind,
     magicSearchDepth,
@@ -7481,7 +7488,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const key = Array.isArray(keyArg)
         ? [...new Set(keyArg.map(value => String(value ?? "").trim()).filter(Boolean))]
         : typeof keyArg === "string" ? keyArg.trim() : "";
-    const inputText = utf8(inputBytes).slice(0, 4000);
+    const inputText = magicInputText(inputBytes);
     if (!inputBytes.length) {
         node._magicIdentification = null;
         return {error: "Magic needs an input", rows: []};
@@ -7534,6 +7541,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
             includeEncoders,
             includeStego,
             depth,
+            maxChunks: inputBytes.length > MAGIC_LARGE_INPUT_BYTES ? 1 : undefined,
             shouldStop,
             onStatus: event => {
                 if (event.probed) node._magicProbed = event.probed;
@@ -11604,7 +11612,7 @@ async function copyShareLink() {
  * input from a URL, and a stale or huge entry must not be attached just because it exists. */
 const SHARE_CARRIER_DB = "cipherflow.simple.v1";
 const SHARE_CARRIER_STORE = "carriers";
-const SHARE_CARRIER_MAX = 24 * 1024 * 1024;
+const SHARE_CARRIER_MAX = MAX_ATTACH_BYTES;
 const SHARE_CARRIER_AGE_MS = 15 * 60 * 1000;
 const SHARE_CARRIER_MISS = "The carrier could not be attached — choose the file again.";
 

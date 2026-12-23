@@ -8,6 +8,8 @@
 "use strict";
 
 const MAX_FILE = 64 * 1024 * 1024;
+// Above 24 MB a Magic sweep stays on the primary worker instead of copying the file into
+// all four pool workers.
 const LARGE_FILE = 24 * 1024 * 1024;
 const SWEEP_BYTES = 4000;
 const RENDER_CHARS = 64 * 1024;
@@ -4301,7 +4303,7 @@ function renderResult() {
     const hex = $("#answerHex");
     const answerFiles = $("#answerFiles");
     const token = ++answerMediaToken;
-    const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > LARGE_FILE);
+    const bridgeTooLarge = Boolean(result.fileInput && result.bytes && result.bytes.length > MAX_FILE);
     const showNote = text => {
         if (token !== answerMediaToken) return;
         const full = [text, bridgeTooLarge ? "Too large to open in the editor — download it instead." : ""].filter(Boolean).join(" · ");
@@ -4681,6 +4683,9 @@ async function expireCarriers() {
 
 function bridgeGraph(result, row) {
     const entry = result.fileInput ? selectedEntry() : null;
+    // OpenPuff Extract reads its carrier from row ports instead of the main input. Give it
+    // one row and wire the carrier into that port; the file ticket still fills the File node.
+    const openpuff = row.op === "OpenPuff Extract";
     // No fixed w/h: the editor measures a fresh card from its own controls, so an operation
     // with a long argument list grows to fit instead of spilling its controls and preview
     // out of a default-sized box.
@@ -4697,14 +4702,24 @@ function bridgeGraph(result, row) {
     const op = {
         id: 2, type: "op", x: 460, y: 120,
         op: row.op,
-        values: Array.isArray(row.args) ? row.args.slice() : []
+        values: Array.isArray(row.args) ? row.args.slice() : [],
+        ...(openpuff ? {
+            openpuffRows: [{
+                id: 1,
+                fileName: entry?.name || "",
+                fileSize: entry?.bytes?.length || 0,
+                fileMime: entry?.mime || "",
+                fileData: "",
+                fileAttached: false
+            }]
+        } : {})
     };
     return {
         app: "CipherFlow",
         version: 1,
         engine: meta?.version || "11.5.0",
         nodes: [input, op],
-        edges: [{id: "e1", from: 1, to: 2, toPort: "main", fromPort: "out"}],
+        edges: [{id: "e1", from: 1, to: 2, toPort: openpuff ? "cp:1" : "main", fromPort: "out"}],
         functions: [],
         view: {x: 0, y: 0, zoom: 0.8},
         autoRun: true
@@ -4725,7 +4740,7 @@ async function openInEditor() {
         let suffix = "";
         if (result.fileInput) {
             const entry = selectedEntry();
-            if (!entry || !entry.bytes || entry.bytes.length > LARGE_FILE) return;
+            if (!entry || !entry.bytes || entry.bytes.length > MAX_FILE) return;
             const db = await openBridgeDb().catch(() => null);
             if (!db) {
                 window.alert("The carrier could not be attached — choose the file again after the editor opens.");

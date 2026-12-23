@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.1.0.20">
+<meta name="cipherflow-version" content="1.1.0.21">
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4949,7 +4949,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.20">CipherFlow · v1.1.0.20</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.21">CipherFlow · v1.1.0.21</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -5249,7 +5249,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.1.0.20">CipherFlow v1.1.0.20</span>
+            <span class="settings-version" title="CipherFlow version 1.1.0.21">CipherFlow v1.1.0.21</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -6780,6 +6780,22 @@ globalThis.CipherFlowMagicIdentifier = {
     const magicDecoder = new TextDecoder("utf-8", {fatal: false});
     function utf8(bytes) {
         return magicDecoder.decode(bytes);
+    }
+    // Magic only uses the first 4,000 UTF-16 units of its input as text. A UTF-8 sequence is
+    // at most 4 bytes and a replaced bad byte gives 1 unit per byte, so 16,000 bytes always
+    // hold those 4,000 units; decoding only that prefix keeps a large file from becoming a
+    // huge string on every sweep.
+    const MAGIC_INPUT_PREFIX_BYTES = 16000;
+    function magicInputText(input) {
+        const bytes = input instanceof Uint8Array
+            ? input
+            : input instanceof ArrayBuffer
+                ? new Uint8Array(input)
+                : ArrayBuffer.isView(input)
+                    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+                    : new Uint8Array(0);
+        const view = bytes.length > MAGIC_INPUT_PREFIX_BYTES ? bytes.subarray(0, MAGIC_INPUT_PREFIX_BYTES) : bytes;
+        return utf8(view).slice(0, 4000);
     }
 
     /* ================================================================ Magic
@@ -12835,7 +12851,7 @@ globalThis.CipherFlowMagicIdentifier = {
         // ciphertext and is left to its extractors, so there is nothing to add for them.
         if (carrier !== "text" && carrier !== "other") return [];
         if (fileInput && carrier !== "text") return [];
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         if (!inputText) return [];
         const loaded = loadedModuleSet();
         const allowed = candidate => {
@@ -14279,7 +14295,7 @@ globalThis.CipherFlowMagicIdentifier = {
         const maxChunks = Math.max(0, Math.floor(Number(options.maxChunks) || 0));
         const depth = magicSearchDepth(options.depth == null ? 5 : options.depth);
         const buffer = inputBytes.buffer.slice(inputBytes.byteOffset, inputBytes.byteOffset + inputBytes.byteLength);
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         const carrier = magicCarrierKind(inputBytes);
         const baseCandidates = magicBaseCandidates(scope, includeSlow, keys, carrier, inputBytes.length, fileInput, includeEncoders, includeStego);
         // Magic also runs the binwalk signature scanner on file input, so embedded files
@@ -14511,7 +14527,7 @@ globalThis.CipherFlowMagicIdentifier = {
             return {rows: [], cancelled: false, probed: 0, ran: 0, error: "The engine is not running"};
         }
         const key = typeof options.key === "string" ? options.key.trim() : "";
-        const inputText = utf8(inputBytes).slice(0, 4000);
+        const inputText = magicInputText(inputBytes);
         const candidates = encoderCandidates({key});
         const modules = [...new Set(candidates.map(c => ops()[c.op]?.module).filter(m => m && m !== "Default"))];
         for (const name of modules) {
@@ -14637,6 +14653,7 @@ globalThis.CipherFlowMagicIdentifier = {
         MAGIC_STEG_CARRIERS,
         MAGIC_BIG_INTEGER_OPS,
         MAGIC_BIG_INTEGER_LIMIT,
+        magicInputText,
         magicCarrierKind,
         binwalkScan,
         binwalkCarve,
@@ -14840,6 +14857,12 @@ const normalizeInputEncoding = encoding =>
 const OPENPUFF_OP = "OpenPuff Extract";
 const OPENPUFF_MAX_ROWS = 16;
 const OPENPUFF_MAX_CARRIER_BYTES = 256 * 1024 * 1024;
+// File nodes and operation inputs keep their bytes as base64 in the graph, so they use the
+// same 64 MB ceiling as the Simple page's file list.
+const MAX_ATTACH_BYTES = 64 * 1024 * 1024;
+// A Magic input above this size runs on the primary worker only instead of being copied
+// into all four pool workers.
+const MAGIC_LARGE_INPUT_BYTES = 24 * 1024 * 1024;
 
 const CAT_COLORS = {
     "Data format": "#159b89",
@@ -17994,8 +18017,8 @@ async function readFileToSample(node, port, file) {
 }
 
 async function readFileToNode(node, file) {
-    if (file.size > 24 * 1024 * 1024) {
-        toast("That file is larger than 24 MB. The page keeps input in memory.", "error");
+    if (file.size > MAX_ATTACH_BYTES) {
+        toast("That file is larger than 64 MB. The page keeps input in memory.", "error");
         return;
     }
     try {
@@ -18043,8 +18066,8 @@ async function readFileToSpecNode(node, file) {
 // Attach a file to an operation's own input, for ops that read a carrier or a document and
 // do not need a separate File node in front of them.
 async function readFileToOpInput(node, file) {
-    if (file.size > 24 * 1024 * 1024) {
-        toast("That file is larger than 24 MB. The page keeps input in memory.", "error");
+    if (file.size > MAX_ATTACH_BYTES) {
+        toast("That file is larger than 64 MB. The page keeps input in memory.", "error");
         return;
     }
     try {
@@ -22203,6 +22226,7 @@ function base64ToArrayBuffer(b64) {
  */
 const {
     MAGIC_PREVIEW_CHARS,
+    magicInputText,
     magicOpClass,
     magicCarrierKind,
     magicSearchDepth,
@@ -22274,7 +22298,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
     const key = Array.isArray(keyArg)
         ? [...new Set(keyArg.map(value => String(value ?? "").trim()).filter(Boolean))]
         : typeof keyArg === "string" ? keyArg.trim() : "";
-    const inputText = utf8(inputBytes).slice(0, 4000);
+    const inputText = magicInputText(inputBytes);
     if (!inputBytes.length) {
         node._magicIdentification = null;
         return {error: "Magic needs an input", rows: []};
@@ -22327,6 +22351,7 @@ async function runMagicNode(node, inputBytes, argValues, opts = {}) {
             includeEncoders,
             includeStego,
             depth,
+            maxChunks: inputBytes.length > MAGIC_LARGE_INPUT_BYTES ? 1 : undefined,
             shouldStop,
             onStatus: event => {
                 if (event.probed) node._magicProbed = event.probed;
@@ -26397,7 +26422,7 @@ async function copyShareLink() {
  * input from a URL, and a stale or huge entry must not be attached just because it exists. */
 const SHARE_CARRIER_DB = "cipherflow.simple.v1";
 const SHARE_CARRIER_STORE = "carriers";
-const SHARE_CARRIER_MAX = 24 * 1024 * 1024;
+const SHARE_CARRIER_MAX = MAX_ATTACH_BYTES;
 const SHARE_CARRIER_AGE_MS = 15 * 60 * 1000;
 const SHARE_CARRIER_MISS = "The carrier could not be attached — choose the file again.";
 

@@ -29,8 +29,8 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, MP4/M4A and ZIP carriers (A-only, password-triple, chain,
- * decoy, MP4 structural failures, ZIP/CFOP expansion and failure cases).
+ * 4.00 vendor PNG, JPEG, MP4/M4A and ZIP carriers (A-only, password-triple, chain,
+ * decoy, JPEG/MP4 structural failures, ZIP/CFOP expansion and failure cases).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -38,10 +38,10 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all twenty committed OpenPuff 4.01/4.00 vendor fixtures
- * (ten PNG and ten MP4/M4A), including Auto/explicit version, passwords, bit levels,
- * chain order, decoys, MP4 structural failures, ZIP/CFOP envelope handling and the
- * exported size/limit helpers. The `OpenPuff
+ * The `OpenPuff` block runs all thirty-four committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG, fourteen JPEG and ten MP4/M4A), including Auto/explicit version, passwords,
+ * bit levels, chain order, decoys, JPEG/MP4 structural failures, ZIP/CFOP envelope handling
+ * and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -773,7 +773,172 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return Buffer.concat([ftyp, makeOpenPuffBox("moov", traks), makeOpenPuffBox("mdat")]);
     }
 
-    check("OpenPuff has twenty vendor fixtures", fixtures.length === 20, JSON.stringify(fixtures.map(f => f.id)));
+    function openPuffJpegMarkerOffset(buf, code) {
+        let pos = 2;
+        while (pos + 3 < buf.length) {
+            if (buf[pos] !== 0xff) throw new Error("bad JPEG marker sync at " + pos);
+            const c = buf[pos + 1];
+            if (c === code) return pos;
+            if (c === 0xd9) break;
+            const len = buf.readUInt16BE(pos + 2);
+            pos += 2 + len;
+            if (c !== 0xda) continue;
+            while (pos + 1 < buf.length &&
+                !(buf[pos] === 0xff && buf[pos + 1] !== 0x00 &&
+                    !(buf[pos + 1] >= 0xd0 && buf[pos + 1] <= 0xd7))) pos++;
+        }
+        return -1;
+    }
+
+    // Flip the raw amplitude LSB of one selected AC coefficient (|v| >= 16) in a
+    // scan-coded JPEG copy. The chosen byte is not part of an FF 00 stuffing pair,
+    // so the Huffman code length and the byte layout stay valid.
+    function flipOpenPuffJpegSelectedBit(input) {
+        const b = Buffer.from(input);
+        const dcTables = new Map();
+        const acTables = new Map();
+        let frame = null;
+        let scan = null;
+        let pos = 2;
+        while (pos + 3 < b.length) {
+            if (b[pos] !== 0xff) throw new Error("bad JPEG marker sync");
+            const code = b[pos + 1];
+            if (code === 0xd9) break;
+            if (code === 0xd8) { pos += 2; continue; }
+            const len = b.readUInt16BE(pos + 2);
+            const payload = pos + 4;
+            const end = pos + 2 + len;
+            if (code === 0xc0) {
+                const height = b.readUInt16BE(payload + 1);
+                const width = b.readUInt16BE(payload + 3);
+                const ncomp = b[payload + 5];
+                const components = [];
+                for (let i = 0; i < ncomp; i++) {
+                    const p = payload + 6 + 3 * i;
+                    components.push({id: b[p], h: b[p + 1] >> 4, v: b[p + 1] & 0x0f});
+                }
+                frame = {width, height, components};
+            } else if (code === 0xc4) {
+                let o = payload;
+                while (o < end) {
+                    const spec = b[o];
+                    const tableClass = (spec >> 4) & 1;
+                    const tableId = spec & 0x0f;
+                    const counts = b.subarray(o + 1, o + 17);
+                    let sum = 0;
+                    for (const n of counts) sum += n;
+                    const values = b.subarray(o + 17, o + 17 + sum);
+                    const map = new Map();
+                    let huffCode = 0;
+                    let vi = 0;
+                    for (let bits = 1; bits <= 16; bits++) {
+                        for (let n = 0; n < counts[bits - 1]; n++) {
+                            map.set((bits << 16) | huffCode, values[vi++]);
+                            huffCode++;
+                        }
+                        huffCode <<= 1;
+                    }
+                    (tableClass === 0 ? dcTables : acTables).set(tableId, map);
+                    o += 17 + sum;
+                }
+            } else if (code === 0xda) {
+                const ns = b[payload];
+                const scanComponents = [];
+                for (let i = 0; i < ns; i++) {
+                    const id = b[payload + 1 + 2 * i];
+                    const spec = b[payload + 2 + 2 * i];
+                    const comp = frame.components.find(c => c.id === id);
+                    scanComponents.push({...comp, dc: dcTables.get(spec >> 4), ac: acTables.get(spec & 0x0f)});
+                }
+                scan = {start: end, scanComponents};
+                break;
+            }
+            pos = end;
+        }
+        if (!frame || !scan) throw new Error("JPEG fixture header not parsed");
+        const data = [];
+        const physical = [];
+        for (let i = scan.start; i + 1 < b.length;) {
+            if (b[i] === 0xff) {
+                if (b[i + 1] === 0x00) { data.push(0xff); physical.push(i); i += 2; continue; }
+                if (b[i + 1] >= 0xd0 && b[i + 1] <= 0xd7) { i += 2; continue; }
+                break;
+            }
+            data.push(b[i]); physical.push(i); i++;
+        }
+        let bitPos = 0;
+        function readBit() {
+            const byteIndex = bitPos >> 3;
+            if (byteIndex >= data.length) throw new Error("JPEG scan bits exhausted");
+            const bit = (data[byteIndex] >> (7 - (bitPos & 7))) & 1;
+            bitPos++;
+            return bit;
+        }
+        function readBits(n) {
+            let value = 0;
+            for (let i = 0; i < n; i++) value = (value << 1) | readBit();
+            return value;
+        }
+        function decodeHuffman(map) {
+            let code = 0;
+            for (let bits = 1; bits <= 16; bits++) {
+                code = (code << 1) | readBit();
+                const symbol = map.get((bits << 16) | code);
+                if (symbol !== undefined) return symbol;
+            }
+            throw new Error("invalid JPEG Huffman code");
+        }
+        function tryFlip(lsbPos, magnitude, category) {
+            const physOffset = physical[lsbPos >> 3];
+            const mask = 1 << (7 - (lsbPos & 7));
+            const oldByte = b[physOffset];
+            const newByte = oldByte ^ mask;
+            if (oldByte === 0xff || newByte === 0xff) return null;
+            const out = Buffer.from(b);
+            out[physOffset] = newByte;
+            return {bytes: out, magnitude, category, byteOffset: physOffset, mask};
+        }
+        const maxH = Math.max(...frame.components.map(c => c.h));
+        const maxV = Math.max(...frame.components.map(c => c.v));
+        const mcuCols = Math.ceil(frame.width / (8 * maxH));
+        const mcuRows = Math.ceil(frame.height / (8 * maxV));
+        for (let mr = 0; mr < mcuRows; mr++) {
+            for (let mc = 0; mc < mcuCols; mc++) {
+                for (const comp of scan.scanComponents) {
+                    for (let v = 0; v < comp.v; v++) {
+                        for (let h = 0; h < comp.h; h++) {
+                            const dcCategory = decodeHuffman(comp.dc);
+                            if (dcCategory) readBits(dcCategory);
+                            let k = 1;
+                            while (k < 64) {
+                                const rs = decodeHuffman(comp.ac);
+                                const r = rs >> 4;
+                                const s = rs & 0x0f;
+                                if (s === 0) {
+                                    if (r === 15) { k += 16; continue; }
+                                    break;
+                                }
+                                k += r;
+                                if (k >= 64) break;
+                                const raw = readBits(s);
+                                const lsbPos = bitPos - 1;
+                                const value = raw < (1 << (s - 1)) ? raw - ((1 << s) - 1) : raw;
+                                const magnitude = Math.abs(value);
+                                if (magnitude >= 16) {
+                                    const flipped = tryFlip(lsbPos, magnitude, s);
+                                    if (flipped) return flipped;
+                                }
+                                k++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        throw new Error("no safe selected JPEG coefficient bit found");
+    }
+
+    check("OpenPuff has thirty-four vendor fixtures", fixtures.length === 34, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -963,12 +1128,26 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     bytes("OpenPuff ZIP skips non-PNG entries and folders in entry order", mixedZipResult.bytes, chainPayload401);
     check("OpenPuff ZIP skips non-PNG entries stored file name", mixedZipResult.name === "openpuff-chain.txt", `got ${mixedZipResult.name}`);
 
+    const noCarrierZip = makeOpenPuffZip([
+        {name: "folder/", data: Buffer.alloc(0)},
+        {name: "notes.txt", data: Buffer.from("hello")},
+        {name: "nested/", data: Buffer.alloc(0)}
+    ]);
     await expectOpenPuffThrow("OpenPuff rejects a ZIP with only folders and non-carrier entries",
-        () => runOpFile("OpenPuff Extract", makeOpenPuffZip([
-            {name: "folder/", data: Buffer.alloc(0)},
-            {name: "notes.txt", data: Buffer.from("hello")},
-            {name: "nested/", data: Buffer.alloc(0)}
-        ]), chainValues), "specific", "no PNG entries and no MP4 entries");
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no PNG entries and no MP4 entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PNG, MP4 and JPEG entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.");
+    let noCarrierMsg = "";
+    try {
+        await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
+    } catch (e) {
+        noCarrierMsg = String(e && e.message ? e.message : e);
+    }
+    check("OpenPuff ZIP no-entry error full message",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.",
+        noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
         () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.png", data: tinyPng, flags: 1}]), chainValues),
@@ -1200,6 +1379,203 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff rejects a ZIP expanding past 16 MP4 carriers",
         () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenMp4),
             [MP4_A, "", "", "Medium", "4.01", "Auto"]), "specific", "too many carriers");
+
+    // JPEG vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    const JPEG_A = "OpenPuff-Jpeg-Alpha-93";
+    const JPEG_B = "Amber$Quartz-58";
+    const JPEG_C = "Cedar#Lantern-41";
+    const jpegA401 = fs.readFileSync(new URL("openpuff-401-jpeg-a.jpg", fixtureDir));
+    const jpegA400 = fs.readFileSync(new URL("openpuff-400-jpeg-a.jpg", fixtureDir));
+    const plainJpeg = fs.readFileSync(new URL("jsteg.jpg", fixtureDir));
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-a.jpg`, fixtureDir));
+        const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-bcd.jpg`, fixtureDir));
+        const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-chain-1.jpg`, fixtureDir));
+        const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-chain-2.jpg`, fixtureDir));
+        const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-chain.payload.txt`, fixtureDir));
+        const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-decoy.jpg`, fixtureDir));
+        const gray = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-gray.jpg`, fixtureDir));
+        const cmyk = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-cmyk.jpg`, fixtureDir));
+        const wrongVersion = version === "4.01" ? "4.00" : "4.01";
+        const expectedA = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-a.payload.txt`, fixtureDir));
+        const expectedBcd = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-bcd.payload.bin`, fixtureDir));
+
+        const aAuto = await runOpFile("OpenPuff Extract", aCarrier, [JPEG_A, "", "", "Medium", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-jpeg-a · Auto version`, aAuto.bytes, expectedA);
+        check(`openpuff-${prefix}-jpeg-a · Auto stored file name`, aAuto.name === "openpuff-jpeg-note.txt", `got ${aAuto.name}`);
+        const bcdAuto = await runOpFile("OpenPuff Extract", bcdCarrier, [JPEG_A, JPEG_B, JPEG_C, "Maximum", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-jpeg-bcd · Auto version`, bcdAuto.bytes, expectedBcd);
+        check(`openpuff-${prefix}-jpeg-bcd · Auto stored file name`, bcdAuto.name === "openpuff-jpeg-data.bin", `got ${bcdAuto.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} JPEG A carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [JPEG_A, "", "", "Medium", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} JPEG BCD carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [JPEG_A, JPEG_B, JPEG_C, "Maximum", wrongVersion, "Auto"]), "generic");
+
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} JPEG BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [W_A, JPEG_B, JPEG_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} JPEG BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [JPEG_A, W_B, JPEG_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} JPEG BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [JPEG_A, JPEG_B, W_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} JPEG Maximum carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [JPEG_A, JPEG_B, JPEG_C, "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} JPEG Medium carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [JPEG_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+        const rawChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]),
+            [JPEG_A, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-jpeg-chain · raw carrier order (${version})`, rawChain.bytes, chainPayload);
+        check(`openpuff-${prefix}-jpeg-chain · raw stored file name`, rawChain.name === "openpuff-jpeg-chain.txt", `got ${rawChain.name}`);
+        const reversedJpegZip = makeOpenPuffZip([
+            {name: `openpuff-${prefix}-jpeg-chain-2.jpg`, data: chain2},
+            {name: `openpuff-${prefix}-jpeg-chain-1.jpg`, data: chain1}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} JPEG chain ZIP`,
+            () => runOpFile("OpenPuff Extract", reversedJpegZip, [JPEG_A, "", "", "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a single ${version} JPEG chain carrier`,
+            () => runOpFile("OpenPuff Extract", chain1, [JPEG_A, "", "", "Medium", version, "Auto"]), "generic");
+        const extraJpegEnvelope = T.openpuff.packCarriers([chain1, aCarrier, chain2]);
+        await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} JPEG carrier`,
+            () => runOpFile("OpenPuff Extract", extraJpegEnvelope, [JPEG_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        const jpegCfopRowZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-jpeg-chain-2.jpg`, data: chain2}
+        ]);
+        const jpegCfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, jpegCfopRowZip]),
+            [JPEG_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff CFOP row-1 JPEG and row-2 ZIP expands in place (${version})`, jpegCfopChain.bytes, chainPayload);
+        check(`OpenPuff CFOP JPEG row-2 ZIP stored file name (${version})`,
+            jpegCfopChain.name === "openpuff-jpeg-chain.txt", `got ${jpegCfopChain.name}`);
+        const mixedJpegZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: `openpuff-${prefix}-jpeg-chain-1.jpg`, data: chain1},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-jpeg-chain-2.jpg`, data: chain2}
+        ]);
+        const mixedJpegResult = await runOpFile("OpenPuff Extract", mixedJpegZip,
+            [JPEG_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff ZIP skips non-JPEG entries and folders in entry order (${version})`,
+            mixedJpegResult.bytes, chainPayload);
+        check(`OpenPuff JPEG ZIP order stored file name (${version})`,
+            mixedJpegResult.name === "openpuff-jpeg-chain.txt", `got ${mixedJpegResult.name}`);
+
+        const realExpected = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-decoy-real.payload.txt`, fixtureDir));
+        const fakeExpected = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-decoy-fake.payload.txt`, fixtureDir));
+        const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-jpeg-decoy-data · Auto`, realAuto.bytes, realExpected);
+        check(`openpuff-${prefix}-jpeg-decoy-data · Auto stored file name`, realAuto.name === "openpuff-jpeg-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-jpeg-decoy-data · Data only`, realDataOnly.bytes, realExpected);
+        check(`openpuff-${prefix}-jpeg-decoy-data · Data only stored file name`, realDataOnly.name === "openpuff-jpeg-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-jpeg-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-jpeg-decoy-fake · Auto`, fakeAuto.bytes, fakeExpected);
+        check(`openpuff-${prefix}-jpeg-decoy-fake · Auto stored file name`, fakeAuto.name === "openpuff-jpeg-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-jpeg-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, fakeExpected);
+        check(`openpuff-${prefix}-jpeg-decoy-fake · Decoy only stored file name`, fakeDecoyOnly.name === "openpuff-jpeg-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-jpeg-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+
+        const aDataOnly = await runOpFile("OpenPuff Extract", aCarrier, [JPEG_A, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-jpeg-a · Data only`, aDataOnly.bytes, expectedA);
+        check(`openpuff-${prefix}-jpeg-a · Data only stored file name`, aDataOnly.name === "openpuff-jpeg-note.txt", `got ${aDataOnly.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only JPEG carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [JPEG_A, "", "", "Medium", version, "Decoy only"]), "generic");
+
+        for (const [kind, carrier, stored] of [["gray", gray, "openpuff-jpeg-gray.txt"], ["cmyk", cmyk, "openpuff-jpeg-cmyk.txt"]]) {
+            const expected = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-${kind}.payload.txt`, fixtureDir));
+            for (const [tag, versionArg] of [["explicit", version], ["Auto", "Auto"]]) {
+                const got = await runOpFile("OpenPuff Extract", carrier, [JPEG_A, "", "", "Medium", versionArg, "Auto"]);
+                bytes(`openpuff-${prefix}-jpeg-${kind} · ${tag}`, got.bytes, expected);
+                check(`openpuff-${prefix}-jpeg-${kind} · ${tag} stored file name`, got.name === stored, `got ${got.name}`);
+            }
+        }
+
+        await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} JPEG carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.jpg", data: aCarrier, flags: 1}]),
+                [JPEG_A, "", "", "Medium", version, "Auto"]), "specific", "secret.jpg");
+        await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} JPEG carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.jpg", data: aCarrier, method: 12}]),
+                [JPEG_A, "", "", "Medium", version, "Auto"]), "specific", "weird.jpg");
+        const seventeenJpeg = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.jpg`, data: jpegA401}));
+        await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} JPEG carriers`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenJpeg),
+                [JPEG_A, "", "", "Medium", version, "Auto"]), "specific", "too many carriers");
+    }
+
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a plain valid baseline JPEG",
+        () => runOpFile("OpenPuff Extract", plainJpeg, [JPEG_A, "", "", "Medium", "Auto", "Auto"]), "generic");
+    const plainJpegZip = makeOpenPuffZip([
+        {name: "notes.txt", data: Buffer.from("hello")},
+        {name: "cover.jpg", data: plainJpeg},
+        {name: "folder/", data: Buffer.alloc(0)}
+    ]);
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a ZIP with a plain JPEG entry",
+        () => runOpFile("OpenPuff Extract", plainJpegZip, [JPEG_A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    await expectOpenPuffThrow("OpenPuff rejects a truncated JPEG carrier",
+        () => runOpFile("OpenPuff Extract", jpegA401.subarray(0, 5000), [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "Carrier 1: JPEG");
+    const badJpegLength = Buffer.from(jpegA401);
+    badJpegLength.writeUInt16BE(1, 4);
+    await expectOpenPuffThrow("OpenPuff rejects a JPEG with an invalid segment length",
+        () => runOpFile("OpenPuff Extract", badJpegLength, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "Carrier 1: JPEG APP0 segment at offset 2 has invalid marker length 1.");
+    const jpegSof = openPuffJpegMarkerOffset(jpegA401, 0xc0);
+    check("OpenPuff JPEG test locates the SOF0 marker", jpegSof > 0 && jpegSof < jpegA401.length, String(jpegSof));
+    const missingSofJpeg = Buffer.from(jpegA401);
+    missingSofJpeg[jpegSof + 1] = 0xfe;
+    await expectOpenPuffThrow("OpenPuff rejects a JPEG missing its required SOF0 marker",
+        () => runOpFile("OpenPuff Extract", missingSofJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "SOS appears before any SOF0 frame");
+    const progressiveJpeg = Buffer.from(jpegA401);
+    progressiveJpeg[jpegSof + 1] = 0xc2;
+    await expectOpenPuffThrow("OpenPuff rejects a progressive SOF2 JPEG",
+        () => runOpFile("OpenPuff Extract", progressiveJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "SOF2 progressive");
+    const twelveBitJpeg = Buffer.from(jpegA401);
+    twelveBitJpeg[jpegSof + 4] = 12;
+    await expectOpenPuffThrow("OpenPuff rejects a 12-bit JPEG",
+        () => runOpFile("OpenPuff Extract", twelveBitJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "precision is 12 bits");
+    const fiveComponentJpeg = Buffer.from(jpegA401);
+    fiveComponentJpeg[jpegSof + 9] = 5;
+    await expectOpenPuffThrow("OpenPuff rejects a five-component JPEG",
+        () => runOpFile("OpenPuff Extract", fiveComponentJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "5 components");
+    const badSamplingJpeg = Buffer.from(jpegA401);
+    badSamplingJpeg[jpegSof + 11] = 0x32;
+    await expectOpenPuffThrow("OpenPuff rejects an unsupported JPEG sampling factor",
+        () => runOpFile("OpenPuff Extract", badSamplingJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "unsupported sampling 3x2");
+    const overLimitJpeg = Buffer.from(jpegA401);
+    overLimitJpeg.writeUInt16BE(20000, jpegSof + 5);
+    overLimitJpeg.writeUInt16BE(20000, jpegSof + 7);
+    await expectOpenPuffThrow("OpenPuff rejects an over-limit JPEG dimension header",
+        () => runOpFile("OpenPuff Extract", overLimitJpeg, [JPEG_A, "", "", "Medium", "4.01", "Auto"]),
+        "specific", "100 megapixel decode limit");
+    const damagedJpeg = flipOpenPuffJpegSelectedBit(jpegA401);
+    check("OpenPuff damaged-carrier test JPEG flips one selected amplitude LSB",
+        damagedJpeg.magnitude >= 16 && damagedJpeg.category >= 2 && !damagedJpeg.bytes.equals(jpegA401),
+        JSON.stringify({magnitude: damagedJpeg.magnitude, category: damagedJpeg.category, byteOffset: damagedJpeg.byteOffset, mask: damagedJpeg.mask}));
+    await expectOpenPuffThrow("OpenPuff rejects a damaged JPEG selected coefficient bit",
+        () => runOpFile("OpenPuff Extract", damagedJpeg.bytes, [JPEG_A, "", "", "Medium", "4.01", "Auto"]), "generic");
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const mixedPng = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-mixed-1.png`, fixtureDir));
+        const mixedJpeg = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-mixed-2.jpg`, fixtureDir));
+        const mixedPayload = fs.readFileSync(new URL(`openpuff-${prefix}-jpeg-mixed.payload.txt`, fixtureDir));
+        const mixedGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([mixedPng, mixedJpeg]),
+            [JPEG_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff mixed PNG/JPEG CFOP chain (${version})`, mixedGot.bytes, mixedPayload);
+        check(`OpenPuff mixed PNG/JPEG CFOP chain stored file name (${version})`,
+            mixedGot.name === "openpuff-mixed-note.txt", `got ${mixedGot.name}`);
+    }
 }
 
 /* -------------------------------------------------------------------- JSteg */

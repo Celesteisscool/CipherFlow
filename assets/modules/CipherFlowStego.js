@@ -18017,12 +18017,21 @@ var CF_OPENPUFF_CRYPTO = (function () {
  * Import-free plain script, concatenated into the generated CipherFlowStego worker
  * module after openpuff-crypto.js. It reconstructs the 4.01 and 4.00 carrier rules
  * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3,
- * and .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule):
+ * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule, and
+ * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule):
  *
- *   - PNG and MP4/M4A carriers use a shared decoded-carrier interface: label, kind,
- *     selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
+ *   - PNG, JPEG and MP4/M4A carriers use a shared decoded-carrier interface: label,
+ *     kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
+ *   - JPEG is pre-validated as a single interleaved baseline Huffman SOF0 stream
+ *     (8-bit, 1..4 components, sampling h/v 1..2, grayscale h==v, defined DHT tables,
+ *     Ss=0/Se=63, one frame/scan, EOI) and decoded with cfDecodeJpegCoefficients. Walk
+ *     MCU-interleaved blocks in scan component order (each component vertical then
+ *     horizontal), AC coefficients in zigzag order 1..63 (DC skipped); select
+ *     |quantized v| >= 16 and read the raw JPEG amplitude LSB
+ *     (abs(v) & 1) ^ (v < 0 ? 1 : 0). S is the selected count and whitening seed;
+ *     the trailing S % 13 bits are ignored. Padded edge MCU blocks participate;
  *   - MP4/M4A is a direct bounds-checked ISO BMFF walk. Every recognized leaf box
  *     selected 24 bits from bytes 1..3 of its first FullBox word; then each selected
  *     non-last chunk (chunks sorted by carrier offset) contributes the 8 bits of the
@@ -18051,6 +18060,10 @@ var CF_OPENPUFF = (function () {
     // Local safety cap for inflated PNG data. A compressed image may declare
     // enormous dimensions; reject it before inflating or allocating pixels.
     var MAX_PIXEL_BYTES = 1024 * 1024 * 1024;
+    // JPEG decode caps: match the coefficient decoder's 100 MP / 512 MB limits
+    // before it allocates block grids or starts entropy decoding.
+    var MAX_JPEG_PIXELS = 100 * 1000 * 1000;
+    var MAX_JPEG_COEFF_BYTES = 512 * 1024 * 1024;
     var BIT_LEVELS = ["Minimum", "Very Low", "Low", "Medium", "High", "Very High", "Maximum"];
     var VERSIONS = ["Auto", "4.01", "4.00"];
     var MODES = ["Auto", "Data only", "Decoy only"];
@@ -18129,6 +18142,10 @@ var CF_OPENPUFF = (function () {
         return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
     }
 
+    function readBE16(bytes, offset) {
+        return (bytes[offset] << 8) | bytes[offset + 1];
+    }
+
     function toUint8(value, label) {
         if (value instanceof Uint8Array) return value;
         if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -18138,7 +18155,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, MP4 or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4 or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -18463,6 +18480,357 @@ var CF_OPENPUFF = (function () {
 
     function countCarrierBits(carrier) {
         return carrier.forEachSelectedBit(null);
+    }
+
+    /* ------------------------------------------------------------ JPEG carrier decode
+     * Baseline Huffman JPEG carriers are pre-validated against the recovered marker
+     * contract, then decoded to quantized DCT blocks with cfDecodeJpegCoefficients.
+     * No canvas, WebCodecs or external decoder is used.
+     */
+    var JPEG_SOF_NAMES = {
+        0xC1: "SOF1 extended sequential",
+        0xC2: "SOF2 progressive",
+        0xC3: "SOF3 lossless",
+        0xC5: "SOF5 differential sequential",
+        0xC6: "SOF6 differential progressive",
+        0xC7: "SOF7 differential lossless",
+        0xC9: "SOF9 arithmetic sequential",
+        0xCA: "SOF10 arithmetic progressive",
+        0xCB: "SOF11 arithmetic lossless",
+        0xCD: "SOF13 differential arithmetic sequential",
+        0xCE: "SOF14 differential arithmetic progressive",
+        0xCF: "SOF15 differential arithmetic lossless"
+    };
+    var JPEG_DCT_ZIGZAG = [
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+        12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+        58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
+    ];
+
+    function failJpeg(label, detail) {
+        failFatal(label + ": " + detail);
+    }
+
+    function isJpegInput(bytes) {
+        return !!bytes && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    }
+
+    function jpegSegment(bytes, markerOffset, label, name) {
+        if (markerOffset + 4 > bytes.length) {
+            failJpeg(label, "truncated JPEG " + name + " segment at offset " + markerOffset + ".");
+        }
+        var length = readBE16(bytes, markerOffset + 2);
+        if (length < 2) {
+            failJpeg(label, "JPEG " + name + " segment at offset " + markerOffset + " has invalid marker length " + length + ".");
+        }
+        if (markerOffset + 2 + length > bytes.length) {
+            failJpeg(label, "JPEG " + name + " segment at offset " + markerOffset + " extends past the end of the input.");
+        }
+        return {length: length, end: markerOffset + 2 + length, payloadOffset: markerOffset + 4, payloadLength: length - 2};
+    }
+
+    function jpegScanEnd(bytes, start, label) {
+        var i = start;
+        while (i < bytes.length) {
+            if (bytes[i] !== 0xff) { i++; continue; }
+            if (i + 1 >= bytes.length) {
+                failJpeg(label, "JPEG scan at offset " + start + " ends with a truncated marker prefix.");
+            }
+            var code = bytes[i + 1];
+            if (code === 0x00 || (code >= 0xd0 && code <= 0xd7)) { i += 2; continue; }
+            return i;
+        }
+        failJpeg(label, "JPEG scan at offset " + start + " is truncated before the next marker/EOI.");
+    }
+
+    function validateJpegHuffmanCounts(counts, label, offset) {
+        var used = 0;
+        for (var bits = 1; bits <= 16; bits++) {
+            used <<= 1;
+            if (counts[bits - 1] > (1 << bits) - used) {
+                failJpeg(label, "JPEG DHT table at offset " + offset + " is oversubscribed at code length " + bits + ".");
+            }
+            used += counts[bits - 1];
+        }
+    }
+
+    // Recovered marker contract shared by 4.01 and 4.00 (see recovered-jpeg.md).
+    function parseJpegCarrier(bytes, label) {
+        if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+            failJpeg(label, "JPEG is missing its SOI marker (FF D8) at offset 0.");
+        }
+        var dhtDc = [];
+        var dhtAc = [];
+        for (var t = 0; t < 16; t++) { dhtDc.push(false); dhtAc.push(false); }
+        var frame = null;
+        var scan = null;
+        var scanComponents = [];
+        var dri = null;
+        var eoiFound = false;
+        var trailingBytes = 0;
+        var pos = 2;
+        while (pos < bytes.length) {
+            if (pos + 2 > bytes.length) {
+                failJpeg(label, "JPEG is truncated in a marker at offset " + pos + ".");
+            }
+            if (bytes[pos] !== 0xff) {
+                failJpeg(label, "JPEG expected a marker prefix FF at offset " + pos + ", found 0x" + bytes[pos].toString(16) + ".");
+            }
+            var markerOffset = pos;
+            var code = bytes[pos + 1];
+            pos += 2;
+            if (code === 0xd8) {
+                failJpeg(label, "JPEG has an unexpected SOI marker at offset " + markerOffset + ".");
+            }
+            if (code === 0xd9) {
+                eoiFound = true;
+                trailingBytes = bytes.length - pos;
+                break;
+            }
+            if (JPEG_SOF_NAMES[code]) {
+                failJpeg(label, "JPEG uses unsupported " + JPEG_SOF_NAMES[code] + " marker FF" + code.toString(16).toUpperCase() + "; only baseline SOF0 is supported.");
+            }
+            if (code === 0xc0) {
+                var sof = jpegSegment(bytes, markerOffset, label, "SOF0");
+                if (frame) failJpeg(label, "JPEG has more than one SOF0 frame; only a single frame is supported.");
+                var p = sof.payloadOffset;
+                if (sof.payloadLength < 6) failJpeg(label, "JPEG SOF0 segment is too short for its frame header.");
+                var precision = bytes[p];
+                if (precision !== 8) {
+                    failJpeg(label, "JPEG SOF0 precision is " + precision + " bits; only 8-bit baseline JPEG is supported.");
+                }
+                var height = readBE16(bytes, p + 1);
+                var width = readBE16(bytes, p + 3);
+                if (width === 0 || height === 0) {
+                    failJpeg(label, "JPEG SOF0 has invalid dimensions " + width + "x" + height + ".");
+                }
+                var ncomp = bytes[p + 5];
+                if (ncomp < 1 || ncomp > 4) {
+                    failJpeg(label, "JPEG SOF0 has " + ncomp + " components; OpenPuff supports 1 to 4.");
+                }
+                if (sof.payloadLength < 6 + 3 * ncomp) {
+                    failJpeg(label, "JPEG SOF0 payload is too short for " + ncomp + " components.");
+                }
+                var components = [];
+                for (var ci = 0; ci < ncomp; ci++) {
+                    var base = p + 6 + 3 * ci;
+                    var id = bytes[base];
+                    var hv = bytes[base + 1];
+                    var h = hv >> 4, v = hv & 0x0f;
+                    if (h < 1 || h > 2 || v < 1 || v > 2) {
+                        failJpeg(label, "JPEG SOF0 component " + id + " has unsupported sampling " + h + "x" + v + "; h and v must be 1 or 2.");
+                    }
+                    if (ncomp === 1 && h !== v) {
+                        failJpeg(label, "JPEG grayscale SOF0 component " + id + " must have equal h/v sampling, got " + h + "x" + v + ".");
+                    }
+                    for (var di = 0; di < components.length; di++) {
+                        if (components[di].id === id) failJpeg(label, "JPEG SOF0 repeats component id " + id + ".");
+                    }
+                    components.push({id: id, h: h, v: v, quantId: bytes[base + 2]});
+                }
+                var maxH = 1, maxV = 1;
+                for (ci = 0; ci < components.length; ci++) {
+                    if (components[ci].h > maxH) maxH = components[ci].h;
+                    if (components[ci].v > maxV) maxV = components[ci].v;
+                }
+                if (width * height > MAX_JPEG_PIXELS) {
+                    failJpeg(label, "JPEG dimensions " + width + "x" + height + " exceed the local 100 megapixel decode limit.");
+                }
+                var mcuCols = Math.ceil(width / (8 * maxH));
+                var mcuRows = Math.ceil(height / (8 * maxV));
+                var blockCount = 0;
+                for (ci = 0; ci < components.length; ci++) {
+                    blockCount += (mcuCols * components[ci].h) * (mcuRows * components[ci].v);
+                }
+                if (blockCount > Math.floor(MAX_JPEG_COEFF_BYTES / 256)) {
+                    failJpeg(label, "JPEG coefficient blocks (" + blockCount + ") exceed the local 512 MB decode limit.");
+                }
+                frame = {width: width, height: height, components: components, maxH: maxH, maxV: maxV};
+                pos = sof.end;
+                continue;
+            }
+            if (code === 0xc4) {
+                var dht = jpegSegment(bytes, markerOffset, label, "DHT");
+                var hoff = dht.payloadOffset;
+                var hend = dht.end;
+                while (hoff < hend) {
+                    if (hend - hoff < 17) failJpeg(label, "JPEG DHT table at offset " + hoff + " is too short for its counts header.");
+                    var spec = bytes[hoff];
+                    if ((spec & 0xe0) !== 0) {
+                        failJpeg(label, "JPEG DHT table spec 0x" + spec.toString(16) + " at offset " + hoff + " has reserved bits set.");
+                    }
+                    var tableClass = (spec >> 4) & 1;
+                    var tableId = spec & 0x0f;
+                    var counts = [];
+                    var countSum = 0;
+                    for (var bi = 0; bi < 16; bi++) {
+                        var c = bytes[hoff + 1 + bi];
+                        counts.push(c);
+                        countSum += c;
+                    }
+                    if (hend - hoff < 17 + countSum) {
+                        failJpeg(label, "JPEG DHT table at offset " + hoff + " is truncated for " + countSum + " symbols.");
+                    }
+                    validateJpegHuffmanCounts(counts, label, hoff);
+                    if (tableClass === 0) dhtDc[tableId] = true; else dhtAc[tableId] = true;
+                    hoff += 17 + countSum;
+                }
+                pos = dht.end;
+                continue;
+            }
+            if (code === 0xdb) {
+                var dqt = jpegSegment(bytes, markerOffset, label, "DQT");
+                pos = dqt.end;
+                continue;
+            }
+            if (code === 0xdd) {
+                var driSeg = jpegSegment(bytes, markerOffset, label, "DRI");
+                if (driSeg.length !== 4) {
+                    failJpeg(label, "JPEG DRI segment at offset " + markerOffset + " must have length 4, got " + driSeg.length + ".");
+                }
+                dri = readBE16(bytes, driSeg.payloadOffset);
+                pos = driSeg.end;
+                continue;
+            }
+            if (code === 0xda) {
+                var sos = jpegSegment(bytes, markerOffset, label, "SOS");
+                if (scan) failJpeg(label, "JPEG has multiple SOS scans; only one interleaved baseline scan is supported.");
+                if (!frame) failJpeg(label, "JPEG SOS appears before any SOF0 frame.");
+                var sp = sos.payloadOffset;
+                if (sos.payloadLength < 4) failJpeg(label, "JPEG SOS segment is too short for its scan header.");
+                var ns = bytes[sp];
+                if (ns < 1 || ns > 4 || ns > frame.components.length) {
+                    failJpeg(label, "JPEG SOS declares " + ns + " scan components; expected 1 to " + Math.min(4, frame.components.length) + ".");
+                }
+                if (sos.payloadLength < 4 + 2 * ns) {
+                    failJpeg(label, "JPEG SOS payload is too short for " + ns + " scan components.");
+                }
+                var ss = bytes[sp + 1 + 2 * ns];
+                var se = bytes[sp + 2 + 2 * ns];
+                if (ss !== 0 || se !== 0x3f) {
+                    failJpeg(label, "JPEG SOS spectral selection Ss=" + ss + " Se=" + se + " is not baseline (expected 0..63).");
+                }
+                if (ns !== frame.components.length) {
+                    failJpeg(label, "JPEG SOS has " + ns + " component(s) for a " + frame.components.length + "-component frame; only a single interleaved scan is supported.");
+                }
+                var sosComps = [];
+                for (var si = 0; si < ns; si++) {
+                    var sid = bytes[sp + 1 + 2 * si];
+                    var tableSpec = bytes[sp + 2 + 2 * si];
+                    var foundComp = null;
+                    for (var fi = 0; fi < frame.components.length; fi++) {
+                        if (frame.components[fi].id === sid) { foundComp = frame.components[fi]; break; }
+                    }
+                    if (!foundComp) failJpeg(label, "JPEG SOS references frame component id " + sid + " that is not in SOF0.");
+                    for (var si2 = 0; si2 < sosComps.length; si2++) {
+                        if (sosComps[si2].id === sid) failJpeg(label, "JPEG SOS repeats component id " + sid + ".");
+                    }
+                    var dcId = tableSpec >> 4;
+                    var acId = tableSpec & 0x0f;
+                    if (!dhtDc[dcId] || !dhtAc[acId]) {
+                        failJpeg(label, "JPEG SOS component " + sid + " references undefined Huffman table(s) DC=" + dcId + " AC=" + acId + ".");
+                    }
+                    sosComps.push(foundComp);
+                }
+                var scanStart = sos.end;
+                var scanEnd = jpegScanEnd(bytes, scanStart, label);
+                scanComponents = sosComps;
+                scan = {start: scanStart, end: scanEnd};
+                pos = scanEnd;
+                continue;
+            }
+            if (code === 0xe0) {
+                var app0 = jpegSegment(bytes, markerOffset, label, "APP0");
+                pos = app0.end;
+                continue;
+            }
+            if ((code >= 0x02 && code <= 0xbf) || (code >= 0xe1 && code <= 0xfe)) {
+                var genericName = code >= 0xe1 && code <= 0xef ? "APP" + (code - 0xe0) : (code === 0xfe ? "COM" : "marker FF" + code.toString(16).toUpperCase());
+                var genericSeg = jpegSegment(bytes, markerOffset, label, genericName);
+                pos = genericSeg.end;
+                continue;
+            }
+            failJpeg(label, "JPEG uses unsupported marker FF" + code.toString(16).toUpperCase() + " at offset " + markerOffset + ".");
+        }
+        if (!eoiFound) failJpeg(label, "JPEG is missing its EOI marker (FF D9).");
+        if (!frame) failJpeg(label, "JPEG is missing its required SOF0 baseline frame marker.");
+        if (!scan) failJpeg(label, "JPEG is missing its required SOS scan marker.");
+        return {
+            width: frame.width,
+            height: frame.height,
+            components: frame.components,
+            maxH: frame.maxH,
+            maxV: frame.maxV,
+            scanComponents: scanComponents,
+            dri: dri,
+            trailingBytes: trailingBytes
+        };
+    }
+
+    function makeJpegCarrier(label, bytes) {
+        var structure = parseJpegCarrier(bytes, label);
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            failJpeg(label, "JPEG entropy/coefficient decode failed: " + (err && err.message ? err.message : String(err)));
+        }
+        if (!decoded || !decoded.components || decoded.components.length !== structure.components.length ||
+            decoded.width !== structure.width || decoded.height !== structure.height) {
+            failJpeg(label, "JPEG coefficient decode did not match the SOF0 frame.");
+        }
+        var byId = {};
+        for (var i = 0; i < decoded.components.length; i++) byId[decoded.components[i].id] = decoded.components[i];
+        var ordered = [];
+        for (i = 0; i < structure.scanComponents.length; i++) {
+            var sc = structure.scanComponents[i];
+            var dcomp = byId[sc.id];
+            if (!dcomp || dcomp.h !== sc.h || dcomp.v !== sc.v) {
+                failJpeg(label, "JPEG coefficient decoder component " + sc.id + " disagrees with SOF0/SOS.");
+            }
+            ordered.push(dcomp);
+        }
+        var mcuCols = Math.ceil(decoded.width / (8 * structure.maxH));
+        var mcuRows = Math.ceil(decoded.height / (8 * structure.maxV));
+        function forEachSelectedBit(callback) {
+            var count = 0;
+            for (var mr = 0; mr < mcuRows; mr++) {
+                for (var mc = 0; mc < mcuCols; mc++) {
+                    for (var ci = 0; ci < ordered.length; ci++) {
+                        var comp = ordered[ci];
+                        for (var v = 0; v < comp.v; v++) {
+                            var row = comp.blocks[mr * comp.v + v];
+                            for (var h = 0; h < comp.h; h++) {
+                                var block = row && row[mc * comp.h + h];
+                                if (!block) continue;
+                                for (var k = 1; k < 64; k++) {
+                                    var val = block[JPEG_DCT_ZIGZAG[k]];
+                                    var mag = val < 0 ? -val : val;
+                                    if (mag < 16) continue;
+                                    var bit = (mag & 1) ^ (val < 0 ? 1 : 0);
+                                    if (callback) callback(bit);
+                                    count++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return count;
+        }
+        return {
+            label: label,
+            kind: "jpeg",
+            width: decoded.width,
+            height: decoded.height,
+            maxH: structure.maxH,
+            maxV: structure.maxV,
+            mcuColumns: mcuCols,
+            mcuRows: mcuRows,
+            components: ordered,
+            forEachSelectedBit: forEachSelectedBit
+        };
     }
 
     /* ------------------------------------------------------------ MP4 carrier decode
@@ -18950,6 +19318,9 @@ var CF_OPENPUFF = (function () {
             if (CF_STEGO.isPngInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "png"});
+            } else if (isJpegInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "jpeg"});
             } else if (isMp4Input(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mp4"});
@@ -18965,7 +19336,7 @@ var CF_OPENPUFF = (function () {
                 var supportedCount = 0;
                 for (var e = 0; e < entries.length; e++) {
                     var entry = entries[e];
-                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isMp4Input(entry.data) ? "mp4" : "");
+                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isJpegInput(entry.data) ? "jpeg" : (isMp4Input(entry.data) ? "mp4" : ""));
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -18976,9 +19347,9 @@ var CF_OPENPUFF = (function () {
                     list.push({label: label + " ZIP entry \"" + entry.name + "\"", bytes: entry.data, kind: entryKind});
                     supportedCount++;
                 }
-                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries.");
+                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.");
             } else {
-                failOpenPuff(label + " must be a PNG, MP4 or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4 or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -18996,6 +19367,8 @@ var CF_OPENPUFF = (function () {
             try {
                 if (prepared[i].kind === "mp4") {
                     carrier = parseMp4Carrier(prepared[i].bytes, prepared[i].label);
+                } else if (prepared[i].kind === "jpeg") {
+                    carrier = makeJpegCarrier(prepared[i].label, prepared[i].bytes);
                 } else {
                     var png = await decodePng(prepared[i].bytes, prepared[i].label);
                     carrier = makePngCarrier(prepared[i].label, png);
@@ -19003,6 +19376,7 @@ var CF_OPENPUFF = (function () {
             } catch (err) {
                 if (err && (err.cfOpenpuffFatal || String(err.message || "").indexOf("OpenPuff:") === 0)) throw err;
                 if (prepared[i].kind === "mp4") failMp4(prepared[i].label, "malformed or truncated MP4.");
+                if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);
@@ -23469,7 +23843,7 @@ var CF_SPECS = [
     {
         name: "OpenPuff Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OpenPuff 4.01 or 4.00. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers, or progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name), or one normal ZIP whose supported entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG or MP4 entries fails). Supported MP4/M4A carriers start with an ftyp box at offset 0 and have up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. The node editor sends carrier rows in a CFOP envelope, with PNG, MP4 and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG or MP4 carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error. Use the original PNG, MP4 or M4A carriers that OpenPuff wrote; re-saving, recompressing or remuxing them can change the carrier bits.",
+        description: "Extracts a file hidden by OpenPuff 4.00 or 4.01. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers; supported baseline JPEG carriers (the manual's .jpg, .jpe, .jpeg and .jfif extensions are recognized by content, not by file name; 8-bit baseline DCT-JFIF Huffman, 1 to 4 planes, sampling factor h/v 1 or 2 with equal h/v for grayscale, single interleaved scan; progressive, arithmetic, lossless and malformed JPEGs fail specifically); or progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name), or one normal ZIP whose supported PNG, JPEG or MP4 entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG, JPEG or MP4 entries fails). Supported MP4/M4A carriers start with an ftyp box at offset 0 and have up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. The node editor sends carrier rows in a CFOP envelope, with PNG, JPEG, MP4 and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG, JPEG or MP4 carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error. Use the original PNG, JPEG, MP4 or M4A carriers that OpenPuff wrote; re-saving, recompressing or remuxing them can change the carrier bits.",
         args: [{"name":"Password A","type":"string","value":""},{"name":"Password B","type":"string","value":""},{"name":"Password C","type":"string","value":""},{"name":"Bit selection","type":"option","value":["Minimum","Very Low","Low","Medium","High","Very High","Maximum"],"defaultIndex":3},{"name":"Version","type":"option","value":["Auto","4.01","4.00"],"defaultIndex":0},{"name":"Mode","type":"option","value":["Auto","Data only","Decoy only"],"defaultIndex":0}],
         inputType: "ArrayBuffer",
         outputType: "List<File>",

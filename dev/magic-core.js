@@ -6069,7 +6069,7 @@
         ["StegX Extract", ["bmp", "png", "wav", "avi", "flv", "mp3"]],
         ["StegX (Delta-Sec) Extract", ["png"]],
         ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "mp4"]]
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4"]]
     ]);
     // Base58 and Base62 turn the whole input into one big integer, so their cost grows far
     // faster than the input. A 94 KB PNG spent the whole 120-second probe budget inside To

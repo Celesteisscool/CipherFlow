@@ -910,7 +910,7 @@ function packOpenPuffCarriers(carriers) {
         if (value instanceof Uint8Array) bytes = value;
         else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
         else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-        else throw new Error(`OpenPuff: Carrier ${i + 1} must be a binary PNG, MP4 or ZIP stream.`);
+        else throw new Error(`OpenPuff: Carrier ${i + 1} must be a binary PNG, JPEG, MP4 or ZIP stream.`);
         if (bytes.length > OPENPUFF_MAX_CARRIER_BYTES) throw new Error(`OpenPuff: Carrier ${i + 1} is larger than 256 MB.`);
         parts.push(bytes);
         total += 4 + bytes.length;
@@ -3278,7 +3278,7 @@ async function readFileToOpInput(node, file) {
 }
 
 // An OpenPuff node replaces the normal input row with ordered carrier rows. Each row
-// has a stable wire port, an optional attached PNG/MP4/ZIP, a picker and a drag handle.
+// has a stable wire port, an optional attached PNG/JPEG/MP4/ZIP, a picker and a drag handle.
 function buildOpenPuffNode(node) {
     const rows = openpuffRows(node);
     const wrap = document.createElement("div");
@@ -3289,8 +3289,8 @@ function buildOpenPuffNode(node) {
     rows.forEach((row, index) => list.appendChild(buildOpenPuffRow(node, row, index, rows.length)));
     const hint = document.createElement("div");
     hint.className = "openpuff-hint";
-    hint.title = "PNG, MP4 or ZIP · 16 rows max · 256 MB per carrier";
-    hint.textContent = "PNG, MP4 or ZIP · 16 rows max · 256 MB per carrier";
+    hint.title = "PNG, JPEG, MP4 or ZIP · 16 rows max · 256 MB per carrier";
+    hint.textContent = "PNG, JPEG, MP4 or ZIP · 16 rows max · 256 MB per carrier";
     const add = document.createElement("button");
     add.type = "button";
     add.className = "join-add openpuff-add";
@@ -3314,17 +3314,17 @@ function buildOpenPuffRow(node, row, index, rowCount) {
     rowEl.dataset.rowId = String(row.id);
     const attachChip = row.fileAttached
         ? `<span class="openpuff-file" title="${esc(row.fileName || "Attached file")}"><span class="openpuff-file-icon">${iconFill("file")}</span><span class="openpuff-file-name">${esc(row.fileName || "Attached file")}</span><span class="bytes">${formatBytes(row.fileSize || 0)}</span></span>`
-        : `<span class="openpuff-file-hint">PNG/MP4/ZIP</span>`;
+        : `<span class="openpuff-file-hint">PNG/JPEG/MP4/ZIP</span>`;
     rowEl.innerHTML = `
         <button type="button" class="openpuff-drag" title="Drag to reorder Carrier ${index + 1}" aria-label="Drag to reorder Carrier ${index + 1}">⋮⋮</button>
         <span class="openpuff-label">Carrier ${index + 1}</span>
-        <span class="port in${edge ? " connected" : ""}" data-port="${esc(port)}" title="${edge ? `Carrier ${index + 1} is wired; the wire overrides the attachment` : `Wire a PNG, MP4 or ZIP into Carrier ${index + 1}`}"></span>
+        <span class="port in${edge ? " connected" : ""}" data-port="${esc(port)}" title="${edge ? `Carrier ${index + 1} is wired; the wire overrides the attachment` : `Wire a PNG, JPEG, MP4 or ZIP into Carrier ${index + 1}`}"></span>
         <span class="openpuff-wire">${edge ? chipHtml(src, edge) : ""}</span>
         <div class="openpuff-attach${edge ? " overridden" : ""}">
             ${attachChip}
             ${edge ? `<span class="openpuff-wire-used" title="The wire into Carrier ${index + 1} overrides the attached file; the attachment stays saved.">wire used</span>` : ""}
-            <button type="button" class="openpuff-pick" title="Choose a PNG, MP4 or ZIP for Carrier ${index + 1}">${iconFill("folder")}<span>${row.fileAttached ? "Replace" : "Choose"}</span></button>
-            <input type="file" hidden accept=".png,.zip,.mp4,.mpg4,.mpeg4,.m4a,.m4v,.mp4a,.mp4v,image/png,application/zip,video/mp4,audio/mp4">
+            <button type="button" class="openpuff-pick" title="Choose a PNG, JPEG, MP4 or ZIP for Carrier ${index + 1}">${iconFill("folder")}<span>${row.fileAttached ? "Replace" : "Choose"}</span></button>
+            <input type="file" hidden accept=".png,.jpg,.jpe,.jpeg,.jfif,.zip,.mp4,.mpg4,.mpeg4,.m4a,.m4v,.mp4a,.mp4v,image/png,image/jpeg,application/zip,video/mp4,audio/mp4">
         </div>
         ${rowCount > 1 ? `<button type="button" class="openpuff-remove" data-action="openpuff-remove-row" data-node="${node.id}" data-row="${row.id}" title="Remove Carrier ${index + 1}" aria-label="Remove Carrier ${index + 1}">${iconFill("x")}</button>` : ""}
     `;
@@ -3429,6 +3429,17 @@ async function openpuffFileLooksLikePng(file) {
     }
 }
 
+async function openpuffFileLooksLikeJpeg(file) {
+    if (file.type === "image/jpeg") return true;
+    if (/\.(?:jpg|jpe|jpeg|jfif)$/i.test(file.name || "")) return true;
+    try {
+        const head = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+        return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    } catch {
+        return false;
+    }
+}
+
 async function openpuffFileLooksLikeMp4(file) {
     if (file.type === "video/mp4" || file.type === "audio/mp4") return true;
     if (/\.(?:mp4|mpg4|mpeg4|m4a|m4v|mp4a|mp4v)$/i.test(file.name || "")) return true;
@@ -3450,6 +3461,10 @@ async function readFileToOpenPuffRow(node, rowId, file) {
         if (index < 0) return;
         if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikePng(file)) {
             toast(`OpenPuff: Carrier ${index + 1} PNG is larger than 256 MB.`, "error");
+            return;
+        }
+        if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikeJpeg(file)) {
+            toast(`OpenPuff: Carrier ${index + 1} JPEG is larger than 256 MB.`, "error");
             return;
         }
         if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikeMp4(file)) {
@@ -7764,7 +7779,7 @@ async function executeGraph(nodes, edges, opts = {}) {
                                 const src = sourceBytesForPort(incoming, node.id, port, results);
                                 if (src.error) throw new Error("Upstream error: " + src.error);
                                 if (src.bytes == null || isListValue(src.bytes)) {
-                                    throw new Error(`OpenPuff: ${label} must be a single PNG, MP4 or ZIP stream.`);
+                                    throw new Error(`OpenPuff: ${label} must be a single PNG, JPEG, MP4 or ZIP stream.`);
                                 }
                                 carriers.push(src.bytes);
                             } else {

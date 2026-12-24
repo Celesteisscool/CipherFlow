@@ -29,8 +29,9 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A and ZIP carriers (A-only, password-triple, chain,
- * decoy, JPEG/MP4 structural failures, ZIP/CFOP expansion and failure cases).
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP and ZIP carriers (A-only, password-triple,
+ * chain, decoy, JPEG/MP4/3GPP structural failures, ZIP/CFOP expansion and failure
+ * cases, including mixed PNG/JPEG and PNG/3GPP chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -38,10 +39,10 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all thirty-four committed OpenPuff 4.01/4.00 vendor fixtures
- * (ten PNG, fourteen JPEG and ten MP4/M4A), including Auto/explicit version, passwords,
- * bit levels, chain order, decoys, JPEG/MP4 structural failures, ZIP/CFOP envelope handling
- * and the exported size/limit helpers. The `OpenPuff
+ * The `OpenPuff` block runs all forty-four committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG, ten 3GPP, fourteen JPEG and ten MP4/M4A), including Auto/explicit version,
+ * passwords, bit levels, chain order, decoys, JPEG/MP4/3GPP structural failures, ZIP/CFOP
+ * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -621,6 +622,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     const MP4_C = "Velvet#Comet-53";
     const MP4_DEC = "Cobalt!Lantern-84";
     const MP4_FAKE = "Saffron%Harbor-39";
+    const G3_A = "OpenPuff-3gpp-Alpha-92";
+    const G3_B = "Jasper$Quartz-64";
+    const G3_C = "Onyx#Lantern-47";
 
     async function expectOpenPuffThrow(label, fn, kind, fragment) {
         let err = null;
@@ -742,8 +746,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
 
     // Minimal valid plain MP4 (ftyp + moov/trak/stsz/stsc/stco + mdat) with no
     // hidden payload; it has one usable track and its chunk lies inside mdat.
-    function makeOpenPuffPlainMp4() {
-        const ftyp = makeOpenPuffBox("ftyp", Buffer.from("isom\0\0\0\0isom", "latin1"));
+    function makeOpenPuffPlainMp4(brand = "isom") {
+        const ftyp = makeOpenPuffBox("ftyp", Buffer.from(brand + "\0\0\0\0isom", "latin1"));
         const stszPayload = Buffer.alloc(12);
         stszPayload.writeUInt32BE(8, 4);
         stszPayload.writeUInt32BE(2, 8);
@@ -767,10 +771,48 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return Buffer.concat([ftyp, moov, makeOpenPuffBox("mdat", Buffer.alloc(32, 0x5a))]);
     }
 
-    function makeOpenPuffOver32Mp4() {
-        const ftyp = makeOpenPuffBox("ftyp", Buffer.from("isom\0\0\0\0isom", "latin1"));
+    function makeOpenPuffOver32Mp4(brand = "isom") {
+        const ftyp = makeOpenPuffBox("ftyp", Buffer.from(brand + "\0\0\0\0isom", "latin1"));
         const traks = Buffer.concat(Array.from({length: 33}, () => makeOpenPuffBox("trak")));
         return Buffer.concat([ftyp, makeOpenPuffBox("moov", traks), makeOpenPuffBox("mdat")]);
+    }
+
+    function openPuffIsoBoxOffset(buf, type) {
+        const idx = buf.indexOf(Buffer.from(type, "latin1"));
+        if (idx < 4) throw new Error(`3GPP test setup: missing ${type} box`);
+        return idx - 4;
+    }
+
+    function setOpenPuffBoxType(buf, type, newType) {
+        const out = Buffer.from(buf);
+        const at = openPuffIsoBoxOffset(out, type) + 4;
+        if (typeof newType === "string") out.write(newType, at, "latin1");
+        else Buffer.from(newType).copy(out, at);
+        return out;
+    }
+
+    function setOpenPuffMajorBrand(buf, brand) {
+        const out = Buffer.from(buf);
+        out.write(brand, 8, "latin1");
+        return out;
+    }
+
+    function appendOpenPuffBox(buf, type) {
+        return Buffer.concat([buf, makeOpenPuffBox(type, Buffer.alloc(4))]);
+    }
+
+    // Step 2 selected-bit map for the 3GPP A carrier: byte 45 carries the first
+    // selected metadata bit (mvhd FullBox flags), and bytes 756438/765326/771864
+    // are selected gap bits in the active data/decoy region for both versions.
+    // The extra active-region flips make the failure generic under 4.00's IV row
+    // selection as well as 4.01.
+    function damageOpenPuff3gppSelectedBits(buf) {
+        const out = Buffer.from(buf);
+        out[45] ^= 0x80;
+        out[756438] ^= 0x80;
+        out[765326] ^= 0x20;
+        out[771864] ^= 0x08;
+        return out;
     }
 
     function openPuffJpegMarkerOffset(buf, code) {
@@ -938,7 +980,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         throw new Error("no safe selected JPEG coefficient bit found");
     }
 
-    check("OpenPuff has thirty-four vendor fixtures", fixtures.length === 34, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has forty-four vendor fixtures", fixtures.length === 44, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -1139,6 +1181,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PNG, MP4 and JPEG entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names 3GPP entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no 3GPP entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1146,7 +1191,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -1575,6 +1620,229 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         bytes(`OpenPuff mixed PNG/JPEG CFOP chain (${version})`, mixedGot.bytes, mixedPayload);
         check(`OpenPuff mixed PNG/JPEG CFOP chain stored file name (${version})`,
             mixedGot.name === "openpuff-mixed-note.txt", `got ${mixedGot.name}`);
+    }
+
+    // 3GPP vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    const plain3gpp = makeOpenPuffPlainMp4("3gp4");
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a plain valid synthetic 3GPP",
+        () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", "Auto", "Auto"]), "generic");
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-a.3gp`, fixtureDir));
+        const aPayload = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-a.payload.txt`, fixtureDir));
+        const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-bcd.3gp`, fixtureDir));
+        const bcdPayload = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-bcd.payload.bin`, fixtureDir));
+        const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-chain-1.3gp`, fixtureDir));
+        const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-chain-2.3gp`, fixtureDir));
+        const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-chain.payload.txt`, fixtureDir));
+        const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-decoy.3gp`, fixtureDir));
+        const decoyReal = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-decoy-real.payload.txt`, fixtureDir));
+        const decoyFake = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-decoy-fake.payload.txt`, fixtureDir));
+        const wrongVersion = version === "4.01" ? "4.00" : "4.01";
+        const mp4Carrier = version === "4.01" ? mp4A401 : mp4A400;
+        const mp4Payload = fs.readFileSync(new URL(`openpuff-${prefix}-mp4-a.payload.txt`, fixtureDir));
+
+        const autoA = await runOpFile("OpenPuff Extract", aCarrier, [G3_A, "", "", "Medium", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-3gpp-a · auto-detected 3GPP path`, autoA.bytes, aPayload);
+        check(`openpuff-${prefix}-3gpp-a · auto-detected stored file name`,
+            autoA.name === "openpuff-3gpp-note.txt", `got ${autoA.name}`);
+
+        for (const [shape, carrier, values, expectedName, expected] of [
+            ["multi-track BCD", bcdCarrier, [G3_A, G3_B, G3_C, "Maximum", version, "Auto"], "openpuff-3gpp-data.bin", bcdPayload],
+            ["audio-only decoy data", decoy, [DEC, "", "", "Medium", version, "Auto"], "openpuff-3gpp-real.txt", decoyReal]
+        ]) {
+            for (const [tag, versionArg] of [["explicit", version], ["Auto", "Auto"]]) {
+                const testValues = values.slice();
+                testValues[4] = versionArg;
+                const got = await runOpFile("OpenPuff Extract", carrier, testValues);
+                bytes(`OpenPuff ${version} 3GPP ${shape} · ${tag} version`, got.bytes, expected);
+                check(`OpenPuff ${version} 3GPP ${shape} · ${tag} stored file name`,
+                    got.name === expectedName, `got ${got.name}`);
+            }
+        }
+
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} 3GPP BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [W_A, G3_B, G3_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} 3GPP BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [G3_A, W_B, G3_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} 3GPP BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [G3_A, G3_B, W_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP A carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [G3_A, "", "", "Medium", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP BCD carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [G3_A, G3_B, G3_C, "Maximum", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} 3GPP Maximum carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [G3_A, G3_B, G3_C, "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} 3GPP Medium carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [G3_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+        const reversed3gppZip = makeOpenPuffZip([
+            {name: `openpuff-${prefix}-3gpp-chain-2.3gp`, data: chain2},
+            {name: `openpuff-${prefix}-3gpp-chain-1.3gp`, data: chain1}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} 3GPP chain ZIP`,
+            () => runOpFile("OpenPuff Extract", reversed3gppZip, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a single ${version} 3GPP chain carrier`,
+            () => runOpFile("OpenPuff Extract", chain1, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+        const extra3gppEnvelope = T.openpuff.packCarriers([chain1, aCarrier, chain2]);
+        await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} 3GPP carrier`,
+            () => runOpFile("OpenPuff Extract", extra3gppEnvelope, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-3gpp-decoy-data · Auto`, realAuto.bytes, decoyReal);
+        check(`openpuff-${prefix}-3gpp-decoy-data · Auto stored file name`,
+            realAuto.name === "openpuff-3gpp-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-3gpp-decoy-data · Data only`, realDataOnly.bytes, decoyReal);
+        check(`openpuff-${prefix}-3gpp-decoy-data · Data only stored file name`,
+            realDataOnly.name === "openpuff-3gpp-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-3gpp-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-3gpp-decoy-fake · Auto`, fakeAuto.bytes, decoyFake);
+        check(`openpuff-${prefix}-3gpp-decoy-fake · Auto stored file name`,
+            fakeAuto.name === "openpuff-3gpp-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-3gpp-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, decoyFake);
+        check(`openpuff-${prefix}-3gpp-decoy-fake · Decoy only stored file name`,
+            fakeDecoyOnly.name === "openpuff-3gpp-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-3gpp-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+
+        const aDataOnly = await runOpFile("OpenPuff Extract", aCarrier, [G3_A, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-3gpp-a · Data only`, aDataOnly.bytes, aPayload);
+        check(`openpuff-${prefix}-3gpp-a · Data only stored file name`,
+            aDataOnly.name === "openpuff-3gpp-note.txt", `got ${aDataOnly.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only 3GPP carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [G3_A, "", "", "Medium", version, "Decoy only"]), "generic");
+
+        // Classification: MP4/M4A stays on the MP4 path; brand swaps follow content
+        // (Step 2's shared rule cross-decodes both families); a missing ftyp is an
+        // invalid carrier specific error.
+        const mp4Got = await runOpFile("OpenPuff Extract", mp4Carrier, [MP4_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff MP4/M4A path unchanged for the ${version} fixture`, mp4Got.bytes, mp4Payload);
+        check(`OpenPuff MP4/M4A path stored file name (${version})`,
+            mp4Got.name === "openpuff-mp4-note.txt", `got ${mp4Got.name}`);
+        const mp4Branded3gpp = setOpenPuffMajorBrand(aCarrier, "mp42");
+        const mp4BrandGot = await runOpFile("OpenPuff Extract", mp4Branded3gpp, [G3_A, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-3gpp-a · mp42 brand takes the MP4 content path`, mp4BrandGot.bytes, aPayload);
+        check(`openpuff-${prefix}-3gpp-a · mp42 brand stored file name`,
+            mp4BrandGot.name === "openpuff-3gpp-note.txt", `got ${mp4BrandGot.name}`);
+        const g3BrandedMp4 = setOpenPuffMajorBrand(mp4Carrier, "3gp4");
+        const g3BrandGot = await runOpFile("OpenPuff Extract", g3BrandedMp4, [MP4_A, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-mp4-a · 3gp4 brand takes the 3GPP content path`, g3BrandGot.bytes, mp4Payload);
+        check(`openpuff-${prefix}-mp4-a · 3gp4 brand stored file name`,
+            g3BrandGot.name === "openpuff-mp4-note.txt", `got ${g3BrandGot.name}`);
+        const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
+            () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "must be a PNG, JPEG, MP4, 3GPP or ZIP file");
+
+        await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
+            () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        const cfopRowZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-3gpp-chain-2.3gp`, data: chain2}
+        ]);
+        const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, cfopRowZip]),
+            [G3_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff CFOP row-1 3GPP and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+        check(`OpenPuff CFOP 3GPP row-2 ZIP stored file name (${version})`,
+            cfopChain.name === "openpuff-3gpp-chain.txt", `got ${cfopChain.name}`);
+
+        const mixed3gppZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: `openpuff-${prefix}-3gpp-chain-1.3gp`, data: chain1},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-3gpp-chain-2.3gp`, data: chain2}
+        ]);
+        const mixed3gppResult = await runOpFile("OpenPuff Extract", mixed3gppZip,
+            [G3_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff ZIP skips non-carrier entries and folders for 3GPP in entry order (${version})`,
+            mixed3gppResult.bytes, chainPayload);
+        check(`OpenPuff 3GPP ZIP order stored file name (${version})`,
+            mixed3gppResult.name === "openpuff-3gpp-chain.txt", `got ${mixed3gppResult.name}`);
+
+        await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} 3GPP carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.3gp", data: aCarrier, flags: 1}]),
+                [G3_A, "", "", "Medium", version, "Auto"]), "specific", "secret.3gp");
+        await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} 3GPP carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.3gp", data: aCarrier, method: 12}]),
+                [G3_A, "", "", "Medium", version, "Auto"]), "specific", "weird.3gp");
+        const seventeen3gpp = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.3gp`, data: aCarrier}));
+        await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} 3GPP carriers`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeen3gpp),
+                [G3_A, "", "", "Medium", version, "Auto"]), "specific", "too many carriers");
+        const plain3gppZip = makeOpenPuffZip([
+            {name: "notes.txt", data: Buffer.from("hello")},
+            {name: "cover.3gp", data: plain3gpp},
+            {name: "folder/", data: Buffer.alloc(0)}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff reaches the generic error for a ZIP with a plain 3GPP entry (${version})`,
+            () => runOpFile("OpenPuff Extract", plain3gppZip, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        await expectOpenPuffThrow(`OpenPuff rejects a truncated ${version} 3GPP carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier.subarray(0, Math.floor(aCarrier.length * 0.6)),
+                [G3_A, "", "", "Medium", version, "Auto"]), "specific", "Carrier 1: 3GPP");
+        const badSize = Buffer.from(aCarrier);
+        const mvhdOffset = openPuffIsoBoxOffset(badSize, "mvhd");
+        badSize.writeUInt32BE(4, mvhdOffset);
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier with an invalid box size`,
+            () => runOpFile("OpenPuff Extract", badSize, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "Carrier 1: 3GPP");
+        const badLength = Buffer.from(aCarrier);
+        badLength.writeUInt32BE(badLength.readUInt32BE(mvhdOffset) + 0x100000, mvhdOffset);
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier with an invalid box length`,
+            () => runOpFile("OpenPuff Extract", badLength, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "Carrier 1: 3GPP");
+        const missingMoov = setOpenPuffBoxType(aCarrier, "moov", "free");
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier missing its required moov box`,
+            () => runOpFile("OpenPuff Extract", missingMoov, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "missing its required moov");
+        const missingMdat = setOpenPuffBoxType(aCarrier, "mdat", "free");
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier missing its required mdat box`,
+            () => runOpFile("OpenPuff Extract", missingMdat, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "missing its required mdat");
+        const missingTable = setOpenPuffBoxType(aCarrier, "stsz", "free");
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier missing its sample table`,
+            () => runOpFile("OpenPuff Extract", missingTable, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "no usable sample table/chunks");
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier with more than 32 tracks`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffOver32Mp4("3gp4"), [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "more than 32 tracks");
+        for (const kind of ["co64", "iloc", "stz2"]) {
+            await expectOpenPuffThrow(`OpenPuff rejects the unsupported ${kind} 3GPP box (${version})`,
+                () => runOpFile("OpenPuff Extract", appendOpenPuffBox(aCarrier, kind),
+                    [G3_A, "", "", "Medium", version, "Auto"]), "specific", `${kind} box is not supported`);
+        }
+        const badRange = Buffer.from(aCarrier);
+        const stcoOffset = openPuffIsoBoxOffset(badRange, "stco");
+        badRange.writeUInt32BE(badRange.length + 0x10000, stcoOffset + 16);
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP sample range outside mdat`,
+            () => runOpFile("OpenPuff Extract", badRange, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "sample range is outside mdat");
+        const badStsc = Buffer.from(aCarrier);
+        const stscOffset = openPuffIsoBoxOffset(badStsc, "stsc");
+        badStsc.writeUInt32BE(2, stscOffset + 16);
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP with an unsupported stsc sample layout`,
+            () => runOpFile("OpenPuff Extract", badStsc, [G3_A, "", "", "Medium", version, "Auto"]),
+            "specific", "no usable sample table/chunks");
+        await expectOpenPuffThrow(`OpenPuff rejects a ${version} 3GPP carrier with flipped selected metadata and gap bits`,
+            () => runOpFile("OpenPuff Extract", damageOpenPuff3gppSelectedBits(aCarrier),
+                [G3_A, "", "", "Medium", version, "Auto"]), "generic");
+    }
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const mixedPng = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-mixed-1.png`, fixtureDir));
+        const mixed3gpp = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-mixed-2.3gp`, fixtureDir));
+        const mixedPayload = fs.readFileSync(new URL(`openpuff-${prefix}-3gpp-mixed.payload.txt`, fixtureDir));
+        const mixedGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([mixedPng, mixed3gpp]),
+            [G3_A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff mixed PNG/3GPP CFOP chain (${version})`, mixedGot.bytes, mixedPayload);
+        check(`OpenPuff mixed PNG/3GPP CFOP chain stored file name (${version})`,
+            mixedGot.name === "openpuff-mixed-3gpp.txt", `got ${mixedGot.name}`);
     }
 }
 

@@ -6033,44 +6033,52 @@
     // can read; a carrier that matches nothing in this table (a raw StegFS volume) still reaches
     // StegFS, which is the one decoder that has no signature to look for. Extractions without a
     // signature requirement are the whole point of the sweep, so these are the only gates.
+    // Entries are grouped by Magic's extractor tiers, S through D, alphabetical inside each tier.
+    // This insertion order is the order Magic tries the stego tools.
     const MAGIC_STEG_CARRIERS = new Map([
-        ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
+        // S tier
+        ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["JSteg Extract", ["jpeg"]],
-        ["JSteg-Shell Extract", ["jpeg"]],
-        ["F5 Extract", ["jpeg"]],
-        ["SilentEye Extract", ["bmp", "wav", "jpeg"]],
-        ["Stegpy Extract", ["png", "bmp", "webp", "wav", "jpeg", "mp4"]],
-        ["SNOW Extract", ["text"]],
-        ["Gifshuffle Extract", ["gif"]],
-        ["StegoLSB Image Extract", ["png", "bmp"]],
-        ["Hide4PGP Extract", ["bmp", "wav", "voc"]],
-        ["DIIT Extract", ["png"]],
-        ["Hide In Picture Extract", ["bmp", "gif"]],
-        ["zwsp-steg Extract", ["text"]],
-        ["PDFStego Extract", ["pdf"]],
-        ["pdf_hide Extract", ["pdf"]],
-        ["Steg Extract", ["text"]],
-        ["StegFS Extract", []],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4"]],
+        ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
-        ["StegoShare Extract", ["png", "gif", "bmp", "jpeg", "zip"]],
-        ["HiddenWave Extract", ["wav"]],
-        ["Stegano Extract", ["png"]],
-        ["wbStego4open Extract", ["bmp", "text", "pdf"]],
-        ["StegCloak Extract", ["text"]],
-        ["WavSteg Extract", ["wav"]],
-        ["DeepSound Extract", ["wav", "flac", "ape"]],
+        ["SilentEye Extract", ["bmp", "wav", "jpeg"]],
+        // A tier
+        ["F5 Extract", ["jpeg"]],
         ["Steghide Extract", ["jpeg", "bmp", "wav", "au"]],
-        ["Stegify/CloackedPixel/LSBSteg Extract", ["png", "bmp"]],
         ["StegoSuite Extract", ["bmp", "png", "gif", "jpeg"]],
-        ["HStego Extract", ["png", "pgm", "tiff", "jpeg"]],
-        ["MP3Stego Extract", ["mp3"]],
         ["StegX Extract", ["bmp", "png", "wav", "avi", "flv", "mp3"]],
         ["StegX (Delta-Sec) Extract", ["png"]],
+        // B tier
+        ["Gifshuffle Extract", ["gif"]],
+        ["JSteg Extract", ["jpeg"]],
+        ["MP3Stego Extract", ["mp3"]],
+        ["Steg Extract", ["text"]],
+        ["Stegpy Extract", ["png", "bmp", "webp", "wav", "jpeg", "mp4"]],
+        // C tier
+        ["Hide4PGP Extract", ["bmp", "wav", "voc"]],
+        ["pdf_hide Extract", ["pdf"]],
+        ["PDFStego Extract", ["pdf"]],
+        ["Stegify/CloackedPixel/LSBSteg Extract", ["png", "bmp"]],
+        ["StegoLSB Image Extract", ["png", "bmp"]],
+        ["WavSteg Extract", ["wav"]],
+        // D tier
+        ["DIIT Extract", ["png"]],
+        ["HiddenWave Extract", ["wav"]],
+        ["Hide In Picture Extract", ["bmp", "gif"]],
+        ["HStego Extract", ["png", "pgm", "tiff", "jpeg"]],
+        ["JSteg-Shell Extract", ["jpeg"]],
         ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4"]]
+        ["SNOW Extract", ["text"]],
+        ["Stegano Extract", ["png"]],
+        ["StegCloak Extract", ["text"]],
+        ["StegFS Extract", []],
+        ["StegoShare Extract", ["png", "gif", "bmp", "jpeg", "zip"]],
+        ["wbStego4open Extract", ["bmp", "text", "pdf"]],
+        ["zwsp-steg Extract", ["text"]]
     ]);
+    const MAGIC_STEG_ORDER = new Map([...MAGIC_STEG_CARRIERS.keys()].map((name, index) => [name, index]));
     // Base58 and Base62 turn the whole input into one big integer, so their cost grows far
     // faster than the input. A 94 KB PNG spent the whole 120-second probe budget inside To
     // Base62 and the sweep never finished, so those converters are left out of a large-input
@@ -6209,6 +6217,7 @@
         const textFile = fileInput && carrier === "text";
         const loaded = loadedModuleSet();
         const out = [];
+        const stegoOut = [];
         for (const [name, meta] of Object.entries(ops())) {
             if (meta.flowControl) continue;
             // Magic must not sweep itself: it is this wrapper, not a decode of the input.
@@ -6224,7 +6233,7 @@
                 // A file is the carrier a stego extractor was built for, and a typed or computed
                 // value is not one. A text file is still text, so it also goes on to the cipher
                 // sweep below; a binary file is only asked about steganography.
-                if (includeStego && fileInput) out.push(...stego);
+                if (includeStego && fileInput) stegoOut.push(...stego);
                 continue;
             }
             if (fileInput && !textFile) continue;
@@ -6241,6 +6250,19 @@
             out.push(...magicAffineVariants(name));
             out.push(...magicRailFenceVariants(name));
             out.push(...magicShiftVariants(name, meta));
+        }
+        if (stegoOut.length) {
+            // Try extractors in the tier order set on MAGIC_STEG_CARRIERS. A stable sort keeps
+            // each tool's variants together in the order magicStegoCandidates returned them.
+            stegoOut.sort((a, b) => {
+                const aRank = MAGIC_STEG_ORDER.get(a.op);
+                const bRank = MAGIC_STEG_ORDER.get(b.op);
+                if (aRank == null && bRank == null) return 0;
+                if (aRank == null) return 1;
+                if (bRank == null) return -1;
+                return aRank - bRank;
+            });
+            out.push(...stegoOut);
         }
         return out;
     }

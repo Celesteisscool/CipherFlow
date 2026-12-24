@@ -2,10 +2,11 @@
  * Import-free plain script, concatenated into the generated CipherFlowStego worker
  * module after openpuff-crypto.js. It reconstructs the 4.01 and 4.00 carrier rules
  * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3,
- * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule, and
+ * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule,
+ * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule, and
  * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule):
  *
- *   - PNG, JPEG and MP4/M4A carriers use a shared decoded-carrier interface: label,
+ *   - PNG, JPEG, MP4/M4A and 3GPP carriers use a shared decoded-carrier interface: label,
  *     kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -17,11 +18,14 @@
  *     |quantized v| >= 16 and read the raw JPEG amplitude LSB
  *     (abs(v) & 1) ^ (v < 0 ? 1 : 0). S is the selected count and whitening seed;
  *     the trailing S % 13 bits are ignored. Padded edge MCU blocks participate;
- *   - MP4/M4A is a direct bounds-checked ISO BMFF walk. Every recognized leaf box
- *     selected 24 bits from bytes 1..3 of its first FullBox word; then each selected
- *     non-last chunk (chunks sorted by carrier offset) contributes the 8 bits of the
- *     one inserted gap byte at chunk.offset + chunk.size. Sample payload bytes are
- *     never selected or copied. co64, iloc and stz2 are rejected unsupported;
+ *   - MP4/M4A and 3GPP share a direct bounds-checked ISO BMFF walk. Content
+ *     recognition selects 3GPP only for an ftyp box at offset 0 whose major brand
+ *     starts 3gp or 3g2; other ISO BMFF inputs use the MP4/M4A path with the same
+ *     parser/bit rule. Every recognized leaf box selects 24 bits from bytes 1..3 of
+ *     its first FullBox word; then each selected non-last chunk (chunks sorted by
+ *     carrier offset) contributes the 8 bits of the one inserted gap byte at
+ *     chunk.offset + chunk.size. Sample payload bytes are never selected or copied.
+ *     co64, iloc and stz2 are rejected unsupported;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -140,7 +144,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4 or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -818,21 +822,55 @@ var CF_OPENPUFF = (function () {
         };
     }
 
-    /* ------------------------------------------------------------ MP4 carrier decode
-     * Direct ISO BMFF walker (no library, canvas or copy of the file). The selected
-     * bit order and structural contract match recovered-mp4.md exactly.
+    /* ------------------------------------------- MP4/M4A and 3GPP carrier decode
+     * Shared direct ISO BMFF walker (no library, canvas or copy of the file).
+     * 3GPP and MP4/M4A share the recovered parser/bit contract exactly
+     * (recovered-3gpp.md / recovered-mp4.md). Runtime content recognition selects
+     * 3GPP for ftyp major brands starting 3gp or 3g2 and MP4/M4A otherwise.
      */
     var MP4_CONTAINERS = ["dinf", "edts", "mdia", "meco", "meta", "mfra", "minf", "moof", "moov", "mvex", "stbl", "tfad", "traf", "trak", "udta"];
     var MP4_LEAVES = ["co64", "cprt", "ctts", "dref", "elst", "hdlr", "hmhd", "iinf", "iloc", "iods", "ipro", "mdhd", "mehd", "mere", "meta", "mfhd", "mfro", "mvhd", "padb", "pdin", "pitm", "sbgp", "sdtp", "sgpd", "sidx", "smhd", "stco", "stdp", "stsc", "stsd", "stsh", "stss", "stsz", "stts", "stz2", "subs", "tfma", "tfra", "trex", "tsel"];
     var MP4_UNSUPPORTED = ["co64", "iloc", "stz2"];
+    // Bound parser work/allocation on large carriers; real fixtures are thousands
+    // of boxes/chunks, not millions.
+    var MAX_ISO_BMFF_BOXES = 4 * 1024 * 1024;
+    var MAX_ISO_BMFF_CHUNKS = 4 * 1024 * 1024;
 
     function failMp4(label, detail) {
         failFatal(label + ": " + detail);
     }
 
+    function failIsoBmff(label, format, detail) {
+        failFatal(label + ": " + format + " " + detail);
+    }
+
+    function ftypMajorBrand(bytes) {
+        if (!bytes || bytes.length < 12) return null;
+        if (bytes[4] !== 0x66 || bytes[5] !== 0x74 || bytes[6] !== 0x79 || bytes[7] !== 0x70) return null;
+        var size = readBE32(bytes, 0);
+        var payload = 8;
+        if (size === 1) {
+            if (bytes.length < 20) return null;
+            var high = readBE32(bytes, 8);
+            var low = readBE32(bytes, 12);
+            if (high === 0 && low < 20) return null;
+            payload = 16;
+        } else if (size !== 0 && size < 16) {
+            return null;
+        }
+        if (payload + 8 > bytes.length) return null;
+        return String.fromCharCode(bytes[payload], bytes[payload + 1], bytes[payload + 2], bytes[payload + 3]);
+    }
+
+    function is3gppInput(bytes) {
+        var major = ftypMajorBrand(bytes);
+        return major !== null && (major.indexOf("3gp") === 0 || major.indexOf("3g2") === 0);
+    }
+
     function isMp4Input(bytes) {
         if (!bytes || bytes.length < 8) return false;
         if (bytes[4] !== 0x66 || bytes[5] !== 0x74 || bytes[6] !== 0x79 || bytes[7] !== 0x70) return false;
+        if (is3gppInput(bytes)) return false;
         var size = readBE32(bytes, 0);
         if (size === 0) return true;
         if (size === 1) {
@@ -844,28 +882,30 @@ var CF_OPENPUFF = (function () {
         return size >= 8;
     }
 
-    function parseMp4Range(bytes, start, end, depth, currentTrack, ctx, label) {
-        if (depth > 32) failMp4(label, "MP4 box nesting is deeper than 32 levels.");
+    function parseIsoBmffRange(bytes, start, end, depth, currentTrack, ctx, label, format) {
+        if (depth > 32) failIsoBmff(label, format, "box nesting is deeper than 32 levels.");
         var o = start;
         while (o < end) {
-            if (end - o < 8) failMp4(label, "truncated MP4 box header at offset " + o + ".");
+            if (ctx.boxCount >= MAX_ISO_BMFF_BOXES) failIsoBmff(label, format, "has too many boxes.");
+            ctx.boxCount++;
+            if (end - o < 8) failIsoBmff(label, format, "truncated box header at offset " + o + ".");
             var size = readBE32(bytes, o);
             var type = String.fromCharCode(bytes[o + 4], bytes[o + 5], bytes[o + 6], bytes[o + 7]);
             var hdr = 8;
             if (size === 1) {
-                if (end - o < 16) failMp4(label, "truncated MP4 largesize box at offset " + o + ".");
+                if (end - o < 16) failIsoBmff(label, format, "truncated largesize box at offset " + o + ".");
                 var high = readBE32(bytes, o + 8);
                 var low = readBE32(bytes, o + 12);
-                if (high !== 0) failMp4(label, "MP4 box \"" + type + "\" size is out of range.");
+                if (high !== 0) failIsoBmff(label, format, "box \"" + type + "\" size is out of range.");
                 size = low;
                 hdr = 16;
-                if (size < 16) failMp4(label, "MP4 box \"" + type + "\" has invalid largesize " + size + ".");
+                if (size < 16) failIsoBmff(label, format, "box \"" + type + "\" has invalid largesize " + size + ".");
             } else if (size === 0) {
                 size = end - o;
             } else if (size < 8) {
-                failMp4(label, "MP4 box \"" + type + "\" at offset " + o + " has invalid size " + size + ".");
+                failIsoBmff(label, format, "box \"" + type + "\" at offset " + o + " has invalid size " + size + ".");
             }
-            if (o + size > end) failMp4(label, "MP4 box \"" + type + "\" at offset " + o + " extends past its parent.");
+            if (o + size > end) failIsoBmff(label, format, "box \"" + type + "\" at offset " + o + " extends past its parent.");
             var payload = o + hdr;
             var boxEnd = o + size;
             if (depth === 0 && o === 0) ctx.firstType = type;
@@ -875,44 +915,44 @@ var CF_OPENPUFF = (function () {
                 else if (type === "mdat") ctx.topMdat = true;
             }
             if (MP4_UNSUPPORTED.indexOf(type) >= 0) {
-                failMp4(label, "MP4 " + type + " box is not supported by OpenPuff.");
+                failIsoBmff(label, format, type + " box is not supported by OpenPuff.");
             }
             if (type === "mdat") ctx.mdats.push({start: payload, end: boxEnd});
             if (MP4_LEAVES.indexOf(type) >= 0) {
-                if (payload + 4 > boxEnd) failMp4(label, "MP4 " + type + " box is too short for its fullbox word.");
+                if (payload + 4 > boxEnd) failIsoBmff(label, format, type + " box is too short for its fullbox word.");
                 ctx.leafOffsets.push(payload);
             }
             if (type === "trak") {
-                if (currentTrack) failMp4(label, "MP4 has a nested trak box.");
+                if (currentTrack) failIsoBmff(label, format, "has a nested trak box.");
                 ctx.trackCount++;
-                if (ctx.trackCount > 32) failMp4(label, "MP4 has more than 32 tracks (maximum is 32).");
+                if (ctx.trackCount > 32) failIsoBmff(label, format, "has more than 32 tracks (maximum is 32).");
                 var track = {stsc: null, stco: null, stsz: null};
-                parseMp4Range(bytes, payload, boxEnd, depth + 1, track, ctx, label);
+                parseIsoBmffRange(bytes, payload, boxEnd, depth + 1, track, ctx, label, format);
                 if (track.stsc && track.stco && track.stsz) ctx.tracks.push(track);
             } else if (MP4_CONTAINERS.indexOf(type) >= 0) {
                 var childStart = type === "meta" ? payload + 4 : payload;
-                if (childStart > boxEnd) failMp4(label, "MP4 " + type + " box is too short.");
-                parseMp4Range(bytes, childStart, boxEnd, depth + 1, currentTrack, ctx, label);
+                if (childStart > boxEnd) failIsoBmff(label, format, type + " box is too short.");
+                parseIsoBmffRange(bytes, childStart, boxEnd, depth + 1, currentTrack, ctx, label, format);
             } else if (type === "stsz" || type === "stco" || type === "stsc") {
-                if (!currentTrack) failMp4(label, "MP4 " + type + " box is outside a trak.");
-                if (currentTrack[type]) failMp4(label, "MP4 trak has duplicate " + type + " boxes.");
+                if (!currentTrack) failIsoBmff(label, format, type + " box is outside a trak.");
+                if (currentTrack[type]) failIsoBmff(label, format, "trak has duplicate " + type + " boxes.");
                 if (type === "stsz") {
-                    if (payload + 12 > boxEnd) failMp4(label, "MP4 stsz box is truncated.");
+                    if (payload + 12 > boxEnd) failIsoBmff(label, format, "stsz box is truncated.");
                     var fixed = readBE32(bytes, payload + 4);
                     var sampleCount = readBE32(bytes, payload + 8);
                     if (!fixed && sampleCount > Math.floor((boxEnd - payload - 12) / 4)) {
-                        failMp4(label, "MP4 stsz box is truncated.");
+                        failIsoBmff(label, format, "stsz box is truncated.");
                     }
                     currentTrack.stsz = {fixedSize: fixed, sampleCount: sampleCount, dataStart: payload + 12};
                 } else if (type === "stco") {
-                    if (payload + 8 > boxEnd) failMp4(label, "MP4 stco box is truncated.");
+                    if (payload + 8 > boxEnd) failIsoBmff(label, format, "stco box is truncated.");
                     var chunkCount = readBE32(bytes, payload + 4);
-                    if (chunkCount > Math.floor((boxEnd - payload - 8) / 4)) failMp4(label, "MP4 stco box is truncated.");
+                    if (chunkCount > Math.floor((boxEnd - payload - 8) / 4)) failIsoBmff(label, format, "stco box is truncated.");
                     currentTrack.stco = {entryCount: chunkCount, dataStart: payload + 8};
                 } else {
-                    if (payload + 8 > boxEnd) failMp4(label, "MP4 stsc box is truncated.");
+                    if (payload + 8 > boxEnd) failIsoBmff(label, format, "stsc box is truncated.");
                     var entryCount = readBE32(bytes, payload + 4);
-                    if (entryCount > Math.floor((boxEnd - payload - 8) / 12)) failMp4(label, "MP4 stsc box is truncated.");
+                    if (entryCount > Math.floor((boxEnd - payload - 8) / 12)) failIsoBmff(label, format, "stsc box is truncated.");
                     currentTrack.stsc = {entryCount: entryCount, dataStart: payload + 8};
                 }
             }
@@ -949,7 +989,7 @@ var CF_OPENPUFF = (function () {
         return sum <= 9007199254740991 && sum === nSamples;
     }
 
-    function mp4FillTrackChunks(bytes, track, chunkOffsets, chunkSizes, cursor, label) {
+    function mp4FillTrackChunks(bytes, track, chunkOffsets, chunkSizes, cursor, label, format) {
         var stsc = track.stsc, stco = track.stco, stsz = track.stsz;
         var nChunks = stco.entryCount;
         var entryIndex = 0;
@@ -965,33 +1005,33 @@ var CF_OPENPUFF = (function () {
             var size = 0;
             if (stsz.fixedSize) {
                 if (spc > 0 && stsz.fixedSize > Math.floor(9007199254740991 / spc)) {
-                    failMp4(label, "MP4 sample size total is out of range.");
+                    failIsoBmff(label, format, "sample size total is out of range.");
                 }
                 size = stsz.fixedSize * spc;
                 sampleIndex += spc;
-                if (sampleIndex > stsz.sampleCount) failMp4(label, "MP4 sample table is shorter than stsc/stco describe.");
+                if (sampleIndex > stsz.sampleCount) failIsoBmff(label, format, "sample table is shorter than stsc/stco describe.");
             } else {
-                if (spc > stsz.sampleCount - sampleIndex) failMp4(label, "MP4 sample table is shorter than stsc/stco describe.");
+                if (spc > stsz.sampleCount - sampleIndex) failIsoBmff(label, format, "sample table is shorter than stsc/stco describe.");
                 for (var k = 0; k < spc; k++) {
                     size += readBE32(bytes, stsz.dataStart + 4 * sampleIndex);
-                    if (size > 9007199254740991) failMp4(label, "MP4 sample size total is out of range.");
+                    if (size > 9007199254740991) failIsoBmff(label, format, "sample size total is out of range.");
                     sampleIndex++;
                 }
             }
-            if (size > 0xffffffff) failMp4(label, "MP4 sample range is out of range.");
-            if (cursor >= chunkOffsets.length) failMp4(label, "MP4 sample table is inconsistent.");
+            if (size > 0xffffffff) failIsoBmff(label, format, "sample range is out of range.");
+            if (cursor >= chunkOffsets.length) failIsoBmff(label, format, "sample table is inconsistent.");
             chunkOffsets[cursor] = readBE32(bytes, stco.dataStart + 4 * ci);
             chunkSizes[cursor] = size;
             cursor++;
         }
-        if (sampleIndex !== stsz.sampleCount) failMp4(label, "MP4 sample table has unassigned samples.");
+        if (sampleIndex !== stsz.sampleCount) failIsoBmff(label, format, "sample table has unassigned samples.");
         return cursor;
     }
 
-    function makeMp4Carrier(label, bytes, leafOffsets, gapPositions) {
+    function makeIsoCarrier(label, bytes, leafOffsets, gapPositions, kind) {
         return {
             label: label,
-            kind: "mp4",
+            kind: kind,
             leafOffsets: leafOffsets,
             gapPositions: gapPositions,
             forEachSelectedBit: function (callback) {
@@ -1018,13 +1058,14 @@ var CF_OPENPUFF = (function () {
         };
     }
 
-    function parseMp4Carrier(bytes, label) {
-        var ctx = {firstType: "", topFtyp: false, topMoov: false, topMdat: false, trackCount: 0, tracks: [], mdats: [], leafOffsets: []};
-        parseMp4Range(bytes, 0, bytes.length, 0, null, ctx, label);
-        if (ctx.firstType !== "ftyp" || !ctx.topFtyp) failMp4(label, "MP4 does not start with an ftyp box at offset 0.");
-        if (!ctx.topMoov) failMp4(label, "MP4 is missing its required moov box.");
-        if (!ctx.topMdat) failMp4(label, "MP4 is missing its required mdat box.");
-        if (!ctx.tracks.length) failMp4(label, "MP4 has no usable sample table/chunks.");
+    function parseIsoBmffCarrier(bytes, label, kind) {
+        var format = kind === "3gpp" ? "3GPP" : "MP4";
+        var ctx = {firstType: "", topFtyp: false, topMoov: false, topMdat: false, trackCount: 0, tracks: [], mdats: [], leafOffsets: [], boxCount: 0};
+        parseIsoBmffRange(bytes, 0, bytes.length, 0, null, ctx, label, format);
+        if (ctx.firstType !== "ftyp" || !ctx.topFtyp) failIsoBmff(label, format, "does not start with an ftyp box at offset 0.");
+        if (!ctx.topMoov) failIsoBmff(label, format, "is missing its required moov box.");
+        if (!ctx.topMdat) failIsoBmff(label, format, "is missing its required mdat box.");
+        if (!ctx.tracks.length) failIsoBmff(label, format, "has no usable sample table/chunks.");
         var usable = [];
         var totalChunks = 0;
         for (var t = 0; t < ctx.tracks.length; t++) {
@@ -1032,16 +1073,17 @@ var CF_OPENPUFF = (function () {
             if (!mp4StscValid(bytes, track)) continue;
             usable.push(track);
             totalChunks += track.stco.entryCount;
-            if (totalChunks > 0xffffffff) failMp4(label, "MP4 sample table is too large.");
+            if (totalChunks > 0xffffffff) failIsoBmff(label, format, "sample table is too large.");
+            if (totalChunks > MAX_ISO_BMFF_CHUNKS) failIsoBmff(label, format, "sample table has too many chunks.");
         }
-        if (!usable.length || totalChunks < 1) failMp4(label, "MP4 has no usable sample table/chunks.");
+        if (!usable.length || totalChunks < 1) failIsoBmff(label, format, "has no usable sample table/chunks.");
         var chunkOffsets = new Uint32Array(totalChunks);
         var chunkSizes = new Uint32Array(totalChunks);
         var cursor = 0;
         for (t = 0; t < usable.length; t++) {
-            cursor = mp4FillTrackChunks(bytes, usable[t], chunkOffsets, chunkSizes, cursor, label);
+            cursor = mp4FillTrackChunks(bytes, usable[t], chunkOffsets, chunkSizes, cursor, label, format);
         }
-        if (cursor !== totalChunks) failMp4(label, "MP4 sample table is inconsistent.");
+        if (cursor !== totalChunks) failIsoBmff(label, format, "sample table is inconsistent.");
         for (var c = 0; c < totalChunks; c++) {
             var off = chunkOffsets[c], chunkSize = chunkSizes[c];
             var inside = false;
@@ -1051,7 +1093,7 @@ var CF_OPENPUFF = (function () {
                     break;
                 }
             }
-            if (!inside) failMp4(label, "MP4 sample range is outside mdat.");
+            if (!inside) failIsoBmff(label, format, "sample range is outside mdat.");
         }
         var order = new Uint32Array(totalChunks);
         for (c = 0; c < totalChunks; c++) order[c] = c;
@@ -1076,7 +1118,7 @@ var CF_OPENPUFF = (function () {
         for (var l = 0; l < ctx.leafOffsets.length; l++) leafOffsets[l] = ctx.leafOffsets[l];
         var gapPositions = new Uint32Array(gaps.length);
         for (var g = 0; g < gaps.length; g++) gapPositions[g] = gaps[g];
-        return makeMp4Carrier(label, bytes, leafOffsets, gapPositions);
+        return makeIsoCarrier(label, bytes, leafOffsets, gapPositions, kind);
     }
 
     /* ------------------------------------------------- whitening, framing, crypto */
@@ -1306,6 +1348,9 @@ var CF_OPENPUFF = (function () {
             } else if (isJpegInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "jpeg"});
+            } else if (is3gppInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "3gpp"});
             } else if (isMp4Input(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mp4"});
@@ -1321,7 +1366,7 @@ var CF_OPENPUFF = (function () {
                 var supportedCount = 0;
                 for (var e = 0; e < entries.length; e++) {
                     var entry = entries[e];
-                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isJpegInput(entry.data) ? "jpeg" : (isMp4Input(entry.data) ? "mp4" : ""));
+                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isJpegInput(entry.data) ? "jpeg" : (is3gppInput(entry.data) ? "3gpp" : (isMp4Input(entry.data) ? "mp4" : "")));
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -1332,9 +1377,9 @@ var CF_OPENPUFF = (function () {
                     list.push({label: label + " ZIP entry \"" + entry.name + "\"", bytes: entry.data, kind: entryKind});
                     supportedCount++;
                 }
-                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries.");
+                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries.");
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4 or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -1351,7 +1396,9 @@ var CF_OPENPUFF = (function () {
             var carrier;
             try {
                 if (prepared[i].kind === "mp4") {
-                    carrier = parseMp4Carrier(prepared[i].bytes, prepared[i].label);
+                    carrier = parseIsoBmffCarrier(prepared[i].bytes, prepared[i].label, "mp4");
+                } else if (prepared[i].kind === "3gpp") {
+                    carrier = parseIsoBmffCarrier(prepared[i].bytes, prepared[i].label, "3gpp");
                 } else if (prepared[i].kind === "jpeg") {
                     carrier = makeJpegCarrier(prepared[i].label, prepared[i].bytes);
                 } else {
@@ -1361,6 +1408,7 @@ var CF_OPENPUFF = (function () {
             } catch (err) {
                 if (err && (err.cfOpenpuffFatal || String(err.message || "").indexOf("OpenPuff:") === 0)) throw err;
                 if (prepared[i].kind === "mp4") failMp4(prepared[i].label, "malformed or truncated MP4.");
+                if (prepared[i].kind === "3gpp") failFatal(prepared[i].label + ": malformed or truncated 3GPP.");
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }

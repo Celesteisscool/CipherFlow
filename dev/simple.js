@@ -4507,7 +4507,9 @@ function renderResult() {
     $("#retryBtn").hidden = !engineError || running;
 
     const warning = error ? "" : result.stopped
-        ? "Stopped — the answer is the text found so far."
+        ? (result.answer ? "Stopped — showing the best answer found before the stop."
+            : result.baking ? "Stopped — loading the best answer found so far…"
+                : "Stopped — the answer is the text found so far.")
         : result.warning;
     $("#answerWarning").hidden = !warning;
     $("#answerWarning").textContent = warning || "";
@@ -4824,7 +4826,7 @@ function queuePrefix() {
 function stopRun() {
     if (!running) return;
     keyboardRun = false;
-    runToken++;
+    const token = ++runToken;
     const result = current;
     if (result) {
         result.stopped = true;
@@ -4842,6 +4844,12 @@ function stopRun() {
     hideProgress();
     renderFiles();
     renderResult();
+    // Keep the answer the stop interrupted: bake the best row already found, so the
+    // file name and the image/audio preview land the same way they do after a full run.
+    if (result && result === current && direction === "decode" && !result.error
+            && result.rows.length && selectedRow(result)) {
+        void bakeSelected(result, token);
+    }
 }
 
 async function bakeSelected(result, token) {
@@ -5229,7 +5237,7 @@ function selectRow(row) {
     }
     current.userSelected = true;
     renderResult();
-    if (!running && current.settled && !current.stopped && !current.stale && !current.error) {
+    if (!running && current.settled && !current.stale && !current.error) {
         void bakeSelected(current, runToken);
     }
 }

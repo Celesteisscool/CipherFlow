@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],

@@ -29,9 +29,9 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF and ZIP carriers (A-only, password-triple,
- * chain, decoy, JPEG/MP4/3GPP/AIFF structural failures, ZIP/CFOP expansion and failure
- * cases, including mixed PNG/JPEG and PNG/3GPP chains).
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap and ZIP carriers (A-only,
+ * password-triple, chain, decoy, JPEG/MP4/3GPP/AIFF/Bitmap structural failures, ZIP/CFOP
+ * expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP and PNG/3GPP chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -39,10 +39,11 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all fifty-six committed OpenPuff 4.01/4.00 vendor fixtures
- * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A and twelve AIFF), including Auto/explicit
- * version, passwords, bit levels, chain order, decoys, JPEG/MP4/3GPP/AIFF structural
- * failures, ZIP/CFOP envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
+ * The `OpenPuff` block runs all sixty-eight committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF and twelve Bitmap),
+ * including Auto/explicit version, passwords, bit levels, chain order, decoys,
+ * JPEG/MP4/3GPP/AIFF/Bitmap structural failures, ZIP/CFOP envelope handling, mixed chains
+ * and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -1082,7 +1083,147 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         throw new Error("AIFF test setup: missing SSND");
     }
 
-    check("OpenPuff has fifty-six vendor fixtures", fixtures.length === 56, JSON.stringify(fixtures.map(f => f.id)));
+    function openPuffBmpRowStride(width, bpp) {
+        const rowBytes = Math.ceil(width * (bpp >= 8 ? bpp : 8) / 8);
+        return rowBytes + ((4 - (rowBytes % 4)) % 4);
+    }
+
+    // Minimal synthetic BMP/DIB writer for plain-carrier and malformed-shape tests.
+    // The caller mutates header fields for ignored/faulty declared values.
+    function makeOpenPuffBmp(opts = {}) {
+        const signature = opts.signature || "BM";
+        const bpp = opts.bpp == null ? 24 : opts.bpp;
+        const width = opts.width == null ? 16 : opts.width;
+        const height = opts.height == null ? 16 : opts.height;
+        const dibSize = opts.dibSize == null ? 40 : opts.dibSize;
+        const planes = opts.planes == null ? 1 : opts.planes;
+        const compression = opts.compression == null ? 0 : opts.compression;
+        const headerEnd = 14 + dibSize;
+        const pixelOffset = opts.pixelOffset == null ? headerEnd : opts.pixelOffset;
+        const absHeight = Math.abs(height);
+        const safeBpp = bpp >= 8 ? bpp : 8;
+        const bytesPerPixel = Math.ceil(safeBpp / 8);
+        const rowBytes = width * bytesPerPixel;
+        const stride = rowBytes + ((4 - (rowBytes % 4)) % 4);
+        const pixelBytes = opts.noPixels ? 0 : stride * absHeight;
+        const total = pixelOffset + pixelBytes;
+        const trailing = opts.trailing ? Buffer.from(opts.trailing) : Buffer.alloc(0);
+        const out = Buffer.alloc(total + trailing.length);
+        out.write(signature, 0, 2, "latin1");
+        out.writeUInt32LE(opts.declaredFileSize == null ? out.length : (opts.declaredFileSize >>> 0), 2);
+        out.writeUInt32LE(opts.reserved == null ? 0 : (opts.reserved >>> 0), 6);
+        out.writeUInt32LE(pixelOffset >>> 0, 10);
+        out.writeUInt32LE(dibSize >>> 0, 14);
+        if (dibSize === 12) {
+            out.writeUInt16LE(width & 0xffff, 18);
+            out.writeUInt16LE(height & 0xffff, 20);
+            out.writeUInt16LE(planes & 0xffff, 22);
+            out.writeUInt16LE(bpp & 0xffff, 24);
+        } else if (dibSize >= 40) {
+            out.writeInt32LE(width | 0, 18);
+            out.writeInt32LE(height | 0, 22);
+            out.writeUInt16LE(planes & 0xffff, 26);
+            out.writeUInt16LE(bpp & 0xffff, 28);
+            out.writeUInt32LE(compression >>> 0, 30);
+            out.writeUInt32LE(opts.imageSize == null ? pixelBytes : (opts.imageSize >>> 0), 34);
+        }
+        if (!opts.noPixels) {
+            const mode = opts.pixels || "varied";
+            for (let row = 0; row < absHeight; row++) {
+                const rowStart = pixelOffset + row * stride;
+                for (let x = 0; x < width; x++) {
+                    const off = rowStart + x * bytesPerPixel;
+                    if (bpp === 24) {
+                        let b, g, r;
+                        if (mode === "gray") {
+                            b = g = r = 8 + ((row * width + x) % 240);
+                        } else {
+                            b = 8 + ((row * 31 + x * 7 + 3) % 240);
+                            g = 8 + ((row * 17 + x * 11 + 5) % 240);
+                            r = 8 + ((row * 13 + x * 19 + 7) % 240);
+                        }
+                        out[off] = b;
+                        out[off + 1] = g;
+                        out[off + 2] = r;
+                    } else if (bpp === 32) {
+                        if (mode === "black") {
+                            out[off] = 0;
+                            out[off + 1] = 0;
+                            out[off + 2] = 0;
+                        } else {
+                            out[off] = 8 + ((row * 29 + x * 5 + 1) % 240);
+                            out[off + 1] = 8 + ((row * 23 + x * 7 + 3) % 240);
+                            out[off + 2] = 8 + ((row * 19 + x * 11 + 5) % 240);
+                        }
+                        out[off + 3] = (row * width + x) & 0xff;
+                    } else {
+                        for (let k = 0; k < bytesPerPixel; k++) {
+                            out[off + k] = 8 + ((row * width + x + k) % 240);
+                        }
+                    }
+                }
+                for (let p = rowBytes; p < stride; p++) out[rowStart + p] = 0x03;
+            }
+        }
+        trailing.copy(out, total);
+        return out;
+    }
+
+    // Step 2 predicate walker: flip eligible file-order B/G/R (or Mono B) byte LSBs
+    // starting at a selected-bit ordinal so the payload check fails generically.
+    function flipOpenPuffBmpSelectedBits(buf, start = 8000, count = 512) {
+        const out = Buffer.from(buf);
+        const pixelOffset = out.readUInt32LE(10);
+        const dibSize = out.readUInt32LE(14);
+        let width, height, bpp;
+        if (dibSize === 12) {
+            width = out.readUInt16LE(18);
+            height = out.readUInt16LE(20);
+            bpp = out.readUInt16LE(24);
+        } else {
+            width = out.readInt32LE(18);
+            height = out.readInt32LE(22);
+            bpp = out.readUInt16LE(28);
+        }
+        const bytesPerPixel = bpp / 8;
+        const stride = openPuffBmpRowStride(width, bpp);
+        let mono = true;
+        for (let row = 0; row < height && mono; row++) {
+            for (let x = 0; x < width; x++) {
+                const off = pixelOffset + row * stride + x * bytesPerPixel;
+                if (bytesPerPixel === 3) {
+                    if (out[off] !== out[off + 1] || out[off] !== out[off + 2]) {
+                        mono = false;
+                        break;
+                    }
+                } else if (out[off] !== 0 || out[off + 1] !== 0 || out[off + 2] !== 0) {
+                    mono = false;
+                    break;
+                }
+            }
+        }
+        const channels = mono ? 1 : 3;
+        let seen = 0;
+        let flipped = 0;
+        for (let row = 0; row < height; row++) {
+            for (let x = 0; x < width; x++) {
+                const off = pixelOffset + row * stride + x * bytesPerPixel;
+                for (let ch = 0; ch < channels; ch++) {
+                    const v = out[off + ch];
+                    if (v >= 8 && v <= 247) {
+                        if (seen >= start && flipped < count) {
+                            out[off + ch] = v ^ 1;
+                            flipped++;
+                        }
+                        seen++;
+                    }
+                }
+            }
+        }
+        return {bytes: out, flipped};
+    }
+
+    check("OpenPuff has sixty-eight vendor fixtures", fixtures.length === 68, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -1289,6 +1430,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names AIFF entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no AIFF entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names Bitmap entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no Bitmap entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1296,7 +1440,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -1841,7 +1985,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2002,10 +2146,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF or ZIP file.");
-    await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF in its stream error",
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+    await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2013,7 +2157,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2183,6 +2327,299 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([pngCarrier, chain1]), valuesChain), "generic");
         await expectOpenPuffThrow(`OpenPuff mixed AIFF/PNG CFOP rows decode through their own adapters (${version})`,
             () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, pngCarrier]), valuesChain), "generic");
+    }
+
+    // Bitmap vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    const BMP_A = "OpenPuff-Bmp-Alpha-95";
+    const BMP_B = "Quartz$Harbor-58";
+    const BMP_C = "Jade#Lantern-41";
+    const plainBmp = makeOpenPuffBmp();
+    const plainBmpValues = [BMP_A, "", "", "Medium", "4.01", "Auto"];
+    const bmpWithField = (offset, value) => {
+        const out = Buffer.from(plainBmp);
+        out.writeUInt32LE(value >>> 0, offset);
+        return out;
+    };
+    await expectOpenPuffThrow("OpenPuff reaches the generic error for a plain valid synthetic 24-bit BMP",
+        () => runOpFile("OpenPuff Extract", plainBmp, [BMP_A, "", "", "Medium", "Auto", "Auto"]), "generic");
+    for (const [tag, make] of [
+        ["trailing bytes after pixel rows", () => makeOpenPuffBmp({trailing: Buffer.from("ignored trailing bytes")})],
+        ["nonzero reserved fields", () => makeOpenPuffBmp({reserved: 0x12345678})],
+        ["declared file size 0", () => bmpWithField(2, 0)],
+        ["declared file size +4", () => bmpWithField(2, plainBmp.length + 4)],
+        ["declared file size -4", () => bmpWithField(2, plainBmp.length - 4)],
+        ["biSizeImage 0", () => bmpWithField(34, 0)],
+        ["biSizeImage 0x7fffffff", () => bmpWithField(34, 0x7fffffff)],
+        ["16-byte gap before pixel rows", () => makeOpenPuffBmp({pixelOffset: 54 + 16})],
+        ["width 15 with 3-byte row padding", () => makeOpenPuffBmp({width: 15, height: 15})],
+        ["32-bit RGBA BMP", () => makeOpenPuffBmp({bpp: 32})],
+        ["24-bit grayscale Mono BMP", () => makeOpenPuffBmp({pixels: "gray"})],
+        ["24-bit 108-byte V4 BI_RGB BMP", () => makeOpenPuffBmp({dibSize: 108})],
+        ["24-bit 124-byte V5 BI_RGB BMP", () => makeOpenPuffBmp({dibSize: 124})],
+        ["32-bit 108-byte V4 BI_RGB BMP", () => makeOpenPuffBmp({bpp: 32, dibSize: 108})],
+        ["32-bit 124-byte V5 BI_RGB BMP", () => makeOpenPuffBmp({bpp: 32, dibSize: 124})],
+        ["12-byte BITMAPCOREHEADER 24-bit BMP", () => makeOpenPuffBmp({dibSize: 12})],
+        ["24-bit 40-byte BI_BITFIELDS with masks ignored", () => makeOpenPuffBmp({compression: 3, pixelOffset: 66})]
+    ]) {
+        await expectOpenPuffThrow(`OpenPuff reaches generic for accepted plain BMP shape: ${tag}`,
+            () => runOpFile("OpenPuff Extract", make(), plainBmpValues), "generic");
+    }
+    for (const [tag, bad, fragment] of [
+        ["11-byte truncated header", plainBmp.subarray(0, 11), "shorter than 14-byte BM file header"],
+        ["BM prefix only", Buffer.from("BM"), "shorter than 14-byte BM file header"],
+        ["truncated DIB size", plainBmp.subarray(0, 16), "truncated DIB header size"],
+        ["truncated 40-byte DIB header", plainBmp.subarray(0, 40), "truncated 40-byte DIB header"],
+        ["unsupported header size 41", makeOpenPuffBmp({dibSize: 41}), "unsupported DIB header size 41"],
+        ["V2 52-byte header", makeOpenPuffBmp({dibSize: 52}), "unsupported DIB header size 52"],
+        ["V3 56-byte header", makeOpenPuffBmp({dibSize: 56}), "unsupported DIB header size 56"],
+        ["width 0", makeOpenPuffBmp({width: 0}), "width 0 is not positive"],
+        ["height 0", makeOpenPuffBmp({height: 0}), "height 0 is not positive"],
+        ["24-bit top-down negative height", makeOpenPuffBmp({height: -16}), "negative/top-down height -16"],
+        ["planes 2", makeOpenPuffBmp({planes: 2}), "planes 2 is not 1"],
+        ["1-bit bpp", makeOpenPuffBmp({bpp: 1}), "bpp 1 is not 24 or 32"],
+        ["8-bit bpp", makeOpenPuffBmp({bpp: 8}), "bpp 8 is not 24 or 32"],
+        ["16-bit bpp", makeOpenPuffBmp({bpp: 16}), "bpp 16 is not 24 or 32"],
+        ["7-bit bpp", makeOpenPuffBmp({bpp: 7}), "bpp 7 is not 24 or 32"],
+        ["12-byte core with 32-bit bpp", makeOpenPuffBmp({dibSize: 12, bpp: 32}), "BITMAPCOREHEADER requires 24-bit bpp"],
+        ["RLE8 compression", makeOpenPuffBmp({compression: 1}), "unsupported compression"],
+        ["RLE4 compression", makeOpenPuffBmp({compression: 2}), "unsupported compression"],
+        ["32-bit BI_BITFIELDS compression", makeOpenPuffBmp({bpp: 32, compression: 3}), "BI_BITFIELDS"],
+        ["32-bit BI_ALPHABITFIELDS compression", makeOpenPuffBmp({bpp: 32, compression: 6}), "BI_ALPHABITFIELDS"],
+        ["pixel offset 0 overlap", bmpWithField(10, 0), "pixel offset 0 overlaps headers"],
+        ["pixel offset 20 overlap", bmpWithField(10, 20), "pixel offset 20 overlaps headers"],
+        ["pixel offset past EOF", bmpWithField(10, plainBmp.length + 16), "past file length"],
+        ["half-cut pixel rows", plainBmp.subarray(0, Math.floor(plainBmp.length / 2)), "past file length"],
+        ["over-limit pixel dimensions", makeOpenPuffBmp({width: 20000, height: 10000, noPixels: true}), "exceed the local pixel limit"],
+        ["unsafe pixel dimensions", makeOpenPuffBmp({width: 0x7fffffff, height: 0x7fffffff, noPixels: true}), "exceed the local pixel limit"],
+        ["32-bit all-black BGR zero capacity", makeOpenPuffBmp({bpp: 32, pixels: "black"}), "no eligible pixel values"]
+    ]) {
+        await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported Bitmap (${tag})`,
+            () => runOpFile("OpenPuff Extract", bad, plainBmpValues), "specific", fragment);
+    }
+    const noBm = Buffer.from(plainBmp);
+    noBm[0] = 0x58;
+    noBm[1] = 0x58;
+    await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
+        () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+    await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
+        () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+    await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
+        () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
+        "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const wrongVersion = version === "4.01" ? "4.00" : "4.01";
+        const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-a.bmp`, fixtureDir));
+        const aPayload = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-a.payload.txt`, fixtureDir));
+        const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-bcd.bmp`, fixtureDir));
+        const bcdPayload = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-bcd.payload.bin`, fixtureDir));
+        const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-chain-1.bmp`, fixtureDir));
+        const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-chain-2.bmp`, fixtureDir));
+        const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-chain.payload.txt`, fixtureDir));
+        const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-decoy.bmp`, fixtureDir));
+        const decoyReal = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-decoy-real.payload.txt`, fixtureDir));
+        const decoyFake = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-decoy-fake.payload.txt`, fixtureDir));
+        const dibCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-dib.dib`, fixtureDir));
+        const dibPayload = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-dib.payload.txt`, fixtureDir));
+        const valuesA = [BMP_A, "", "", "Medium", version, "Auto"];
+        const valuesBcd = [BMP_A, BMP_B, BMP_C, "Maximum", version, "Auto"];
+        const valuesChain = [BMP_A, "", "", "Medium", version, "Auto"];
+
+        const autoA = await runOpFile("OpenPuff Extract", aCarrier, [BMP_A, "", "", "Medium", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-bmp-a · auto-detected Bitmap path`, autoA.bytes, aPayload);
+        check(`openpuff-${prefix}-bmp-a · auto-detected stored file name`,
+            autoA.name === "openpuff-bmp-note.txt", `got ${autoA.name}`);
+        const dibAuto = await runOpFile("OpenPuff Extract", dibCarrier, [BMP_A, "", "", "Medium", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-bmp-dib · auto-detected Bitmap path`, dibAuto.bytes, dibPayload);
+        check(`openpuff-${prefix}-bmp-dib · auto-detected stored file name`,
+            dibAuto.name === "openpuff-bmp-dib.txt", `got ${dibAuto.name}`);
+
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap A carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [BMP_A, "", "", "Medium", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap BCD carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [BMP_A, BMP_B, BMP_C, "Maximum", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap DIB carrier with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", dibCarrier, [BMP_A, "", "", "Medium", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap chain ZIP with explicit wrong Version ${wrongVersion}`,
+            () => runOpFile("OpenPuff Extract", fs.readFileSync(new URL(`openpuff-${prefix}-bmp-chain.zip`, fixtureDir)),
+                [BMP_A, "", "", "Medium", wrongVersion, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} Bitmap BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [W_A, BMP_B, BMP_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} Bitmap BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [BMP_A, W_B, BMP_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} Bitmap BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [BMP_A, BMP_B, W_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} Bitmap Maximum carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [BMP_A, BMP_B, BMP_C, "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} Bitmap Medium carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [BMP_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+        const rawChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), valuesChain);
+        bytes(`openpuff-${prefix}-bmp-chain · raw carrier order (${version})`, rawChain.bytes, chainPayload);
+        check(`openpuff-${prefix}-bmp-chain · raw stored file name`, rawChain.name === "openpuff-bmp-chain.txt", `got ${rawChain.name}`);
+        const reversedZip = makeOpenPuffZip([
+            {name: `openpuff-${prefix}-bmp-chain-2.bmp`, data: chain2},
+            {name: `openpuff-${prefix}-bmp-chain-1.bmp`, data: chain1}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} Bitmap chain ZIP`,
+            () => runOpFile("OpenPuff Extract", reversedZip, valuesChain), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a single ${version} Bitmap chain carrier`,
+            () => runOpFile("OpenPuff Extract", chain1, valuesChain), "generic");
+        const extraEnvelope = T.openpuff.packCarriers([chain1, aCarrier, chain2]);
+        await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} Bitmap carrier`,
+            () => runOpFile("OpenPuff Extract", extraEnvelope, valuesChain), "generic");
+
+        const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-bmp-decoy-data · Auto`, realAuto.bytes, decoyReal);
+        check(`openpuff-${prefix}-bmp-decoy-data · Auto stored file name`,
+            realAuto.name === "openpuff-bmp-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-bmp-decoy-data · Data only`, realDataOnly.bytes, decoyReal);
+        check(`openpuff-${prefix}-bmp-decoy-data · Data only stored file name`,
+            realDataOnly.name === "openpuff-bmp-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-bmp-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-bmp-decoy-fake · Auto`, fakeAuto.bytes, decoyFake);
+        check(`openpuff-${prefix}-bmp-decoy-fake · Auto stored file name`,
+            fakeAuto.name === "openpuff-bmp-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-bmp-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, decoyFake);
+        check(`openpuff-${prefix}-bmp-decoy-fake · Decoy only stored file name`,
+            fakeDecoyOnly.name === "openpuff-bmp-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-bmp-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+
+        const aDataOnly = await runOpFile("OpenPuff Extract", aCarrier, [BMP_A, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-bmp-a · Data only`, aDataOnly.bytes, aPayload);
+        check(`openpuff-${prefix}-bmp-a · Data only stored file name`,
+            aDataOnly.name === "openpuff-bmp-note.txt", `got ${aDataOnly.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only Bitmap carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [BMP_A, "", "", "Medium", version, "Decoy only"]), "generic");
+
+        const padFlip = Buffer.from(aCarrier);
+        padFlip[54 + 641 * 3] ^= 1;
+        const padGot = await runOpFile("OpenPuff Extract", padFlip, valuesA);
+        bytes(`OpenPuff ${version} Bitmap row padding byte flip is ignored`, padGot.bytes, aPayload);
+        check(`OpenPuff ${version} Bitmap row padding stored file name`,
+            padGot.name === "openpuff-bmp-note.txt", `got ${padGot.name}`);
+        const alphaFlip = Buffer.from(bcdCarrier);
+        alphaFlip[54 + 3] ^= 1;
+        const alphaGot = await runOpFile("OpenPuff Extract", alphaFlip, valuesBcd);
+        bytes(`OpenPuff ${version} Bitmap 32-bit alpha byte flip is ignored`, alphaGot.bytes, bcdPayload);
+        check(`OpenPuff ${version} Bitmap alpha stored file name`,
+            alphaGot.name === "openpuff-bmp-data.bin", `got ${alphaGot.name}`);
+        const withTrailing = Buffer.concat([aCarrier, Buffer.from("ignored trailing bytes")]);
+        const trailingGot = await runOpFile("OpenPuff Extract", withTrailing, valuesA);
+        bytes(`OpenPuff ${version} Bitmap carrier with trailing bytes still extracts`, trailingGot.bytes, aPayload);
+        check(`OpenPuff ${version} Bitmap trailing bytes stored file name`,
+            trailingGot.name === "openpuff-bmp-note.txt", `got ${trailingGot.name}`);
+        const withGap = Buffer.alloc(aCarrier.length + 16);
+        aCarrier.copy(withGap, 0, 0, 54);
+        withGap.fill(0x5a, 54, 70);
+        aCarrier.copy(withGap, 70, 54);
+        withGap.writeUInt32LE(70, 10);
+        const gapGot = await runOpFile("OpenPuff Extract", withGap, valuesA);
+        bytes(`OpenPuff ${version} Bitmap carrier with a 16-byte pixel gap still extracts`, gapGot.bytes, aPayload);
+        check(`OpenPuff ${version} Bitmap gap stored file name`,
+            gapGot.name === "openpuff-bmp-note.txt", `got ${gapGot.name}`);
+
+        const sanitized32 = Buffer.from(bcdCarrier);
+        const pixelStart = sanitized32.readUInt32LE(10);
+        for (let i = 0; i < 512 * 512; i++) {
+            const off = pixelStart + i * 4;
+            sanitized32[off + 1] = (i & 1) ? 0 : 255;
+            sanitized32[off + 2] = (i & 2) ? 7 : 248;
+        }
+        const sanitizedGot = await runOpFile("OpenPuff Extract", sanitized32, valuesBcd);
+        bytes(`OpenPuff ${version} 32-bit Bitmap B-only workaround ignores replaced G/R bytes`, sanitizedGot.bytes, bcdPayload);
+        check(`OpenPuff ${version} 32-bit workaround stored file name`,
+            sanitizedGot.name === "openpuff-bmp-data.bin", `got ${sanitizedGot.name}`);
+        const eligibleGR = Buffer.from(bcdCarrier);
+        for (let i = 0; i < 512 * 512; i++) {
+            const off = pixelStart + i * 4;
+            eligibleGR[off + 1] = 128;
+            eligibleGR[off + 2] = 128;
+        }
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} 32-bit Bitmap when G/R bytes become eligible`,
+            () => runOpFile("OpenPuff Extract", eligibleGR, valuesBcd), "generic");
+
+        const damagedA = flipOpenPuffBmpSelectedBits(aCarrier, 8000, 512);
+        check(`OpenPuff damaged-carrier test Bitmap flips 512 selected A bits (${version})`, damagedA.flipped === 512);
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap A carrier with flipped selected bits`,
+            () => runOpFile("OpenPuff Extract", damagedA.bytes, valuesA), "generic");
+        const damagedBcd = flipOpenPuffBmpSelectedBits(bcdCarrier, 8000, 512);
+        check(`OpenPuff damaged-carrier test Bitmap flips 512 selected BCD bits (${version})`, damagedBcd.flipped === 512);
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Bitmap BCD carrier with flipped selected bits`,
+            () => runOpFile("OpenPuff Extract", damagedBcd.bytes, valuesBcd), "generic");
+
+        const renamedBmpZip = makeOpenPuffZip([
+            {name: "renamed-1.png", data: chain1},
+            {name: "renamed-2.jpg", data: chain2}
+        ]);
+        const renamedGot = await runOpFile("OpenPuff Extract", renamedBmpZip, valuesChain);
+        bytes(`OpenPuff ${version} ZIP content detection ignores .png/.jpg names for Bitmap chain`,
+            renamedGot.bytes, chainPayload);
+        check(`OpenPuff ${version} renamed Bitmap ZIP entry stored file name`,
+            renamedGot.name === "openpuff-bmp-chain.txt", `got ${renamedGot.name}`);
+        const pngCarrier = version === "4.01" ? a401 : a400;
+        const pngRenamedZip = makeOpenPuffZip([{name: "carrier.bmp", data: pngCarrier}]);
+        const pngRenamedGot = await runOpFile("OpenPuff Extract", pngRenamedZip, [A, "", "", "Medium", version, "Auto"]);
+        bytes(`OpenPuff ${version} ZIP keeps PNG content on the PNG path under a .bmp name`,
+            pngRenamedGot.bytes, fs.readFileSync(new URL(`openpuff-${prefix}-a-rgba.payload.txt`, fixtureDir)));
+
+        const cfopRowZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-bmp-chain-2.bmp`, data: chain2}
+        ]);
+        const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, cfopRowZip]),
+            valuesChain);
+        bytes(`OpenPuff CFOP row-1 Bitmap and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+        check(`OpenPuff CFOP Bitmap row-2 ZIP stored file name (${version})`,
+            cfopChain.name === "openpuff-bmp-chain.txt", `got ${cfopChain.name}`);
+        const mixedBmpZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: `openpuff-${prefix}-bmp-chain-1.bmp`, data: chain1},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-bmp-chain-2.bmp`, data: chain2}
+        ]);
+        const mixedBmpResult = await runOpFile("OpenPuff Extract", mixedBmpZip, valuesChain);
+        bytes(`OpenPuff ZIP skips non-Bitmap entries and folders in entry order (${version})`,
+            mixedBmpResult.bytes, chainPayload);
+        check(`OpenPuff Bitmap ZIP order stored file name (${version})`,
+            mixedBmpResult.name === "openpuff-bmp-chain.txt", `got ${mixedBmpResult.name}`);
+        const plainBmpZip = makeOpenPuffZip([
+            {name: "notes.txt", data: Buffer.from("hello")},
+            {name: "cover.bmp", data: plainBmp},
+            {name: "folder/", data: Buffer.alloc(0)}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff reaches the generic error for a ZIP with a plain Bitmap entry (${version})`,
+            () => runOpFile("OpenPuff Extract", plainBmpZip, valuesA), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} Bitmap carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.bmp", data: aCarrier, flags: 1}]), valuesA),
+            "specific", "secret.bmp");
+        await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} Bitmap carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.bmp", data: aCarrier, method: 12}]), valuesA),
+            "specific", "weird.bmp");
+        const seventeenBmp = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.bmp`, data: plainBmp}));
+        await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} Bitmap carriers`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenBmp), valuesA),
+            "specific", "too many carriers");
+
+        for (const [kind, ext] of [["png", "png"], ["jpeg", "jpg"], ["aiff", "aif"]]) {
+            const first = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-mixed-${kind}-1.${ext}`, fixtureDir));
+            const second = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-mixed-${kind}-2.bmp`, fixtureDir));
+            const expected = fs.readFileSync(new URL(`openpuff-${prefix}-bmp-mixed-${kind}.payload.txt`, fixtureDir));
+            const mixed = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), valuesA);
+            bytes(`OpenPuff mixed ${kind.toUpperCase()}/Bitmap CFOP chain (${version})`, mixed.bytes, expected);
+            check(`OpenPuff mixed ${kind.toUpperCase()}/Bitmap CFOP chain stored file name (${version})`,
+                mixed.name === "openpuff-mixed-bmp.txt", `got ${mixed.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${kind.toUpperCase()}/Bitmap CFOP chain (${version})`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), valuesA), "generic");
+        }
     }
 }
 

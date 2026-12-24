@@ -1,0 +1,1 @@
+OpenPuff Bitmap fixture payload 401 dib. OpenPuff BMP carrier verification payload for CipherFlow. Synthetic test data only; not a real message. The quick brown fox jumps over the 

@@ -4,11 +4,12 @@
  * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3,
  * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule,
  * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule,
- * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule, and
- * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule):
+ * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule,
+ * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule, and
+ * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP and AIFF carriers use a shared decoded-carrier interface: label,
- *     kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF and Bitmap carriers use a shared decoded-carrier
+ *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
  *   - JPEG is pre-validated as a single interleaved baseline Huffman SOF0 stream
@@ -37,6 +38,18 @@
  *     big-endian interleaved file order, share the WAV predicate
  *     popcount(((s & 0x7fff) >>> 3)) in 1..10 and read s & 1; both versions use the
  *     same parser and bit rule;
+ *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
+ *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
+ *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
+ *     BITMAPV5HEADER (124) sizes: 24/32-bit (12-byte core 24-bit only), planes 1,
+ *     positive bottom-up height, BI_RGB for 24/32-bit and 24-bit BI_BITFIELDS with masks
+ *     ignored; palette/16-bit/RLE/top-down/headerless/malformed inputs and 32-bit masked
+ *     compression are structural Bitmap errors. The pixel offset must not overlap headers;
+ *     rows are 4-byte padded (padding, gap and trailing bytes ignored) and walked in file
+ *     row order (bottom-up) with file channels B,G,R and alpha skipped. Eligibility is
+ *     8 <= v <= 247 and bit v & 1; the trailing S % 13 bits are ignored. 24-bit all-equal
+ *     grayscale takes the Mono branch (decoder reads B only); 32-bit B=G=R=0 Mono has no
+ *     eligible bits and is rejected. Both versions use the same parser and bit rule;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -64,6 +77,9 @@ var CF_OPENPUFF = (function () {
     // before it allocates block grids or starts entropy decoding.
     var MAX_JPEG_PIXELS = 100 * 1000 * 1000;
     var MAX_JPEG_COEFF_BYTES = 512 * 1024 * 1024;
+    // Bitmap carriers are walked directly without copying pixel rows; reject absurd
+    // declared dimensions before any pixel loop. A 256 MB 24-bit BMP has < 90M pixels.
+    var MAX_BMP_PIXELS = 100 * 1000 * 1000;
     var BIT_LEVELS = ["Minimum", "Very Low", "Low", "Medium", "High", "Very High", "Maximum"];
     var VERSIONS = ["Auto", "4.01", "4.00"];
     var MODES = ["Auto", "Data only", "Decoy only"];
@@ -155,7 +171,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1314,6 +1330,177 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+    /* ---------------------------------------------------------- Bitmap carrier decode
+     * Direct little-endian BMP/DIB parser and streaming selected-bit walker
+     * (recovered-bmp.md). No library, canvas or pixel copy: forEachSelectedBit walks
+     * the input bytes directly with the shared predicate for counting and reading.
+     */
+    function failBmp(label, detail) {
+        failFatal(label + ": Bitmap " + detail);
+    }
+
+    // Content recognition: only a BM file header is recognized; headerless DIB is not.
+    // Any BM-prefixed input routes to the Bitmap parser so truncated/malformed BMPs get
+    // specific Bitmap structural errors instead of the invalid-carrier message.
+    function isBmpInput(bytes) {
+        return !!bytes && bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
+    }
+
+    function parseBmpCarrier(bytes, label) {
+        if (!bytes || bytes.length < 14) {
+            failBmp(label, "file shorter than 14-byte BM file header (" + (bytes ? bytes.length : 0) + " bytes).");
+        }
+        if (bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            failBmp(label, "missing BM signature at offset 0.");
+        }
+        var declaredFileSize = readLE32(bytes, 2);
+        var reserved = readLE32(bytes, 6);
+        var pixelOffset = readLE32(bytes, 10);
+        if (bytes.length < 18) {
+            failBmp(label, "truncated DIB header size at offset 14.");
+        }
+        var dibSize = readLE32(bytes, 14);
+        if (dibSize !== 12 && dibSize !== 40 && dibSize !== 108 && dibSize !== 124) {
+            failBmp(label, "unsupported DIB header size " + dibSize + " (accepted: 12, 40, 108, 124).");
+        }
+        var headerEnd = 14 + dibSize;
+        if (bytes.length < headerEnd) {
+            failBmp(label, "truncated " + dibSize + "-byte DIB header (" + bytes.length + " < " + headerEnd + ").");
+        }
+        var width, height, planes, bpp, compression = 0, imageSize = 0;
+        if (dibSize === 12) {
+            width = readLE16(bytes, 18);
+            height = readLE16(bytes, 20);
+            planes = readLE16(bytes, 22);
+            bpp = readLE16(bytes, 24);
+        } else {
+            width = readLE32(bytes, 18) | 0;
+            height = readLE32(bytes, 22) | 0;
+            planes = readLE16(bytes, 26);
+            bpp = readLE16(bytes, 28);
+            compression = readLE32(bytes, 30);
+            imageSize = readLE32(bytes, 34);
+        }
+        if (!(width > 0)) failBmp(label, "width " + width + " is not positive.");
+        if (!(height > 0)) {
+            if (dibSize !== 12 && height < 0) {
+                failBmp(label, "negative/top-down height " + height + " is not supported.");
+            }
+            failBmp(label, "height " + height + " is not positive.");
+        }
+        if (planes !== 1) failBmp(label, "planes " + planes + " is not 1.");
+        if (bpp !== 24 && bpp !== 32) failBmp(label, "bpp " + bpp + " is not 24 or 32.");
+        if (dibSize === 12 && bpp !== 24) {
+            failBmp(label, "BITMAPCOREHEADER requires 24-bit bpp (got " + bpp + ").");
+        }
+        if (dibSize !== 12 && compression !== 0 && !(compression === 3 && bpp === 24)) {
+            var compressionName = compression === 3 ? "BI_BITFIELDS" :
+                compression === 6 ? "BI_ALPHABITFIELDS" : "compression " + compression;
+            failBmp(label, "unsupported compression " + compressionName + " for " + bpp +
+                "-bit bitmap (accepted: BI_RGB; 24-bit BI_BITFIELDS is walked as BGR with masks ignored).");
+        }
+        var pixelCount = width * height;
+        if (!Number.isSafeInteger(pixelCount) || pixelCount > MAX_BMP_PIXELS) {
+            failBmp(label, "bitmap dimensions " + width + "x" + height + " exceed the local pixel limit.");
+        }
+        var bytesPerPixel = bpp / 8;
+        var rowBytes = width * bytesPerPixel;
+        var pad = (4 - (rowBytes % 4)) % 4;
+        var stride = rowBytes + pad;
+        var pixelBytes = stride * height;
+        if (!Number.isSafeInteger(rowBytes) || !Number.isSafeInteger(stride) || !Number.isSafeInteger(pixelBytes)) {
+            failBmp(label, "bitmap pixel array size overflows local limits.");
+        }
+        if (pixelOffset < headerEnd) {
+            failBmp(label, "pixel offset " + pixelOffset + " overlaps headers (" + pixelOffset + " < " + headerEnd + ").");
+        }
+        var pixelEnd = pixelOffset + pixelBytes;
+        if (!Number.isSafeInteger(pixelEnd) || pixelEnd > bytes.length) {
+            failBmp(label, "pixel rows end at " + pixelEnd + ", past file length " + bytes.length + ".");
+        }
+        // Shared Mono choice: 24-bit all-equal pixels use B only; 32-bit default masks
+        // compare raw masked values, true only for B=G=R=0 (alpha ignored).
+        var mono = true;
+        for (var row = 0; row < height && mono; row++) {
+            var rowStart = pixelOffset + row * stride;
+            for (var x = 0; x < width; x++) {
+                var off = rowStart + x * bytesPerPixel;
+                if (bytesPerPixel === 3) {
+                    if (bytes[off] !== bytes[off + 1] || bytes[off] !== bytes[off + 2]) {
+                        mono = false;
+                        break;
+                    }
+                } else if (bytes[off] !== 0 || bytes[off + 1] !== 0 || bytes[off + 2] !== 0) {
+                    mono = false;
+                    break;
+                }
+            }
+        }
+        return {
+            declaredFileSize: declaredFileSize,
+            reserved: reserved,
+            pixelOffset: pixelOffset,
+            dibSize: dibSize,
+            headerEnd: headerEnd,
+            width: width,
+            height: height,
+            planes: planes,
+            bpp: bpp,
+            compression: compression,
+            imageSize: imageSize,
+            bytesPerPixel: bytesPerPixel,
+            rowBytes: rowBytes,
+            stride: stride,
+            pad: pad,
+            pixelEnd: pixelEnd,
+            trailingBytes: bytes.length - pixelEnd,
+            mono: mono,
+            orientation: "bottom-up"
+        };
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit. File rows
+    // are walked bottom-up in file order, columns left-to-right, file channels B,G,R
+    // (alpha skipped); Mono selects only B. Eligible iff 8 <= v <= 247, bit = v & 1.
+    function bmpForEachSelectedBit(bytes, structure, callback) {
+        var count = 0;
+        var channels = structure.mono ? 1 : 3;
+        for (var row = 0; row < structure.height; row++) {
+            var rowStart = structure.pixelOffset + row * structure.stride;
+            for (var x = 0; x < structure.width; x++) {
+                var off = rowStart + x * structure.bytesPerPixel;
+                for (var ch = 0; ch < channels; ch++) {
+                    var v = bytes[off + ch];
+                    if (v < 8 || v > 247) continue;
+                    if (callback) callback(v & 1);
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    function makeBmpCarrier(label, bytes) {
+        var structure = parseBmpCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "bmp",
+            width: structure.width,
+            height: structure.height,
+            bpp: structure.bpp,
+            dibSize: structure.dibSize,
+            compression: structure.compression,
+            pixelOffset: structure.pixelOffset,
+            stride: structure.stride,
+            pad: structure.pad,
+            mono: structure.mono,
+            orientation: structure.orientation,
+            forEachSelectedBit: function (callback) {
+                return bmpForEachSelectedBit(bytes, structure, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------- whitening, framing, crypto */
     function whiteningTable(selectedCount, eng) {
         var seedText = String(selectedCount);
@@ -1550,6 +1737,9 @@ var CF_OPENPUFF = (function () {
             } else if (isAiffFamilyInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "aiff"});
+            } else if (isBmpInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "bmp"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -1566,7 +1756,8 @@ var CF_OPENPUFF = (function () {
                         (isJpegInput(entry.data) ? "jpeg" :
                         (is3gppInput(entry.data) ? "3gpp" :
                         (isMp4Input(entry.data) ? "mp4" :
-                        (isAiffFamilyInput(entry.data) ? "aiff" : ""))));
+                        (isAiffFamilyInput(entry.data) ? "aiff" :
+                        (isBmpInput(entry.data) ? "bmp" : "")))));
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -1578,10 +1769,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -1605,6 +1796,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeJpegCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "aiff") {
                     carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "bmp") {
+                    carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else {
                     var png = await decodePng(prepared[i].bytes, prepared[i].label);
                     carrier = makePngCarrier(prepared[i].label, png);
@@ -1615,9 +1808,13 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "3gpp") failFatal(prepared[i].label + ": malformed or truncated 3GPP.");
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);
+            if (carrier.kind === "bmp" && carrier.selectedCount === 0) {
+                failBmp(prepared[i].label, "no eligible pixel values (zero-capacity bitmap).");
+            }
             decoded.push(carrier);
         }
         var versions = pwd.version === "Auto" ? ["4.01", "4.00"] : [pwd.version];

@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6104,6 +6104,7 @@
             if (at(8, "AVI ")) return "avi";
             if (at(8, "WEBP")) return "webp";
         }
+        if (at(0, "FORM") && at(8, "AIFF")) return "aiff";
         if (at(0, "fLaC")) return "flac";
         if (at(0, "MAC ")) return "ape";
         if (at(0, ".snd")) return "au";

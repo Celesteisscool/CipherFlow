@@ -3,10 +3,11 @@
  * module after openpuff-crypto.js. It reconstructs the 4.01 and 4.00 carrier rules
  * recovered from the vendor fixtures (see plans/2026-12-22-openpuff-node.md, Step 3,
  * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule,
- * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule, and
- * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule):
+ * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule,
+ * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule, and
+ * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule):
  *
- *   - PNG, JPEG, MP4/M4A and 3GPP carriers use a shared decoded-carrier interface: label,
+ *   - PNG, JPEG, MP4/M4A, 3GPP and AIFF carriers use a shared decoded-carrier interface: label,
  *     kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -26,6 +27,16 @@
  *     carrier offset) contributes the 8 bits of the one inserted gap byte at
  *     chunk.offset + chunk.size. Sample payload bytes are never selected or copied.
  *     co64, iloc and stz2 are rejected unsupported;
+ *   - AIFF is recognized by content as case-insensitive FORM + AIFF; FORM/AIFC is
+ *     rejected, not accepted. A direct bounds-checked big-endian IFF parser requires
+ *     one 18-byte COMM (channels/frames nonzero, 16-bit PCM) before one SSND whose
+ *     size is exactly 8 + channels * frames * 2, ignores the sample-rate, SSND offset
+ *     and blockSize values, accepts even optional chunks and trailing bytes, and
+ *     rejects odd optional chunks/padding, duplicate/misordered/missing chunks, bad
+ *     sizes and non-16-bit/AIFC shapes as structural errors. Walk all SSND samples in
+ *     big-endian interleaved file order, share the WAV predicate
+ *     popcount(((s & 0x7fff) >>> 3)) in 1..10 and read s & 1; both versions use the
+ *     same parser and bit rule;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -144,7 +155,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1121,6 +1132,188 @@ var CF_OPENPUFF = (function () {
         return makeIsoCarrier(label, bytes, leafOffsets, gapPositions, kind);
     }
 
+    /* ------------------------------------------------------------ AIFF carrier decode
+     * Direct big-endian IFF parser and shared sample walker (recovered-aiff.md).
+     * No library and no selected-bit array: forEachSelectedBit walks SSND samples
+     * directly and is used both for selectedCount and for whitening/reading.
+     */
+    var MAX_AIFF_SAMPLES = 128 * 1024 * 1024;
+
+    function failAiff(label, detail) {
+        failFatal(label + ": AIFF " + detail);
+    }
+
+    function asciiUpper(bytes, offset, length) {
+        var out = "";
+        for (var i = 0; i < length; i++) {
+            var c = bytes[offset + i];
+            if (c >= 0x61 && c <= 0x7a) c -= 0x20;
+            out += String.fromCharCode(c);
+        }
+        return out;
+    }
+
+    // Exact recovered content recognition: case-insensitive FORM + AIFF.
+    function isAiffInput(bytes) {
+        return !!bytes && bytes.length >= 12 &&
+            asciiUpper(bytes, 0, 4) === "FORM" &&
+            asciiUpper(bytes, 8, 4) === "AIFF";
+    }
+
+    // Route any FORM-prefixed input to the AIFF parser so truncated, malformed and
+    // AIFF-C/FORM-type inputs fail as specific AIFF structural errors, not as generic
+    // unknown carriers. isAiffInput is the exact valid FORM+AIFF recognition above.
+    function isAiffFamilyInput(bytes) {
+        if (isAiffInput(bytes)) return true;
+        return !!bytes && bytes.length >= 4 && asciiUpper(bytes, 0, 4) === "FORM";
+    }
+
+    function parseAiffCarrier(bytes, label) {
+        if (!bytes || bytes.length < 12) {
+            failAiff(label, "truncated header (" + (bytes ? bytes.length : 0) + " bytes, need 12).");
+        }
+        if (asciiUpper(bytes, 0, 4) !== "FORM") {
+            failAiff(label, "missing FORM magic at offset 0.");
+        }
+        var formType = asciiUpper(bytes, 8, 4);
+        if (formType === "AIFC") {
+            failAiff(label, "AIFF-C (FORM/AIFC) is not supported; only AIFF is accepted.");
+        }
+        if (formType !== "AIFF") {
+            failAiff(label, "FORM type is not AIFF.");
+        }
+        var formSize = readBE32(bytes, 4);
+        if (formSize >= 0x80000000) {
+            failAiff(label, "FORM size " + formSize + " has the high bit set.");
+        }
+        var declaredEnd = formSize + 8;
+        if (declaredEnd < 12) {
+            failAiff(label, "FORM size " + formSize + " is smaller than the 12-byte header.");
+        }
+        if (declaredEnd > bytes.length) {
+            failAiff(label, "FORM size " + formSize + " exceeds file length " + bytes.length + ".");
+        }
+        var pos = 12;
+        var commSeen = false;
+        var ssndSeen = false;
+        var channels = 0;
+        var sampleFrames = 0;
+        var sampleSize = 0;
+        var soundStart = -1;
+        var soundBytes = 0;
+        var sampleCount = 0;
+        while (pos < declaredEnd) {
+            if (declaredEnd - pos < 8) {
+                failAiff(label, "truncated chunk header at offset " + pos + " before FORM end " + declaredEnd + ".");
+            }
+            var chunkId = asciiUpper(bytes, pos, 4);
+            var size = readBE32(bytes, pos + 4);
+            if (size >= 0x80000000) {
+                failAiff(label, "chunk \"" + chunkId + "\" at offset " + pos + " has high-bit size " + size + ".");
+            }
+            var payloadStart = pos + 8;
+            if (size > declaredEnd - payloadStart) {
+                failAiff(label, "chunk \"" + chunkId + "\" at offset " + pos + " with size " + size + " extends past FORM end " + declaredEnd + ".");
+            }
+            if (chunkId === "COMM") {
+                if (commSeen) failAiff(label, "duplicate COMM chunk at offset " + pos + ".");
+                if (size !== 18) {
+                    failAiff(label, "COMM chunk size " + size + " at offset " + pos + " is not 18.");
+                }
+                channels = readBE16(bytes, payloadStart);
+                sampleFrames = readBE32(bytes, payloadStart + 2);
+                sampleSize = readBE16(bytes, payloadStart + 6);
+                if (channels === 0) failAiff(label, "COMM channels is 0.");
+                if (sampleFrames === 0) failAiff(label, "COMM sampleFrames is 0.");
+                if (sampleSize !== 16) {
+                    failAiff(label, "COMM sampleSize " + sampleSize + " is not 16-bit PCM.");
+                }
+                // The 10-byte 80-bit extended sampleRate at payloadStart+8 is ignored.
+                commSeen = true;
+                pos = payloadStart + size;
+            } else if (chunkId === "SSND") {
+                if (ssndSeen) failAiff(label, "duplicate SSND chunk at offset " + pos + ".");
+                if (!commSeen) failAiff(label, "SSND chunk appears before COMM at offset " + pos + ".");
+                if (size < 8) {
+                    failAiff(label, "SSND chunk size " + size + " at offset " + pos + " is smaller than 8.");
+                }
+                var expectedSamples = channels * sampleFrames;
+                if (!isFinite(expectedSamples) || expectedSamples > MAX_AIFF_SAMPLES) {
+                    failAiff(label, "COMM channels*sampleFrames exceeds the local sample limit.");
+                }
+                var expectedSoundBytes = expectedSamples * 2;
+                if (size - 8 !== expectedSoundBytes) {
+                    failAiff(label, "SSND chunk size " + size + " does not match COMM " + channels + "*" + sampleFrames + "*2 + 8 = " + (expectedSoundBytes + 8) + ".");
+                }
+                // SSND offset (payloadStart) and blockSize (payloadStart+4) are ignored;
+                // sound data starts immediately after the 8-byte prefix.
+                soundStart = payloadStart + 8;
+                soundBytes = expectedSoundBytes;
+                sampleCount = expectedSamples;
+                ssndSeen = true;
+                pos = payloadStart + size;
+            } else {
+                // OpenPuff skips an unknown chunk payload without consuming an IFF pad
+                // byte, so even optional chunks are accepted but conforming odd optional
+                // chunks desynchronize the walk. Reject odd sizes as unsupported layout.
+                if (size & 1) {
+                    failAiff(label, "odd-sized unknown chunk \"" + chunkId + "\" (size " + size + ") with IFF padding is not accepted.");
+                }
+                pos = payloadStart + size;
+            }
+        }
+        if (pos !== declaredEnd) {
+            failAiff(label, "chunk walk ended at " + pos + ", not FORM end " + declaredEnd + ".");
+        }
+        if (!commSeen) failAiff(label, "missing required COMM chunk.");
+        if (!ssndSeen) failAiff(label, "missing required SSND chunk.");
+        return {
+            channels: channels,
+            sampleFrames: sampleFrames,
+            sampleSize: sampleSize,
+            soundStart: soundStart,
+            soundBytes: soundBytes,
+            sampleCount: sampleCount
+        };
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit. Samples are
+    // 16-bit signed big-endian, interleaved in file order; the predicate matches WAV:
+    // v = (s & 0x7fff) >>> 3, select s & 1 when popcount(v) is 1..10.
+    function aiffForEachSelectedBit(bytes, soundStart, sampleCount, callback) {
+        var count = 0;
+        var end = soundStart + sampleCount * 2;
+        for (var at = soundStart; at < end; at += 2) {
+            var sample = (bytes[at] << 8) | bytes[at + 1];
+            var v = (sample & 0x7fff) >>> 3;
+            var ones = 0;
+            var x = v;
+            while (x) { x &= x - 1; ones++; }
+            if (ones >= 1 && ones <= 10) {
+                if (callback) callback(sample & 1);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    function makeAiffCarrier(label, bytes) {
+        var structure = parseAiffCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "aiff",
+            channels: structure.channels,
+            sampleFrames: structure.sampleFrames,
+            sampleSize: structure.sampleSize,
+            soundStart: structure.soundStart,
+            soundBytes: structure.soundBytes,
+            sampleCount: structure.sampleCount,
+            forEachSelectedBit: function (callback) {
+                return aiffForEachSelectedBit(bytes, structure.soundStart, structure.sampleCount, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------- whitening, framing, crypto */
     function whiteningTable(selectedCount, eng) {
         var seedText = String(selectedCount);
@@ -1354,6 +1547,9 @@ var CF_OPENPUFF = (function () {
             } else if (isMp4Input(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mp4"});
+            } else if (isAiffFamilyInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "aiff"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -1366,7 +1562,11 @@ var CF_OPENPUFF = (function () {
                 var supportedCount = 0;
                 for (var e = 0; e < entries.length; e++) {
                     var entry = entries[e];
-                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" : (isJpegInput(entry.data) ? "jpeg" : (is3gppInput(entry.data) ? "3gpp" : (isMp4Input(entry.data) ? "mp4" : "")));
+                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" :
+                        (isJpegInput(entry.data) ? "jpeg" :
+                        (is3gppInput(entry.data) ? "3gpp" :
+                        (isMp4Input(entry.data) ? "mp4" :
+                        (isAiffFamilyInput(entry.data) ? "aiff" : ""))));
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -1377,9 +1577,11 @@ var CF_OPENPUFF = (function () {
                     list.push({label: label + " ZIP entry \"" + entry.name + "\"", bytes: entry.data, kind: entryKind});
                     supportedCount++;
                 }
-                if (!supportedCount) failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries.");
+                if (!supportedCount) {
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries.");
+                }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -1401,6 +1603,8 @@ var CF_OPENPUFF = (function () {
                     carrier = parseIsoBmffCarrier(prepared[i].bytes, prepared[i].label, "3gpp");
                 } else if (prepared[i].kind === "jpeg") {
                     carrier = makeJpegCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "aiff") {
+                    carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
                 } else {
                     var png = await decodePng(prepared[i].bytes, prepared[i].label);
                     carrier = makePngCarrier(prepared[i].label, png);
@@ -1410,6 +1614,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "mp4") failMp4(prepared[i].label, "malformed or truncated MP4.");
                 if (prepared[i].kind === "3gpp") failFatal(prepared[i].label + ": malformed or truncated 3GPP.");
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
+                if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);

@@ -18020,10 +18020,11 @@ var CF_OPENPUFF_CRYPTO = (function () {
  * .buffy/work/openpuff-recon/recovered-mp4.md for the MP4/M4A rule,
  * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule,
  * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule,
- * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule, and
- * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule):
+ * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule,
+ * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule, and
+ * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF and Bitmap carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap and FLV carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -18065,6 +18066,20 @@ var CF_OPENPUFF_CRYPTO = (function () {
  *     8 <= v <= 247 and bit v & 1; the trailing S % 13 bits are ignored. 24-bit all-equal
  *     grayscale takes the Mono branch (decoder reads B only); 32-bit B=G=R=0 Mono has no
  *     eligible bits and is rejected. Both versions use the same parser and bit rule;
+ *   - FLV is recognized by content as bytes 0..2 "FLV" (version >= 1, flags and the
+ *     dataOffset field ignored, bytes 9..12 PreviousTagSize0 zero, tags from offset 13).
+ *     A direct bounds-checked parser requires 11-byte tag headers, 24-bit DataSize,
+ *     payload and 4-byte PreviousTagSize == DataSize + 11 to exact EOF; tag type,
+ *     timestamp, StreamID, codecs and payload shapes are unrestricted and malformed
+ *     truncation/size/previous-size errors are specific fatal FLV errors while valid
+ *     plain or small carriers fail generically. Selected bits are all tags' 24-bit
+ *     StreamIDs in file order (MSB-first), then unused MP3 reservoir gap bits from MP3
+ *     audio tags (type 8, high nibble 0x20): concatenate payloads after the FLV audio
+ *     header, parse MPEG1 Layer III frames/side info, merge used intervals
+ *     [R*8 - main_data_begin*8, + sum(part2_3_length)), take the complement, and keep
+ *     only gap intervals ending at or before the second-last frame's main-data start
+ *     (drop crossing gaps whole), read MSB-first. S seeds whitening and trailing S % 13
+ *     bits are ignored; both versions use the same parser and bit rule;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -18186,7 +18201,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -19516,6 +19531,281 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+    /* ------------------------------------------------------------ FLV carrier decode
+     * Direct bounds-checked FLV container parser and streaming selected-bit walker
+     * (recovered-flv.md). No media/video decoder and no selected-bit array: selected
+     * bits are each tag's 24 StreamID bits in file order, followed by the kept unused
+     * MP3 reservoir gap bits. MP3 frames are analyzed from the concatenated FLV MP3
+     * audio payloads (type 8, high nibble 0x20); gap intervals that end after the
+     * second-last MP3 frame's main-data start are omitted whole. Both versions use the
+     * same parser and bit rule.
+     */
+    var MAX_FLV_TAGS = 4 * 1024 * 1024;
+    var MAX_FLV_MP3_FRAMES = 1024 * 1024;
+    var FLV_MP3_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
+    var FLV_MP3_SAMPLERATES = [44100, 48000, 32000];
+
+    function failFlv(label, detail) {
+        failFatal(label + ": FLV " + detail);
+    }
+
+    // Content recognition: only the exact FLV signature routes to the FLV parser.
+    function isFlvInput(bytes) {
+        return !!bytes && bytes.length >= 3 &&
+            bytes[0] === 0x46 && bytes[1] === 0x4c && bytes[2] === 0x56;
+    }
+
+    function parseFlvCarrier(bytes, label) {
+        if (!bytes || bytes.length < 9) {
+            failFlv(label, "file shorter than 9-byte FLV header (" + (bytes ? bytes.length : 0) + " bytes).");
+        }
+        if (!isFlvInput(bytes)) {
+            failFlv(label, "missing FLV signature at offset 0.");
+        }
+        if (bytes[3] < 1) {
+            failFlv(label, "version 0 is not supported.");
+        }
+        if (bytes.length < 13) {
+            failFlv(label, "truncated FLV header/PreviousTagSize0 (" + bytes.length + " bytes).");
+        }
+        var previousTagSize0 = readBE32(bytes, 9);
+        if (previousTagSize0 !== 0) {
+            failFlv(label, "PreviousTagSize0 at bytes 9..12 must be zero (got " + previousTagSize0 + ").");
+        }
+        var streamIdStarts = [];
+        var mp3ChunkStart = [];
+        var mp3ChunkEnd = [];
+        var mp3ChunkFile = [];
+        var mp3Total = 0;
+        var tagCount = 0;
+        var off = 13;
+        while (off < bytes.length) {
+            if (bytes.length - off < 11) {
+                failFlv(label, "truncated tag header at offset " + off + ".");
+            }
+            var type = bytes[off];
+            var dataSize = (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3];
+            var payloadStart = off + 11;
+            var payloadEnd = payloadStart + dataSize;
+            if (payloadEnd > bytes.length) {
+                failFlv(label, "tag " + tagCount + " data size " + dataSize + " overruns file.");
+            }
+            if (bytes.length - payloadEnd < 4) {
+                failFlv(label, "truncated PreviousTagSize after tag " + tagCount + ".");
+            }
+            var previousTagSize = readBE32(bytes, payloadEnd);
+            if (previousTagSize !== dataSize + 11) {
+                failFlv(label, "tag " + tagCount + " PreviousTagSize " + previousTagSize +
+                    " != DataSize+11 (" + (dataSize + 11) + ").");
+            }
+            if (tagCount >= MAX_FLV_TAGS) {
+                failFlv(label, "has too many tags (local limit " + MAX_FLV_TAGS + ").");
+            }
+            streamIdStarts.push(off);
+            tagCount++;
+            if (type === 8 && dataSize > 1 && (bytes[payloadStart] & 0xf0) === 0x20) {
+                var chunkLen = dataSize - 1;
+                mp3ChunkStart.push(mp3Total);
+                mp3ChunkEnd.push(mp3Total + chunkLen);
+                mp3ChunkFile.push(payloadStart + 1);
+                mp3Total += chunkLen;
+            }
+            off = payloadEnd + 4;
+        }
+        return {
+            bytes: bytes,
+            label: label,
+            streamIdStarts: streamIdStarts,
+            tagCount: tagCount,
+            mp3ChunkStart: mp3ChunkStart,
+            mp3ChunkEnd: mp3ChunkEnd,
+            mp3ChunkFile: mp3ChunkFile,
+            mp3Total: mp3Total
+        };
+    }
+
+    function parseFlvMp3(structure, label) {
+        var bytes = structure.bytes;
+        var chunkStart = structure.mp3ChunkStart;
+        var chunkEnd = structure.mp3ChunkEnd;
+        var chunkFile = structure.mp3ChunkFile;
+        var mp3Total = structure.mp3Total;
+        if (!chunkStart.length || mp3Total < 4) {
+            return {
+                frameCount: 0, frameR: [], frameL: [], frameMainStart: [],
+                gaps: [], gapBitCount: 0
+            };
+        }
+        var chunkIndex = 0;
+        function mp3ByteAt(pos) {
+            while (chunkIndex + 1 < chunkStart.length && pos >= chunkEnd[chunkIndex]) chunkIndex++;
+            return bytes[chunkFile[chunkIndex] + (pos - chunkStart[chunkIndex])];
+        }
+        var frameR = [];
+        var frameL = [];
+        var frameMainStart = [];
+        var frameUsedStart = [];
+        var frameUsedEnd = [];
+        var pos = 0;
+        var R = 0;
+        var frameCount = 0;
+        while (pos + 4 <= mp3Total) {
+            if (frameCount >= MAX_FLV_MP3_FRAMES) {
+                failFlv(label, "has too many MP3 frames (local limit " + MAX_FLV_MP3_FRAMES + ").");
+            }
+            var b0 = mp3ByteAt(pos);
+            var b1 = mp3ByteAt(pos + 1);
+            var b2 = mp3ByteAt(pos + 2);
+            var b3 = mp3ByteAt(pos + 3);
+            if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) break;
+            var version = (b1 >>> 3) & 3;
+            var layer = (b1 >>> 1) & 3;
+            var protection = b1 & 1;
+            if (version !== 3 || layer !== 1) break;
+            var bitrate = FLV_MP3_BITRATES[(b2 >>> 4) & 15];
+            var sampleRate = FLV_MP3_SAMPLERATES[(b2 >>> 2) & 3];
+            var padding = (b2 >>> 1) & 1;
+            if (!bitrate || sampleRate === undefined) break;
+            var frameLen = Math.floor(144 * bitrate * 1000 / sampleRate) + padding;
+            if (frameLen < 4 || pos + frameLen > mp3Total) break;
+            var crcBytes = protection === 0 ? 2 : 0;
+            var mode = (b3 >>> 6) & 3;
+            var nch = mode === 3 ? 1 : 2;
+            var sideLen = nch === 1 ? 17 : 32;
+            var mainDataOffset = 4 + crcBytes + sideLen;
+            if (mainDataOffset > frameLen) break;
+            var sideStart = pos + 4 + crcBytes;
+            var sideBit = 0;
+            function readSideBits(n) {
+                var value = 0;
+                for (var q = 0; q < n; q++) {
+                    var sidePos = sideStart + (sideBit >>> 3);
+                    var sideVal = mp3ByteAt(sidePos);
+                    value = (value << 1) | ((sideVal >>> (7 - (sideBit & 7))) & 1);
+                    sideBit++;
+                }
+                return value;
+            }
+            var mainDataBegin = readSideBits(9);
+            sideBit += nch === 1 ? 5 : 3;
+            sideBit += nch * 4;
+            var part2_3_length = 0;
+            for (var gr = 0; gr < 2; gr++) {
+                for (var ch = 0; ch < nch; ch++) {
+                    part2_3_length += readSideBits(12);
+                    sideBit += 47;
+                }
+            }
+            var L = frameLen - mainDataOffset;
+            frameR.push(R);
+            frameL.push(L);
+            frameMainStart.push(pos + mainDataOffset);
+            frameUsedStart.push(R * 8 - mainDataBegin * 8);
+            frameUsedEnd.push(R * 8 - mainDataBegin * 8 + part2_3_length);
+            frameCount++;
+            R += L;
+            pos += frameLen;
+        }
+        var totalBits = R * 8;
+        var used = [];
+        for (var i = 0; i < frameCount; i++) {
+            var a = frameUsedStart[i] < 0 ? 0 : frameUsedStart[i];
+            var b = frameUsedEnd[i] > totalBits ? totalBits : frameUsedEnd[i];
+            if (b > a) used.push([a, b]);
+        }
+        used.sort(function (x, y) { return x[0] - y[0]; });
+        var merged = [];
+        for (i = 0; i < used.length; i++) {
+            a = used[i][0];
+            b = used[i][1];
+            if (!merged.length || a > merged[merged.length - 1][1]) {
+                merged.push([a, b]);
+            } else if (b > merged[merged.length - 1][1]) {
+                merged[merged.length - 1][1] = b;
+            }
+        }
+        var cutoff = frameCount >= 2 ? frameR[frameCount - 2] * 8 : 0;
+        var gaps = [];
+        var gapBitCount = 0;
+        var cur = 0;
+        function maybeAddGap(ga, gb) {
+            // Keep only gap intervals ending at or before the second-last frame's
+            // main-data start; a gap crossing that cutoff is dropped whole.
+            if (gb > ga && gb <= cutoff) {
+                gaps.push([ga, gb]);
+                gapBitCount += gb - ga;
+            }
+        }
+        for (i = 0; i < merged.length; i++) {
+            a = merged[i][0];
+            b = merged[i][1];
+            if (a > cur) maybeAddGap(cur, a);
+            if (b > cur) cur = b;
+        }
+        if (cur < totalBits) maybeAddGap(cur, totalBits);
+        return {
+            frameCount: frameCount, frameR: frameR, frameL: frameL,
+            frameMainStart: frameMainStart, gaps: gaps, gapBitCount: gapBitCount
+        };
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit.
+    function flvForEachSelectedBit(bytes, structure, mp3, callback) {
+        var count = 0;
+        var i, j, k, v;
+        for (i = 0; i < structure.streamIdStarts.length; i++) {
+            var sidStart = structure.streamIdStarts[i] + 8;
+            for (j = 0; j < 3; j++) {
+                v = bytes[sidStart + j];
+                for (k = 7; k >= 0; k--) {
+                    if (callback) callback((v >>> k) & 1);
+                    count++;
+                }
+            }
+        }
+        if (!mp3.gaps.length) return count;
+        var chunkStart = structure.mp3ChunkStart;
+        var chunkEnd = structure.mp3ChunkEnd;
+        var chunkFile = structure.mp3ChunkFile;
+        var frameIndex = 0;
+        var chunkIndex = 0;
+        for (var gi = 0; gi < mp3.gaps.length; gi++) {
+            var ga = mp3.gaps[gi][0];
+            var gb = mp3.gaps[gi][1];
+            for (var g = ga; g < gb; g++) {
+                var byteIndex = Math.floor(g / 8);
+                while (frameIndex + 1 < mp3.frameCount && byteIndex >= mp3.frameR[frameIndex + 1]) {
+                    frameIndex++;
+                }
+                var frameDataByte = byteIndex - mp3.frameR[frameIndex];
+                var mp3Pos = mp3.frameMainStart[frameIndex] + frameDataByte;
+                while (chunkIndex + 1 < chunkStart.length && mp3Pos >= chunkEnd[chunkIndex]) {
+                    chunkIndex++;
+                }
+                var filePos = chunkFile[chunkIndex] + (mp3Pos - chunkStart[chunkIndex]);
+                var bitPos = 7 - (g & 7);
+                if (callback) callback((bytes[filePos] >>> bitPos) & 1);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    function makeFlvCarrier(label, bytes) {
+        var structure = parseFlvCarrier(bytes, label);
+        var mp3 = parseFlvMp3(structure, label);
+        return {
+            label: label,
+            kind: "flv",
+            tagCount: structure.tagCount,
+            mp3FrameCount: mp3.frameCount,
+            mp3GapBitCount: mp3.gapBitCount,
+            forEachSelectedBit: function (callback) {
+                return flvForEachSelectedBit(bytes, structure, mp3, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------- whitening, framing, crypto */
     function whiteningTable(selectedCount, eng) {
         var seedText = String(selectedCount);
@@ -19755,6 +20045,9 @@ var CF_OPENPUFF = (function () {
             } else if (isBmpInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "bmp"});
+            } else if (isFlvInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "flv"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -19767,12 +20060,14 @@ var CF_OPENPUFF = (function () {
                 var supportedCount = 0;
                 for (var e = 0; e < entries.length; e++) {
                     var entry = entries[e];
-                    var entryKind = CF_STEGO.isPngInput(entry.data) ? "png" :
-                        (isJpegInput(entry.data) ? "jpeg" :
-                        (is3gppInput(entry.data) ? "3gpp" :
-                        (isMp4Input(entry.data) ? "mp4" :
-                        (isAiffFamilyInput(entry.data) ? "aiff" :
-                        (isBmpInput(entry.data) ? "bmp" : "")))));
+                    var entryKind = "";
+                    if (CF_STEGO.isPngInput(entry.data)) entryKind = "png";
+                    else if (isJpegInput(entry.data)) entryKind = "jpeg";
+                    else if (is3gppInput(entry.data)) entryKind = "3gpp";
+                    else if (isMp4Input(entry.data)) entryKind = "mp4";
+                    else if (isAiffFamilyInput(entry.data)) entryKind = "aiff";
+                    else if (isBmpInput(entry.data)) entryKind = "bmp";
+                    else if (isFlvInput(entry.data)) entryKind = "flv";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -19784,10 +20079,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -19813,6 +20108,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "flv") {
+                    carrier = makeFlvCarrier(prepared[i].label, prepared[i].bytes);
                 } else {
                     var png = await decodePng(prepared[i].bytes, prepared[i].label);
                     carrier = makePngCarrier(prepared[i].label, png);
@@ -19824,6 +20121,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);
@@ -24293,7 +24591,7 @@ var CF_SPECS = [
     {
         name: "OpenPuff Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OpenPuff 4.00 or 4.01. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers; supported baseline JPEG carriers (the manual's .jpg, .jpe, .jpeg and .jfif extensions are recognized by content, not by file name; 8-bit baseline DCT-JFIF Huffman, 1 to 4 planes, sampling factor h/v 1 or 2 with equal h/v for grayscale, single interleaved scan; progressive, arithmetic, lossless and malformed JPEGs fail specifically); 3GPP carriers (the manual's .3gp, .3gpp, .3g2 and .3gp2 extensions are recognized by content, not by file name; 3GPP file format up to version 10, codec independent, up to 32 tracks); progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name); or 16-bit linear uncompressed PCM AIFF carriers (mono, stereo or multi-channel; the manual's .aif and .aiff extensions are recognized by content, not by file name; IFF FORM/AIFF with a bounds-checked big-endian chunk walk, COMM size 18 before SSND, SSND size equal to 8 plus channels times sample frames times 2, and big-endian interleaved samples; even optional chunks such as CHAN are accepted and skipped, trailing bytes and ignored SSND offset/blockSize and sample rate are accepted; odd optional chunks or padding, missing, duplicate or misordered COMM/SSND, bad sizes, AIFF-C, non-16-bit PCM and truncated files fail specifically); or Bitmap (BMP/DIB) carriers (the manual's .bmp and .dib extensions are recognized by content, not by file name; a BM file header with a DIB header size of exactly 12, 40, 108 or 124, planes 1, positive bottom-up width and height, 24-bit BGR or 32-bit BGRA pixels, BI_RGB compression, and 24-bit BI_BITFIELDS with masks ignored; the 12-byte core header requires 24-bit bpp; palette, 16-bit, RLE, 32-bit mask compression, top-down, zero-capacity and malformed or truncated shapes fail specifically; pixel rows are 4-byte padded bottom-up file rows walked in B,G,R order with alpha skipped, the pixel offset must not overlap headers and all rows must fit the file, while declared file size, reserved fields, biSizeImage, gaps and trailing bytes are ignored; 24-bit grayscale Mono carriers select the B channel only and 32-bit all-black Mono carriers have no eligible bits and fail specifically), or one normal ZIP whose supported PNG, JPEG, 3GPP, MP4, AIFF or Bitmap entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG, JPEG, 3GPP, MP4, AIFF or Bitmap entries fails). Supported 3GPP and MP4/M4A carriers start with an ftyp box at offset 0 and use the same ISO BMFF structure: up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. Format detection is automatic; there is no carrier-format argument. The node editor sends carrier rows in a CFOP envelope, with PNG, JPEG, 3GPP, MP4, AIFF, Bitmap and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG, JPEG, 3GPP, MP4, AIFF or Bitmap carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error; a valid plain AIFF or Bitmap carrier with no hidden file also produces that generic error. Use the original PNG, JPEG, 3GPP, MP4/M4A, AIFF or Bitmap carriers that OpenPuff wrote; re-saving, recompressing, remuxing or re-encoding them can change the carrier bits.",
+        description: "Extracts a file hidden by OpenPuff 4.00 or 4.01. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers; supported baseline JPEG carriers (the manual's .jpg, .jpe, .jpeg and .jfif extensions are recognized by content, not by file name; 8-bit baseline DCT-JFIF Huffman, 1 to 4 planes, sampling factor h/v 1 or 2 with equal h/v for grayscale, single interleaved scan; progressive, arithmetic, lossless and malformed JPEGs fail specifically); 3GPP carriers (the manual's .3gp, .3gpp, .3g2 and .3gp2 extensions are recognized by content, not by file name; 3GPP file format up to version 10, codec independent, up to 32 tracks); progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name); or 16-bit linear uncompressed PCM AIFF carriers (mono, stereo or multi-channel; the manual's .aif and .aiff extensions are recognized by content, not by file name; IFF FORM/AIFF with a bounds-checked big-endian chunk walk, COMM size 18 before SSND, SSND size equal to 8 plus channels times sample frames times 2, and big-endian interleaved samples; even optional chunks such as CHAN are accepted and skipped, trailing bytes and ignored SSND offset/blockSize and sample rate are accepted; odd optional chunks or padding, missing, duplicate or misordered COMM/SSND, bad sizes, AIFF-C, non-16-bit PCM and truncated files fail specifically); or Bitmap (BMP/DIB) carriers (the manual's .bmp and .dib extensions are recognized by content, not by file name; a BM file header with a DIB header size of exactly 12, 40, 108 or 124, planes 1, positive bottom-up width and height, 24-bit BGR or 32-bit BGRA pixels, BI_RGB compression, and 24-bit BI_BITFIELDS with masks ignored; the 12-byte core header requires 24-bit bpp; palette, 16-bit, RLE, 32-bit mask compression, top-down, zero-capacity and malformed or truncated shapes fail specifically; pixel rows are 4-byte padded bottom-up file rows walked in B,G,R order with alpha skipped, the pixel offset must not overlap headers and all rows must fit the file, while declared file size, reserved fields, biSizeImage, gaps and trailing bytes are ignored; 24-bit grayscale Mono carriers select the B channel only and 32-bit all-black Mono carriers have no eligible bits and fail specifically), or FLV carriers (the manual's .flv, .f4v, .f4p, .f4a and .f4b extensions are picker hints; runtime recognition is by content, not extension or profile row, so real FLV content renamed .f4v decodes as FLV. The fixed 9-byte FLV header requires the exact FLV signature, version 1 or greater, any flags and an ignored 32-bit dataOffset; PreviousTagSize0 at bytes 9..12 must be zero, and a tag walk starts at offset 13: each tag has an 11-byte header with unrestricted type, timestamp and StreamID, a 24-bit DataSize payload and a PreviousTagSize equal to DataSize plus 11, ending at exact EOF. Empty tags, duplicate tags, any codec, AVC/AAC packet type, audio format, AMF0 script metadata and tag order are accepted as data; bad signatures, version 0, missing or nonzero PreviousTagSize0, truncated headers or payloads, overrunning DataSize, bad PreviousTagSize and trailing bytes fail specifically. Selected bits are every tag's 24-bit StreamID in file order, then unused MPEG1 Layer III reservoir gap bits from MP3 audio tags (format 2, first payload byte high nibble 0x20), keeping gap intervals that end at or before the second-last MP3 frame's main-data start; AAC, video and script tags contribute StreamID bits only, and any trailing selected bits beyond full 13-bit groups are ignored. Genuine ISO BMFF F4V content is not an FLV carrier: it uses the existing MP4 path if valid or fails generically), or one normal ZIP whose supported PNG, JPEG, 3GPP, MP4, AIFF, Bitmap or FLV entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG, JPEG, 3GPP, MP4, AIFF, Bitmap or FLV entries fails). Supported 3GPP and MP4/M4A carriers start with an ftyp box at offset 0 and use the same ISO BMFF structure: up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. Format detection is automatic; there is no carrier-format argument. The node editor sends carrier rows in a CFOP envelope, with PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG, JPEG, 3GPP, MP4, AIFF, Bitmap or FLV carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error; a valid plain AIFF, Bitmap or FLV carrier with no hidden file also produces that generic error. Use the original PNG, JPEG, 3GPP, MP4/M4A, AIFF, Bitmap or FLV carriers that OpenPuff wrote; re-saving, recompressing, remuxing or re-encoding them, including rewriting an FLV file or re-encoding its MP3 audio, can change the carrier bits.",
         args: [{"name":"Password A","type":"string","value":""},{"name":"Password B","type":"string","value":""},{"name":"Password C","type":"string","value":""},{"name":"Bit selection","type":"option","value":["Minimum","Very Low","Low","Medium","High","Very High","Maximum"],"defaultIndex":3},{"name":"Version","type":"option","value":["Auto","4.01","4.00"],"defaultIndex":0},{"name":"Mode","type":"option","value":["Auto","Data only","Decoy only"],"defaultIndex":0}],
         inputType: "ArrayBuffer",
         outputType: "List<File>",

@@ -29,9 +29,10 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap and ZIP carriers (A-only,
- * password-triple, chain, decoy, JPEG/MP4/3GPP/AIFF/Bitmap structural failures, ZIP/CFOP
- * expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP and PNG/3GPP chains).
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV and ZIP carriers (A-only,
+ * password-triple, chain, decoy, JPEG/MP4/3GPP/AIFF/Bitmap/FLV structural failures,
+ * ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP, PNG/3GPP and
+ * PNG/BMP+FLV chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -39,11 +40,11 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all sixty-eight committed OpenPuff 4.01/4.00 vendor fixtures
- * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF and twelve Bitmap),
- * including Auto/explicit version, passwords, bit levels, chain order, decoys,
- * JPEG/MP4/3GPP/AIFF/Bitmap structural failures, ZIP/CFOP envelope handling, mixed chains
- * and the exported size/limit helpers. The `OpenPuff
+ * The `OpenPuff` block runs all eighty-four committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap and sixteen
+ * FLV), including Auto/explicit version, passwords, bit levels, chain order, decoys,
+ * JPEG/MP4/3GPP/AIFF/Bitmap/FLV structural failures, ZIP/CFOP envelope handling, mixed
+ * chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -1223,7 +1224,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return {bytes: out, flipped};
     }
 
-    check("OpenPuff has sixty-eight vendor fixtures", fixtures.length === 68, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has eighty-four vendor fixtures", fixtures.length === 84, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -1433,6 +1434,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names Bitmap entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no Bitmap entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names FLV entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no FLV entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1440,7 +1444,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -1985,7 +1989,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2146,10 +2150,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2157,7 +2161,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2401,10 +2405,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -2619,6 +2623,505 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                 mixed.name === "openpuff-mixed-bmp.txt", `got ${mixed.name}`);
             await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${kind.toUpperCase()}/Bitmap CFOP chain (${version})`,
                 () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), valuesA), "generic");
+        }
+    }
+
+    // FLV vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    {
+        const FLV_A = "OpenPuff-Flv-Alpha-93";
+        const FLV_B = "Quartz$Harbor-58";
+        const FLV_C = "Jade#Lantern-41";
+        const flvAValues = version => [FLV_A, "", "", "Medium", version, "Auto"];
+        const flvBcdValues = version => [FLV_A, FLV_B, FLV_C, "Maximum", version, "Auto"];
+
+        function flvHeader({version = 1, flags = 5, dataOffset = 9, previousTagSize0 = 0} = {}) {
+            const out = Buffer.alloc(13);
+            out.write("FLV", 0, "ascii");
+            out[3] = version & 0xff;
+            out[4] = flags & 0xff;
+            out.writeUInt32BE(dataOffset >>> 0, 5);
+            out.writeUInt32BE(previousTagSize0 >>> 0, 9);
+            return out;
+        }
+        function flvTag(type, payload = Buffer.alloc(0), options = {}) {
+            const body = Buffer.from(payload);
+            const dataSize = options.dataSize == null ? body.length : options.dataSize;
+            const out = Buffer.alloc(11 + dataSize + 4);
+            out[0] = type & 0xff;
+            out.writeUIntBE(dataSize >>> 0, 1, 3);
+            out.writeUIntBE((options.timestamp || 0) >>> 0, 4, 3);
+            out[7] = (options.extendedTimestamp || 0) & 0xff;
+            out.writeUIntBE((options.streamId || 0) >>> 0, 8, 3);
+            body.copy(out, 11, 0, Math.min(body.length, dataSize));
+            out.writeUInt32BE(options.previousTagSize == null ? dataSize + 11 : options.previousTagSize >>> 0, 11 + dataSize);
+            return out;
+        }
+        function flvFile(tags, headerOptions) {
+            return Buffer.concat([flvHeader(headerOptions), ...tags]);
+        }
+        function openPuffFlvSelectedPositions(bytes) {
+            const tags = [];
+            for (let off = 13; off < bytes.length;) {
+                const type = bytes[off];
+                const dataSize = bytes.readUIntBE(off + 1, 3);
+                const payloadStart = off + 11;
+                const payloadEnd = payloadStart + dataSize;
+                tags.push({type, dataSize, payloadStart, payloadEnd, streamIdStart: off + 8});
+                off = payloadEnd + 4;
+            }
+            const positions = [];
+            for (const tag of tags) {
+                for (let j = 0; j < 3; j++) {
+                    for (let lsb = 7; lsb >= 0; lsb--) {
+                        positions.push({off: tag.streamIdStart + j, lsb, field: "tag.streamId"});
+                    }
+                }
+            }
+            const mp3Parts = [];
+            const mp3FileOffsets = [];
+            for (const tag of tags) {
+                if (tag.type !== 8 || tag.dataSize <= 1 || (bytes[tag.payloadStart] & 0xf0) !== 0x20) continue;
+                for (let off = tag.payloadStart + 1; off < tag.payloadEnd; off++) {
+                    mp3Parts.push(bytes[off]);
+                    mp3FileOffsets.push(off);
+                }
+            }
+            const mp3 = Buffer.from(mp3Parts);
+            const bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
+            const sampleRates = [44100, 48000, 32000];
+            const frames = [];
+            let pos = 0;
+            let R = 0;
+            while (pos + 4 <= mp3.length) {
+                const b0 = mp3[pos], b1 = mp3[pos + 1], b2 = mp3[pos + 2], b3 = mp3[pos + 3];
+                if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) break;
+                const version = (b1 >>> 3) & 3;
+                const layer = (b1 >>> 1) & 3;
+                const protection = b1 & 1;
+                if (version !== 3 || layer !== 1) break;
+                const bitrate = bitrates[(b2 >>> 4) & 15];
+                const sampleRate = sampleRates[(b2 >>> 2) & 3];
+                const padding = (b2 >>> 1) & 1;
+                if (!bitrate || sampleRate === undefined) break;
+                const frameLen = Math.floor(144 * bitrate * 1000 / sampleRate) + padding;
+                if (frameLen < 4 || pos + frameLen > mp3.length) break;
+                const crcBytes = protection === 0 ? 2 : 0;
+                const mode = (b3 >>> 6) & 3;
+                const nch = mode === 3 ? 1 : 2;
+                const sideLen = nch === 1 ? 17 : 32;
+                const mainDataOffset = 4 + crcBytes + sideLen;
+                if (mainDataOffset > frameLen) break;
+                const sideStart = pos + 4 + crcBytes;
+                let sideBit = 0;
+                const readSide = n => {
+                    let value = 0;
+                    for (let q = 0; q < n; q++) {
+                        const p = sideStart + (sideBit >>> 3);
+                        value = (value << 1) | ((mp3[p] >>> (7 - (sideBit & 7))) & 1);
+                        sideBit++;
+                    }
+                    return value;
+                };
+                const mainDataBegin = readSide(9);
+                sideBit += nch === 1 ? 5 : 3;
+                sideBit += nch * 4;
+                let part2_3_length = 0;
+                for (let gr = 0; gr < 2; gr++) {
+                    for (let ch = 0; ch < nch; ch++) {
+                        part2_3_length += readSide(12);
+                        sideBit += 47;
+                    }
+                }
+                const L = frameLen - mainDataOffset;
+                frames.push({
+                    R, L, mainStart: pos + mainDataOffset,
+                    usedStart: R * 8 - mainDataBegin * 8,
+                    usedEnd: R * 8 - mainDataBegin * 8 + part2_3_length
+                });
+                R += L;
+                pos += frameLen;
+            }
+            const totalBits = R * 8;
+            const used = frames
+                .map(f => [Math.max(0, f.usedStart), Math.min(totalBits, f.usedEnd)])
+                .filter(([a, b]) => b > a)
+                .sort((a, b) => a[0] - b[0]);
+            const merged = [];
+            for (const [a, b] of used) {
+                if (!merged.length || a > merged[merged.length - 1][1]) merged.push([a, b]);
+                else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b);
+            }
+            const cutoff = frames.length >= 2 ? frames[frames.length - 2].R * 8 : 0;
+            const gaps = [];
+            const addGap = (a, b) => {
+                if (a < b && b <= cutoff) gaps.push([a, b]);
+            };
+            let cur = 0;
+            for (const [a, b] of merged) {
+                if (a > cur) addGap(cur, a);
+                if (b > cur) cur = b;
+            }
+            if (cur < totalBits) addGap(cur, totalBits);
+            let frameIndex = 0;
+            for (const [ga, gb] of gaps) {
+                for (let g = ga; g < gb; g++) {
+                    const byteIndex = Math.floor(g / 8);
+                    while (frameIndex + 1 < frames.length && byteIndex >= frames[frameIndex + 1].R) frameIndex++;
+                    const frameDataByte = byteIndex - frames[frameIndex].R;
+                    const mp3Pos = frames[frameIndex].mainStart + frameDataByte;
+                    const fileOff = mp3FileOffsets[mp3Pos];
+                    if (fileOff === undefined) throw new Error("FLV selected-bit map escaped MP3 chunks at bit " + g);
+                    positions.push({off: fileOff, lsb: 7 - (g & 7), field: "mp3.mainData"});
+                }
+            }
+            return positions;
+        }
+        function flipOpenPuffFlvSelectedBits(bytes, count) {
+            const positions = openPuffFlvSelectedPositions(bytes);
+            if (positions.length < count) throw new Error("FLV fixture has fewer selected bits than " + count);
+            const out = Buffer.from(bytes);
+            const picked = new Set();
+            const fields = new Set();
+            for (let i = 0; i < count; i++) {
+                const idx = Math.floor(i * positions.length / count);
+                const p = positions[idx];
+                out[p.off] ^= 1 << p.lsb;
+                picked.add(p.off + ":" + p.lsb);
+                fields.add(p.field);
+            }
+            return {bytes: out, flipped: picked.size, fields: [...fields]};
+        }
+
+        const flvFixtures = fixtures.filter(f => f.id.startsWith("openpuff-") && f.id.includes("-flv-"));
+        check("OpenPuff has sixteen FLV fixtures (ten core and six accepted shapes)", flvFixtures.length === 16,
+            JSON.stringify(flvFixtures.map(f => f.id)));
+        const flvRequired = ["a", "bcd", "chain", "decoy-data", "decoy-fake", "audio-only", "aac", "f4v"];
+        const flvShapesOk = ["401", "400"].every(prefix =>
+            flvRequired.every(kind => flvFixtures.some(f => f.id === `openpuff-${prefix}-flv-${kind}`)) &&
+            !flvFixtures.some(f => f.id === `openpuff-${prefix}-flv-video-only`));
+        check("OpenPuff FLV fixtures cover both versions, core shapes and accepted shapes without fabricating video-only",
+            flvShapesOk);
+        const flvById = new Map(flvFixtures.map(f => [f.id, f]));
+        const flvManifestOk = ["401", "400"].every(prefix => {
+            const a = flvById.get(`openpuff-${prefix}-flv-a`);
+            const bcd = flvById.get(`openpuff-${prefix}-flv-bcd`);
+            const chain = flvById.get(`openpuff-${prefix}-flv-chain`);
+            const decData = flvById.get(`openpuff-${prefix}-flv-decoy-data`);
+            const decFake = flvById.get(`openpuff-${prefix}-flv-decoy-fake`);
+            const audio = flvById.get(`openpuff-${prefix}-flv-audio-only`);
+            const aac = flvById.get(`openpuff-${prefix}-flv-aac`);
+            const f4v = flvById.get(`openpuff-${prefix}-flv-f4v`);
+            return a && bcd && chain && decData && decFake && audio && aac && f4v &&
+                a.mime === "video/x-flv" && bcd.mime === "video/x-flv" &&
+                chain.mime === "application/zip" &&
+                chain.members.join(",") === `openpuff-${prefix}-flv-chain-1.flv,openpuff-${prefix}-flv-chain-2.flv` &&
+                decData.mime === "video/x-flv" && decFake.mime === "video/x-flv" &&
+                audio.mime === "video/x-flv" && aac.mime === "video/x-flv" && f4v.mime === "video/x-flv" &&
+                a.storedName === "openpuff-flv-note.txt" && bcd.storedName === "openpuff-flv-data.bin" &&
+                chain.storedName === "openpuff-flv-chain.txt" && decData.storedName === "openpuff-flv-real.txt" &&
+                decFake.storedName === "openpuff-flv-fake.txt" &&
+                audio.storedName === "openpuff-flv-shape.txt" && aac.storedName === "openpuff-flv-shape.txt" &&
+                f4v.storedName === "openpuff-flv-shape.txt";
+        });
+        check("OpenPuff FLV manifest mime types, stored names and chain member order match accepted shapes", flvManifestOk);
+
+        const plainFlv = flvFile([
+            flvTag(18, Buffer.from([2, 0, 10, 0x6f, 0x6e]), {streamId: 0}),
+            flvTag(9, Buffer.from([0x17, 0, 0, 0, 0, 1, 0x64]), {streamId: 1, timestamp: 10, extendedTimestamp: 2}),
+            flvTag(8, Buffer.alloc(0), {streamId: 2, timestamp: 5}),
+            flvTag(0, Buffer.alloc(0), {streamId: 3}),
+            flvTag(0xff, Buffer.from([1, 2, 3]), {streamId: 4, timestamp: 0xabcdef, extendedTimestamp: 0x7f}),
+            flvTag(18, Buffer.alloc(0), {streamId: 4})
+        ]);
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a structurally valid plain synthetic FLV",
+            () => runOpFile("OpenPuff Extract", plainFlv, flvAValues("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a valid zero-tag FLV",
+            () => runOpFile("OpenPuff Extract", flvHeader(), flvAValues("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a ZIP with a plain FLV entry",
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([
+                {name: "notes.txt", data: Buffer.from("hello")},
+                {name: "cover.flv", data: plainFlv},
+                {name: "folder/", data: Buffer.alloc(0)}
+            ]), flvAValues("Auto")), "generic");
+
+        for (const [tag, opts] of [
+            ["version 2", {version: 2}], ["version 255", {version: 255}],
+            ["flags 0x00", {flags: 0x00}], ["flags 0x01", {flags: 0x01}],
+            ["flags 0x04", {flags: 0x04}], ["flags 0x05", {flags: 0x05}],
+            ["flags 0x06", {flags: 0x06}], ["flags 0x07", {flags: 0x07}],
+            ["flags 0x85", {flags: 0x85}],
+            ["ignored dataOffset 0", {dataOffset: 0}], ["ignored dataOffset 8", {dataOffset: 8}],
+            ["ignored dataOffset 10", {dataOffset: 10}], ["ignored dataOffset 100", {dataOffset: 100}],
+            ["ignored dataOffset 0xffffffff", {dataOffset: 0xffffffff}]
+        ]) {
+            await expectOpenPuffThrow(`OpenPuff FLV parser accepts header variant (${tag}) as structurally valid`,
+                () => runOpFile("OpenPuff Extract", flvHeader(opts), flvAValues("Auto")), "generic");
+        }
+        for (const [tag, carrier] of [
+            ["empty/zero-size tags", flvFile([flvTag(18), flvTag(9), flvTag(8)])],
+            ["duplicate tags", flvFile([flvTag(9, Buffer.from([0x17, 0, 0, 0])), flvTag(9, Buffer.from([0x17, 0, 0, 0]))])],
+            ["unknown and filter-bit tag types", flvFile([flvTag(0, Buffer.from([1, 2])), flvTag(0x8a, Buffer.from("codec")), flvTag(0xff)])],
+            ["nonzero timestamp, extended timestamp and StreamID", flvFile([flvTag(8, Buffer.from([0xaf, 0, 0]), {timestamp: 0x123456, extendedTimestamp: 0x78, streamId: 0xabcdef})])],
+            ["video-only track shape (vendor Add refused hiding; no fixture)", flvFile([flvTag(9, Buffer.from([0x17, 0, 0, 0, 0])), flvTag(9, Buffer.from([0x27, 1]))])],
+            ["arbitrary codec nibble and script metadata", flvFile([flvTag(9, Buffer.from([0x14, 0xaa])), flvTag(18, Buffer.from("not AMF0"))])],
+            ["AAC audio tags", flvFile([flvTag(8, Buffer.from([0xaf, 0x00, 1, 2, 3]))])]
+        ]) {
+            await expectOpenPuffThrow(`OpenPuff FLV parser structurally accepts tag shape: ${tag}`,
+                () => runOpFile("OpenPuff Extract", carrier, flvAValues("Auto")), "generic");
+        }
+
+        const flvBase401 = fs.readFileSync(new URL("openpuff-401-flv-a.flv", fixtureDir));
+        const flvBase400 = fs.readFileSync(new URL("openpuff-400-flv-a.flv", fixtureDir));
+        const flvVersion0 = Buffer.from(flvBase401);
+        flvVersion0[3] = 0;
+        const flvPrevZero = Buffer.from(flvBase401);
+        flvPrevZero.writeUInt32BE(1, 9);
+        const flvHugeSize = Buffer.from(flvBase401);
+        flvHugeSize.writeUIntBE(0xffffff, 14, 3);
+        const flvTrailing = Buffer.concat([flvBase401, Buffer.from([0])]);
+        const flvExtraHeader = Buffer.concat([flvBase401.subarray(0, 9), Buffer.from([0]), flvBase401.subarray(9)]);
+        flvExtraHeader.writeUInt32BE(10, 5);
+        const flvTruncatedPayload = flvFile([flvTag(18, Buffer.alloc(10))]).subarray(0, 30);
+        const flvTruncatedPrev = flvFile([flvTag(18, Buffer.alloc(0)).subarray(0, 13)]);
+        const flvBadPrev = flvFile([flvTag(18, Buffer.alloc(4), {previousTagSize: 14})]);
+        for (const [tag, carrier, fragment] of [
+            ["short 8-byte header", flvBase401.subarray(0, 8), "file shorter than 9-byte FLV header (8 bytes)."],
+            ["truncated 12-byte header/PreviousTagSize0", flvBase401.subarray(0, 12), "truncated FLV header/PreviousTagSize0 (12 bytes)."],
+            ["version 0", flvVersion0, "version 0 is not supported."],
+            ["nonzero PreviousTagSize0", flvPrevZero, "PreviousTagSize0 at bytes 9..12 must be zero (got 1)."],
+            ["truncated tag header", Buffer.concat([flvHeader(), Buffer.from([0x12, 0, 0])]), "truncated tag header at offset 13."],
+            ["truncated tag payload", flvTruncatedPayload, "tag 0 data size 10 overruns file."],
+            ["over-limit synthetic DataSize 0xFFFFFF", flvHugeSize, "tag 0 data size 16777215 overruns file."],
+            ["truncated PreviousTagSize", flvTruncatedPrev, "truncated PreviousTagSize after tag 0."],
+            ["bad PreviousTagSize", flvBadPrev, "tag 0 PreviousTagSize 14 != DataSize+11 (15)."],
+            ["trailing bytes after last tag", flvTrailing, `truncated tag header at offset ${flvBase401.length}.`],
+            ["extra header byte with dataOffset 10", flvExtraHeader, "Carrier 1: FLV "]
+        ]) {
+            await expectOpenPuffThrow(`OpenPuff rejects malformed FLV (${tag}) as a specific error`,
+                () => runOpFile("OpenPuff Extract", carrier, flvAValues("Auto")), "specific", fragment);
+        }
+        const flv400Version0 = Buffer.from(flvBase400);
+        flv400Version0[3] = 0;
+        const flv400PrevZero = Buffer.from(flvBase400);
+        flv400PrevZero.writeUInt32BE(7, 9);
+        const flv400HugeSize = Buffer.from(flvBase400);
+        flv400HugeSize.writeUIntBE(0xffffff, 14, 3);
+        for (const [tag, carrier, fragment] of [
+            ["short 8-byte header", flvBase400.subarray(0, 8), "file shorter than 9-byte FLV header (8 bytes)."],
+            ["version 0", flv400Version0, "version 0 is not supported."],
+            ["nonzero PreviousTagSize0", flv400PrevZero, "PreviousTagSize0 at bytes 9..12 must be zero (got 7)."],
+            ["over-limit synthetic DataSize 0xFFFFFF", flv400HugeSize, "tag 0 data size 16777215 overruns file."]
+        ]) {
+            await expectOpenPuffThrow(`OpenPuff rejects malformed 4.00 FLV (${tag}) as a specific error`,
+                () => runOpFile("OpenPuff Extract", carrier, flvAValues("Auto")), "specific", fragment);
+        }
+        await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
+            () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
+            const aPayload = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.payload.txt`, fixtureDir));
+            const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-bcd.flv`, fixtureDir));
+            const chainZip = fs.readFileSync(new URL(`openpuff-${prefix}-flv-chain.zip`, fixtureDir));
+            const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-flv-chain-1.flv`, fixtureDir));
+            const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-flv-chain-2.flv`, fixtureDir));
+            const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-flv-chain.payload.txt`, fixtureDir));
+            const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-flv-decoy.flv`, fixtureDir));
+            const decoyReal = fs.readFileSync(new URL(`openpuff-${prefix}-flv-decoy-real.payload.txt`, fixtureDir));
+            const decoyFake = fs.readFileSync(new URL(`openpuff-${prefix}-flv-decoy-fake.payload.txt`, fixtureDir));
+            const shapePayload = fs.readFileSync(new URL(`openpuff-${prefix}-flv-shape.payload.txt`, fixtureDir));
+            const valuesA = flvAValues(version);
+            const valuesBcd = flvBcdValues(version);
+            const valuesChain = flvAValues(version);
+
+            for (const [tag, opts] of [
+                ["version 2, flags 0x85, dataOffset 0", {version: 2, flags: 0x85, dataOffset: 0}],
+                ["version 255, flags 0x00, dataOffset 0xffffffff", {version: 255, flags: 0x00, dataOffset: 0xffffffff}]
+            ]) {
+                const patched = Buffer.from(aCarrier);
+                patched[3] = opts.version;
+                patched[4] = opts.flags;
+                patched.writeUInt32BE(opts.dataOffset, 5);
+                const got = await runOpFile("OpenPuff Extract", patched, valuesA);
+                bytes(`OpenPuff FLV header variant extracts (${tag}, ${version})`, got.bytes, aPayload);
+                check(`OpenPuff FLV header variant stored file name (${tag}, ${version})`,
+                    got.name === "openpuff-flv-note.txt", `got ${got.name}`);
+            }
+            const metaChanged = Buffer.from(aCarrier);
+            metaChanged[13] = 0;
+            metaChanged[17] ^= 0x55;
+            metaChanged[20] ^= 0x33;
+            metaChanged[24] ^= 0x55;
+            const metaGot = await runOpFile("OpenPuff Extract", metaChanged, valuesA);
+            bytes(`OpenPuff FLV ignores script type/timestamp/extended/metadata mutations (${version})`, metaGot.bytes, aPayload);
+            check(`OpenPuff FLV metadata mutation stored file name (${version})`,
+                metaGot.name === "openpuff-flv-note.txt", `got ${metaGot.name}`);
+            const codecChanged = Buffer.from(aCarrier);
+            codecChanged[307] = 0x14;
+            const codecGot = await runOpFile("OpenPuff Extract", codecChanged, valuesA);
+            bytes(`OpenPuff FLV ignores the video codec nibble (VP6 in H.264 cover, ${version})`, codecGot.bytes, aPayload);
+            check(`OpenPuff FLV codec mutation stored file name (${version})`,
+                codecGot.name === "openpuff-flv-note.txt", `got ${codecGot.name}`);
+
+            const dataOnly = await runOpFile("OpenPuff Extract", aCarrier, [FLV_A, "", "", "Medium", version, "Data only"]);
+            bytes(`openpuff-${prefix}-flv-a · Data only`, dataOnly.bytes, aPayload);
+            check(`openpuff-${prefix}-flv-a · Data only stored file name`,
+                dataOnly.name === "openpuff-flv-note.txt", `got ${dataOnly.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only FLV carrier`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [FLV_A, "", "", "Medium", version, "Decoy only"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [FLV_A, "", "", "Medium", other, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} FLV Medium carrier`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [FLV_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} FLV BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [W_A, FLV_B, FLV_C, "Maximum", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} FLV BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [FLV_A, W_B, FLV_C, "Maximum", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} FLV BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [FLV_A, FLV_B, W_C, "Maximum", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} FLV Maximum carrier`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [FLV_A, FLV_B, FLV_C, "Medium", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV BCD carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [FLV_A, FLV_B, FLV_C, "Maximum", other, "Auto"]), "generic");
+
+            const reversedFlvZip = makeOpenPuffZip([
+                {name: `openpuff-${prefix}-flv-chain-2.flv`, data: chain2},
+                {name: `openpuff-${prefix}-flv-chain-1.flv`, data: chain1}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} FLV chain ZIP`,
+                () => runOpFile("OpenPuff Extract", reversedFlvZip, valuesChain), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a single ${version} FLV chain carrier`,
+                () => runOpFile("OpenPuff Extract", chain1, valuesChain), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} FLV carrier`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, aCarrier, chain2]), valuesChain), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV chain ZIP with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, flvAValues(other)), "generic");
+            const rawChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), valuesChain);
+            bytes(`openpuff-${prefix}-flv-chain · raw carrier order`, rawChain.bytes, chainPayload);
+            check(`openpuff-${prefix}-flv-chain · raw stored file name`,
+                rawChain.name === "openpuff-flv-chain.txt", `got ${rawChain.name}`);
+            const cfopRowZip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore me")},
+                {name: "dir/", data: Buffer.alloc(0)},
+                {name: `openpuff-${prefix}-flv-chain-2.flv`, data: chain2}
+            ]);
+            const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, cfopRowZip]), valuesChain);
+            bytes(`OpenPuff CFOP row-1 FLV and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+            check(`OpenPuff CFOP FLV row-2 ZIP stored file name (${version})`,
+                cfopChain.name === "openpuff-flv-chain.txt", `got ${cfopChain.name}`);
+            const mixedFlvZip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore me")},
+                {name: `openpuff-${prefix}-flv-chain-1.flv`, data: chain1},
+                {name: "dir/", data: Buffer.alloc(0)},
+                {name: `openpuff-${prefix}-flv-chain-2.flv`, data: chain2}
+            ]);
+            const mixedFlvResult = await runOpFile("OpenPuff Extract", mixedFlvZip, valuesChain);
+            bytes(`OpenPuff ZIP skips non-FLV entries and folders in entry order (${version})`, mixedFlvResult.bytes, chainPayload);
+            check(`OpenPuff FLV ZIP order stored file name (${version})`,
+                mixedFlvResult.name === "openpuff-flv-chain.txt", `got ${mixedFlvResult.name}`);
+            const renamedFlvZip = makeOpenPuffZip([
+                {name: "renamed-1.mp4", data: chain1},
+                {name: "renamed-2.jpg", data: chain2}
+            ]);
+            const renamedFlvResult = await runOpFile("OpenPuff Extract", renamedFlvZip, valuesChain);
+            bytes(`OpenPuff ${version} ZIP content detection ignores .mp4/.jpg names for FLV chain`, renamedFlvResult.bytes, chainPayload);
+            check(`OpenPuff ${version} renamed FLV chain stored file name`,
+                renamedFlvResult.name === "openpuff-flv-chain.txt", `got ${renamedFlvResult.name}`);
+            const renamedSingleZip = makeOpenPuffZip([{name: "carrier.png", data: aCarrier}]);
+            const renamedSingle = await runOpFile("OpenPuff Extract", renamedSingleZip, valuesA);
+            bytes(`OpenPuff ${version} ZIP keeps FLV content on the FLV path under a .png name`, renamedSingle.bytes, aPayload);
+            check(`OpenPuff ${version} renamed FLV single carrier stored file name`,
+                renamedSingle.name === "openpuff-flv-note.txt", `got ${renamedSingle.name}`);
+
+            const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+            bytes(`openpuff-${prefix}-flv-decoy-data · Auto`, realAuto.bytes, decoyReal);
+            check(`openpuff-${prefix}-flv-decoy-data · Auto stored file name`,
+                realAuto.name === "openpuff-flv-real.txt", `got ${realAuto.name}`);
+            const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+            bytes(`openpuff-${prefix}-flv-decoy-data · Data only`, realDataOnly.bytes, decoyReal);
+            check(`openpuff-${prefix}-flv-decoy-data · Data only stored file name`,
+                realDataOnly.name === "openpuff-flv-real.txt", `got ${realDataOnly.name}`);
+            await expectOpenPuffThrow(`openpuff-${prefix}-flv-decoy-data · Decoy only fails generic`,
+                () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+            const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+            bytes(`openpuff-${prefix}-flv-decoy-fake · Auto`, fakeAuto.bytes, decoyFake);
+            check(`openpuff-${prefix}-flv-decoy-fake · Auto stored file name`,
+                fakeAuto.name === "openpuff-flv-fake.txt", `got ${fakeAuto.name}`);
+            const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+            bytes(`openpuff-${prefix}-flv-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, decoyFake);
+            check(`openpuff-${prefix}-flv-decoy-fake · Decoy only stored file name`,
+                fakeDecoyOnly.name === "openpuff-flv-fake.txt", `got ${fakeDecoyOnly.name}`);
+            await expectOpenPuffThrow(`openpuff-${prefix}-flv-decoy-fake · Data only fails generic`,
+                () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV decoy with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", other, "Auto"]), "generic");
+
+            for (const [shape, ext, wrongLevel] of [
+                ["audio-only", "flv", "Maximum"], ["aac", "flv", "Medium"], ["f4v", "f4v", "Maximum"]
+            ]) {
+                const carrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-${shape}.${ext}`, fixtureDir));
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV ${shape} shape with wrong bit level ${wrongLevel}`,
+                    () => runOpFile("OpenPuff Extract", carrier, [FLV_A, "", "", wrongLevel, version, "Auto"]), "generic");
+            }
+            const f4vCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-f4v.f4v`, fixtureDir));
+            const f4vAsMp4Zip = makeOpenPuffZip([{name: "renamed.mp4", data: f4vCarrier}]);
+            const f4vAsMp4 = await runOpFile("OpenPuff Extract", f4vAsMp4Zip, valuesA);
+            bytes(`OpenPuff ${version} FLV content named .mp4 in a ZIP still uses the FLV path`, f4vAsMp4.bytes, shapePayload);
+            check(`OpenPuff ${version} renamed .f4v content stored file name`,
+                f4vAsMp4.name === "openpuff-flv-shape.txt", `got ${f4vAsMp4.name}`);
+            const isoF4v = makeOpenPuffPlainMp4("f4v");
+            await expectOpenPuffThrow(`OpenPuff treats genuine ISO BMFF f4v brand content as MP4, not FLV (${version})`,
+                () => runOpFile("OpenPuff Extract", isoF4v, valuesA), "generic");
+            await expectOpenPuffThrow(`OpenPuff ZIP routes ISO BMFF f4v content named .flv through the MP4 path (${version})`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "cover.flv", data: isoF4v}]), valuesA), "generic");
+
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} FLV carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.flv", data: aCarrier, flags: 1}]), valuesA),
+                "specific", "secret.flv");
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} FLV carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.flv", data: aCarrier, method: 12}]), valuesA),
+                "specific", "weird.flv");
+            const seventeenFlv = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.flv`, data: plainFlv}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} FLV carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenFlv), valuesA),
+                "specific", "too many carriers");
+
+            const selectedPositions = openPuffFlvSelectedPositions(aCarrier);
+            check(`OpenPuff ${version} FLV A selected-bit map has 90001 StreamID and MP3-gap bits`,
+                selectedPositions.length === 90001 &&
+                selectedPositions.some(p => p.field === "tag.streamId") &&
+                selectedPositions.some(p => p.field === "mp3.mainData") &&
+                selectedPositions.length % 13 === 2,
+                JSON.stringify({length: selectedPositions.length}));
+            const damagedFlv = flipOpenPuffFlvSelectedBits(aCarrier, 512);
+            check(`OpenPuff damaged-carrier test FLV flips 512 selected bits (${version})`,
+                damagedFlv.flipped === 512 && damagedFlv.fields.includes("tag.streamId") && damagedFlv.fields.includes("mp3.mainData"),
+                JSON.stringify({flipped: damagedFlv.flipped, fields: damagedFlv.fields}));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} FLV carrier with flipped selected StreamID/MP3-gap bits`,
+                () => runOpFile("OpenPuff Extract", damagedFlv.bytes, valuesA), "generic");
+            const trailingFlv = Buffer.from(aCarrier);
+            for (const p of selectedPositions.slice(-2)) trailingFlv[p.off] ^= 1 << p.lsb;
+            const trailingGot = await runOpFile("OpenPuff Extract", trailingFlv, valuesA);
+            bytes(`OpenPuff ${version} FLV ignores the trailing S%13 selected bits`, trailingGot.bytes, aPayload);
+            check(`OpenPuff ${version} FLV trailing-bit stored file name`,
+                trailingGot.name === "openpuff-flv-note.txt", `got ${trailingGot.name}`);
+
+            for (const kind of ["png", "bmp"]) {
+                const first = fs.readFileSync(new URL(`openpuff-${prefix}-flv-mixed-${kind}-1.${kind}`, fixtureDir));
+                const second = fs.readFileSync(new URL(`openpuff-${prefix}-flv-mixed-${kind}-2.flv`, fixtureDir));
+                const expected = fs.readFileSync(new URL(`openpuff-${prefix}-flv-mixed-${kind}.payload.txt`, fixtureDir));
+                for (const selected of [version, "Auto"]) {
+                    const mixed = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                        [FLV_A, "", "", "Medium", selected, "Auto"]);
+                    bytes(`OpenPuff mixed ${kind.toUpperCase()}/FLV CFOP chain (${version}, ${selected})`, mixed.bytes, expected);
+                    check(`OpenPuff mixed ${kind.toUpperCase()}/FLV CFOP chain stored file name (${version}, ${selected})`,
+                        mixed.name === `openpuff-flv-mixed-${kind}.txt`, `got ${mixed.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${kind.toUpperCase()}/FLV CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), valuesA), "generic");
+            }
         }
     }
 }

@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6113,7 +6113,28 @@
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
         if (at(0, "FLV")) return "flv";
         if (at(4, "ftyp")) return "mp4";
-        if (at(0, "ID3") || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) return "mp3";
+        if (at(0, "ID3")) return "mp3";
+        if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && ((bytes[1] >>> 1) & 3) !== 0) return "mp3";
+        // Match OpenPuff's bounded leading scan for a complete unprotected Layer III frame.
+        const mpeg1Bitrates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+        const mpeg2Bitrates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+        const sampleRates = [[11025, 12000, 8000, 0], null, [22050, 24000, 16000, 0], [44100, 48000, 32000, 0]];
+        for (let i = 0, limit = Math.min(bytes.length, 256); i < limit && i + 4 <= bytes.length; i++) {
+            if (bytes[i] !== 0xff || (bytes[i + 1] & 0xe0) !== 0xe0) continue;
+            const version = (bytes[i + 1] >>> 3) & 3;
+            const layer = (bytes[i + 1] >>> 1) & 3;
+            if (version === 1 || layer !== 1 || (bytes[i + 1] & 1) !== 1) continue;
+            const bitrateIndex = (bytes[i + 2] >>> 4) & 15;
+            const sampleIndex = (bytes[i + 2] >>> 2) & 3;
+            if (bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) continue;
+            const sampleRate = sampleRates[version][sampleIndex];
+            const bitrate = (version === 3 ? mpeg1Bitrates : mpeg2Bitrates)[bitrateIndex];
+            if (!sampleRate || !bitrate) continue;
+            const frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate * 1000 / sampleRate) + ((bytes[i + 2] >>> 1) & 1);
+            const mode = (bytes[i + 3] >>> 6) & 3;
+            const sideLen = version === 3 ? (mode === 3 ? 17 : 32) : (mode === 3 ? 9 : 17);
+            if (frameLen >= 4 && 4 + sideLen <= frameLen && i + frameLen <= bytes.length) return "mp3";
+        }
         // Text can be invisible: zwsp-steg and StegCloak hide a payload in zero-width characters,
         // and Steg in trailing spaces. Decode as UTF-8 and count every printable character, not
         // just ASCII, so those carriers are not mistaken for unknown binary.

@@ -40,9 +40,9 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all eighty-four committed OpenPuff 4.01/4.00 vendor fixtures
- * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap and sixteen
- * FLV), including Auto/explicit version, passwords, bit levels, chain order, decoys,
+ * The `OpenPuff` block runs all one hundred twelve committed OpenPuff 4.01/4.00 vendor fixtures
+ * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
+ * FLV and twenty-eight MP3), including Auto/explicit version, passwords, bit levels, chain order, decoys,
  * JPEG/MP4/3GPP/AIFF/Bitmap/FLV structural failures, ZIP/CFOP envelope handling, mixed
  * chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
@@ -1224,7 +1224,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return {bytes: out, flipped};
     }
 
-    check("OpenPuff has eighty-four vendor fixtures", fixtures.length === 84, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has one hundred twelve vendor fixtures", fixtures.length === 112, JSON.stringify(fixtures.map(f => f.id)));
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -1437,6 +1437,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names FLV entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no FLV entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names MP3 entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no MP3 entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1444,7 +1447,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -1989,7 +1992,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2150,10 +2153,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2161,7 +2164,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2405,10 +2408,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -2917,7 +2920,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3123,6 +3126,501 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                     () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), valuesA), "generic");
             }
         }
+    // MP3 vendor fixtures, negatives, structural failures and ZIP/CFOP handling.
+    {
+        const MP3_A = "OpenPuff-Mp3-Alpha-94";
+        const MP3_B = "Quartz$Harbor-58";
+        const MP3_C = "Jade#Lantern-41";
+        const mp3AValues = version => [MP3_A, "", "", "Medium", version, "Auto"];
+        const mp3BcdValues = version => [MP3_A, MP3_B, MP3_C, "Maximum", version, "Auto"];
+
+        const mp3Bitrates1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+        const mp3Bitrates2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+        const mp3SampleRates = [
+            [11025, 12000, 8000],
+            null,
+            [22050, 24000, 16000],
+            [44100, 48000, 32000]
+        ];
+        function openPuffMp3FrameHeaderAt(bytes, pos, requireProtection = true) {
+            if (pos < 0 || pos + 4 > bytes.length) return null;
+            const b0 = bytes[pos], b1 = bytes[pos + 1], b2 = bytes[pos + 2], b3 = bytes[pos + 3];
+            if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+            const version = (b1 >>> 3) & 3;
+            const layer = (b1 >>> 1) & 3;
+            const protection = b1 & 1;
+            if (version === 1 || layer !== 1) return null;
+            if (requireProtection && protection !== 1) return null;
+            const bitrateIndex = (b2 >>> 4) & 15;
+            const sampleIndex = (b2 >>> 2) & 3;
+            if (bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) return null;
+            const sampleRate = mp3SampleRates[version][sampleIndex];
+            const bitrate = (version === 3 ? mp3Bitrates1 : mp3Bitrates2)[bitrateIndex];
+            if (!sampleRate || !bitrate) return null;
+            const padding = (b2 >>> 1) & 1;
+            const frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate * 1000 / sampleRate) + padding;
+            if (frameLen < 4) return null;
+            const mode = (b3 >>> 6) & 3;
+            const sideLen = version === 3 ? (mode === 3 ? 17 : 32) : (mode === 3 ? 9 : 17);
+            const mainDataOffset = 4 + sideLen;
+            if (mainDataOffset > frameLen) return null;
+            return {version, layer, protection, mode, sampleRate, bitrate, padding, frameLen, sideLen, mainDataOffset};
+        }
+        // Step 2 selected-bit map: optional leading ID3v2 tags, bounded sync scan,
+        // MPEG1/2/2.5 frames/side info, merged used intervals, last-frame cutoff,
+        // whole-frame-only cross-boundary gaps and the global 0..7 bit skip.
+        function openPuffMp3SelectedPositions(bytes) {
+            let pos = 0;
+            while (pos + 3 <= bytes.length && bytes[pos] === 0x49 && bytes[pos + 1] === 0x44 && bytes[pos + 2] === 0x33) {
+                if (pos + 10 > bytes.length) throw new Error("MP3 fixture has a truncated ID3v2 header");
+                const ver = bytes[pos + 3];
+                const flags = bytes[pos + 5];
+                const size = ((bytes[pos + 6] & 0x7f) << 21) | ((bytes[pos + 7] & 0x7f) << 14) |
+                    ((bytes[pos + 8] & 0x7f) << 7) | (bytes[pos + 9] & 0x7f);
+                const footer = ver === 4 && (flags & 0x10) ? 10 : 0;
+                pos += 10 + size + footer;
+                if (pos > bytes.length) throw new Error("MP3 fixture ID3v2 size overruns file");
+            }
+            let framePos = -1;
+            for (let i = pos; i + 4 <= bytes.length && i < pos + 256; i++) {
+                const h = openPuffMp3FrameHeaderAt(bytes, i, true);
+                if (h && i + h.frameLen <= bytes.length) { framePos = i; break; }
+            }
+            if (framePos < 0) throw new Error("MP3 fixture has no complete Layer III frame");
+            const frames = [];
+            let R = 0;
+            let firstVersion = -1;
+            let firstSideLen = -1;
+            while (framePos + 4 <= bytes.length) {
+                const h = openPuffMp3FrameHeaderAt(bytes, framePos, true);
+                if (!h) break;
+                if (framePos + h.frameLen > bytes.length) break;
+                if (firstVersion < 0) { firstVersion = h.version; firstSideLen = h.sideLen; }
+                else if (h.version !== firstVersion || h.sideLen !== firstSideLen) {
+                    throw new Error("MP3 fixture changes version or channel layout");
+                }
+                const sideStart = framePos + 4;
+                let sideBit = 0;
+                const readSide = n => {
+                    let value = 0;
+                    for (let q = 0; q < n; q++) {
+                        const sv = bytes[sideStart + (sideBit >>> 3)];
+                        value = (value << 1) | ((sv >>> (7 - (sideBit & 7))) & 1);
+                        sideBit++;
+                    }
+                    return value;
+                };
+                const nch = h.mode === 3 ? 1 : 2;
+                const lsf = h.version !== 3;
+                const mdb = readSide(lsf ? 8 : 9);
+                let sum = 0;
+                if (lsf) {
+                    sideBit += nch === 1 ? 1 : 2;
+                    for (let ch = 0; ch < nch; ch++) { sum += readSide(12); sideBit += 51; }
+                } else {
+                    sideBit += nch === 1 ? 5 : 3;
+                    sideBit += nch * 4;
+                    for (let gr = 0; gr < 2; gr++) {
+                        for (let ch = 0; ch < nch; ch++) { sum += readSide(12); sideBit += 47; }
+                    }
+                }
+                const L = h.frameLen - h.mainDataOffset;
+                frames.push({R, L, mainStart: framePos + h.mainDataOffset, mdb, sum});
+                R += L;
+                framePos += h.frameLen;
+            }
+            if (!frames.length) throw new Error("MP3 fixture has zero frames");
+            const totalBits = R * 8;
+            const used = frames
+                .map(f => [Math.max(0, f.R * 8 - f.mdb * 8), Math.min(totalBits, f.R * 8 - f.mdb * 8 + f.sum)])
+                .filter(([a, b]) => b > a)
+                .sort((a, b) => a[0] - b[0]);
+            const merged = [];
+            for (const [a, b] of used) {
+                if (!merged.length || a > merged[merged.length - 1][1]) merged.push([a, b]);
+                else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b);
+            }
+            const frameIndexForByte = byte => {
+                let lo = 0, hi = frames.length;
+                while (lo + 1 < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (frames[mid].R <= byte) lo = mid;
+                    else hi = mid;
+                }
+                return lo;
+            };
+            const cutoff1 = frames[frames.length - 1].R * 8;
+            const gaps = [];
+            const consider = (ga, gb) => {
+                if (gb <= ga || gb > cutoff1) return;
+                const f0idx = frameIndexForByte(ga >>> 3);
+                const fEndIdx = frameIndexForByte(gb >>> 3);
+                const f0 = frames[f0idx];
+                const wholeFrameUnused = ga === f0.R * 8 && gb === (f0.R + f0.L) * 8;
+                if (f0idx !== fEndIdx && !wholeFrameUnused) return;
+                if (ga < 8) ga = Math.min(8, gb);
+                if (ga < gb) gaps.push([ga, gb]);
+            };
+            let cur = 0;
+            for (const [a, b] of merged) {
+                if (a > cur) consider(cur, a);
+                if (b > cur) cur = b;
+            }
+            if (cur < totalBits) consider(cur, totalBits);
+            const positions = [];
+            let frameIndex = 0;
+            for (const [ga, gb] of gaps) {
+                for (let g = ga; g < gb; g++) {
+                    const byteIndex = g >>> 3;
+                    while (frameIndex + 1 < frames.length && byteIndex >= frames[frameIndex + 1].R) frameIndex++;
+                    const f = frames[frameIndex];
+                    positions.push({off: f.mainStart + (byteIndex - f.R), lsb: 7 - (g & 7)});
+                }
+            }
+            return positions;
+        }
+        function flipOpenPuffMp3SelectedBits(bytes, count) {
+            const positions = openPuffMp3SelectedPositions(bytes);
+            if (positions.length < count) throw new Error("MP3 fixture has fewer selected bits than " + count);
+            const out = Buffer.from(bytes);
+            const picked = new Set();
+            for (let i = 0; i < count; i++) {
+                const p = positions[Math.floor(i * positions.length / count)];
+                out[p.off] ^= 1 << p.lsb;
+                picked.add(p.off + ":" + p.lsb);
+            }
+            return {bytes: out, flipped: picked.size};
+        }
+        function writeMp3SideBits(frame, sideStart, bitPos, n, value) {
+            for (let i = 0; i < n; i++) {
+                if ((value >>> (n - 1 - i)) & 1) {
+                    const p = bitPos + i;
+                    frame[sideStart + (p >> 3)] |= 1 << (7 - (p & 7));
+                }
+            }
+        }
+        function makePlainMp3() {
+            const frameLen = 417;
+            const build = (mdb, part2) => {
+                const b = Buffer.alloc(frameLen);
+                b[0] = 0xff; b[1] = 0xfb; b[2] = 0x90; b[3] = 0x04;
+                writeMp3SideBits(b, 4, 0, 9, mdb);
+                writeMp3SideBits(b, 4, 20, 12, part2);
+                return b;
+            };
+            // Frame 0 uses [0,100); frame 1 uses [2000,3000), leaving a kept in-frame
+            // gap [8,2000) and no embedded header (generic, not structural).
+            return Buffer.concat([build(0, 100), build(131, 1000)]);
+        }
+        const emptyId3 = Buffer.from("ID3\x03\x00\x00\x00\x00\x00\x00", "latin1");
+        const withId3 = payload => Buffer.concat([emptyId3, payload]);
+
+        const mp3Fixtures = fixtures.filter(f => f.id.startsWith("openpuff-") && f.id.includes("-mp3-"));
+        check("OpenPuff has twenty-eight MP3 fixtures (ten core and eighteen accepted shapes)", mp3Fixtures.length === 28,
+            JSON.stringify(mp3Fixtures.map(f => f.id)));
+        const mp3CoreKinds = ["a", "bcd", "chain", "decoy-data", "decoy-fake"];
+        const mp3ShapeKinds = ["joint", "dual", "mono", "vbr", "mpeg2", "mpeg25", "id3v1", "id3v2", "id3both"];
+        const mp3ShapesOk = ["401", "400"].every(prefix =>
+            mp3CoreKinds.every(kind => mp3Fixtures.some(f => f.id === `openpuff-${prefix}-mp3-${kind}`)) &&
+            mp3ShapeKinds.every(shape => mp3Fixtures.some(f => f.id === `openpuff-${prefix}-mp3-${shape}`)) &&
+            !mp3Fixtures.some(f => f.id === `openpuff-${prefix}-mp3-crc`));
+        check("OpenPuff MP3 fixtures cover both versions, core shapes and nine accepted shapes without fabricating CRC",
+            mp3ShapesOk);
+        const mp3ById = new Map(mp3Fixtures.map(f => [f.id, f]));
+        const mp3ManifestOk = ["401", "400"].every(prefix => {
+            const a = mp3ById.get(`openpuff-${prefix}-mp3-a`);
+            const bcd = mp3ById.get(`openpuff-${prefix}-mp3-bcd`);
+            const chain = mp3ById.get(`openpuff-${prefix}-mp3-chain`);
+            const decData = mp3ById.get(`openpuff-${prefix}-mp3-decoy-data`);
+            const decFake = mp3ById.get(`openpuff-${prefix}-mp3-decoy-fake`);
+            const mp3Shapes = mp3ShapeKinds.map(kind => mp3ById.get(`openpuff-${prefix}-mp3-${kind}`));
+            const version = prefix === "401" ? "4.01" : "4.00";
+            return a && bcd && chain && decData && decFake && mp3Shapes.every(Boolean) &&
+                a.mime === "audio/mpeg" && bcd.mime === "audio/mpeg" && chain.mime === "application/zip" &&
+                decData.mime === "audio/mpeg" && decFake.mime === "audio/mpeg" &&
+                chain.members.join(",") === `openpuff-${prefix}-mp3-chain-1.mp3,openpuff-${prefix}-mp3-chain-2.mp3` &&
+                a.storedName === "openpuff-mp3-note.txt" && bcd.storedName === "openpuff-mp3-data.bin" &&
+                chain.storedName === "openpuff-mp3-chain.txt" && decData.storedName === "openpuff-mp3-real.txt" &&
+                decFake.storedName === "openpuff-mp3-fake.txt" &&
+                mp3Shapes.every(shape => shape.mime === "audio/mpeg" && shape.storedName === "openpuff-mp3-shape.txt") &&
+                [a, bcd, chain, decData, decFake, ...mp3Shapes].every(f => f.values[4] === version && f.values[5] === "Auto");
+        });
+        check("OpenPuff MP3 manifest mime types, stored names and chain member order match accepted shapes", mp3ManifestOk);
+
+        // Plain and malformed synthetic MP3 inputs (never committed as cover files).
+        const plainMp3 = makePlainMp3();
+        const plainMp3Positions = openPuffMp3SelectedPositions(plainMp3);
+        check("OpenPuff synthetic plain MP3 has the predicted in-frame gap bits", plainMp3Positions.length === 1900,
+            String(plainMp3Positions.length));
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a structurally valid plain synthetic MP3",
+            () => runOpFile("OpenPuff Extract", plainMp3, mp3AValues("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a plain MP3 with 45 bytes of leading garbage",
+            () => runOpFile("OpenPuff Extract", Buffer.concat([Buffer.alloc(45, 0x55), plainMp3]), mp3AValues("Auto")), "generic");
+        const xingPlain = Buffer.from(plainMp3);
+        xingPlain.write("Xing", 36, "latin1");
+        xingPlain.writeUInt32BE(0xffffffff, 40);
+        const vbriPlain = Buffer.from(plainMp3);
+        vbriPlain.write("VBRI", 36, "latin1");
+        for (const [tag, carrier] of [["Xing with implausible fields", xingPlain], ["VBRI frame", vbriPlain], ["Xing-only plain frame", xingPlain]]) {
+            await expectOpenPuffThrow(`OpenPuff treats an MP3 ${tag} as valid plain content (generic)`,
+                () => runOpFile("OpenPuff Extract", carrier, mp3AValues("Auto")), "generic");
+        }
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a ZIP with a plain MP3 entry",
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([
+                {name: "notes.txt", data: Buffer.from("hello")},
+                {name: "cover.mp3", data: plainMp3},
+                {name: "folder/", data: Buffer.alloc(0)}
+            ]), mp3AValues("Auto")), "generic");
+        const crcOnly = Buffer.alloc(420);
+        crcOnly[0] = 0xff; crcOnly[1] = 0xfa; crcOnly[2] = 0x90; crcOnly[3] = 0x04;
+        await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
+            () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
+        const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.";
+        await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
+            () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
+        await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "audio.mp3", data: adts}]), mp3AValues("Auto")),
+            "specific", "no MP3 entries");
+        await expectOpenPuffThrow("OpenPuff classifies ID3v1-only content as a non-carrier, not MP3",
+            () => runOpFile("OpenPuff Extract", Buffer.concat([Buffer.from("TAG", "latin1"), Buffer.alloc(125, 0x41)]), mp3AValues("Auto")),
+            "specific", invalidCarrierMsg);
+        await expectOpenPuffThrow("OpenPuff rejects a short ID3v2 header as a specific MP3 error",
+            () => runOpFile("OpenPuff Extract", Buffer.from("ID3\x03\x00", "latin1"), mp3AValues("Auto")),
+            "specific", "Carrier 1: MP3 truncated ID3v2 header");
+        await expectOpenPuffThrow("OpenPuff rejects an unsupported ID3v2 version as a specific MP3 error",
+            () => runOpFile("OpenPuff Extract", Buffer.from("ID3\x05\x00\x00\x00\x00\x00\x00", "latin1"), mp3AValues("Auto")),
+            "specific", "Carrier 1: MP3 unsupported ID3v2 version 5");
+        await expectOpenPuffThrow("OpenPuff rejects a truncated ID3v2 body/declared size past EOF as a specific MP3 error",
+            () => runOpFile("OpenPuff Extract", Buffer.concat([Buffer.from("ID3\x03\x00\x00\x00\x00\x04\x00", "latin1"), Buffer.alloc(100)]), mp3AValues("Auto")),
+            "specific", "Carrier 1: MP3 ID3v2 tag at offset 0 declares");
+        await expectOpenPuffThrow("OpenPuff rejects an ID3v2-only file as a specific MP3 error",
+            () => runOpFile("OpenPuff Extract", emptyId3, mp3AValues("Auto")),
+            "specific", "Carrier 1: MP3 no valid MPEG Layer III frame header found");
+        const manyId3 = Buffer.alloc(65537 * 10);
+        for (let i = 0; i < 65537; i++) manyId3.set(emptyId3, i * 10);
+        await expectOpenPuffThrow("OpenPuff rejects over-limit synthetic MP3 with too many ID3v2 tags as a specific error",
+            () => runOpFile("OpenPuff Extract", manyId3, mp3AValues("Auto")),
+            "specific", "Carrier 1: MP3 has too many ID3v2 tags (local limit 65536).");
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-a.mp3`, fixtureDir));
+            const aPayload = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-a.payload.txt`, fixtureDir));
+            const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-bcd.mp3`, fixtureDir));
+            const chainZip = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-chain.zip`, fixtureDir));
+            const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-chain-1.mp3`, fixtureDir));
+            const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-chain-2.mp3`, fixtureDir));
+            const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-chain.payload.txt`, fixtureDir));
+            const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-decoy.mp3`, fixtureDir));
+            const decoyReal = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-decoy-real.payload.txt`, fixtureDir));
+            const decoyFake = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-decoy-fake.payload.txt`, fixtureDir));
+            const shapePayload = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-shape.payload.txt`, fixtureDir));
+            const valuesA = mp3AValues(version);
+            const valuesBcd = mp3BcdValues(version);
+
+            const dataOnly = await runOpFile("OpenPuff Extract", aCarrier, [MP3_A, "", "", "Medium", version, "Data only"]);
+            bytes(`openpuff-${prefix}-mp3-a · Data only`, dataOnly.bytes, aPayload);
+            check(`openpuff-${prefix}-mp3-a · Data only stored file name`,
+                dataOnly.name === "openpuff-mp3-note.txt", `got ${dataOnly.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only MP3 carrier`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [MP3_A, "", "", "Medium", version, "Decoy only"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} MP3 A carrier`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [W_A, "", "", "Medium", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [MP3_A, "", "", "Medium", other, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} MP3 Medium carrier`,
+                () => runOpFile("OpenPuff Extract", aCarrier, [MP3_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+            const trailingA = Buffer.concat([aCarrier, Buffer.from("TAGshorttrailing-garbage", "latin1")]);
+            const trailingGot = await runOpFile("OpenPuff Extract", trailingA, valuesA);
+            bytes(`OpenPuff ${version} MP3 ignores a short ID3v1-shaped trailing tag and garbage`, trailingGot.bytes, aPayload);
+            check(`OpenPuff ${version} MP3 trailing ID3v1-shaped bytes stored file name`,
+                trailingGot.name === "openpuff-mp3-note.txt", `got ${trailingGot.name}`);
+
+            for (const [tag, fn] of [
+                ["wrong A password", [W_A, "", "", "Medium"]],
+                ["wrong B password", [MP3_A, W_B, MP3_C, "Maximum"]],
+                ["wrong C password", [MP3_A, MP3_B, W_C, "Maximum"]],
+                ["wrong bit level Medium on Maximum carrier", [MP3_A, MP3_B, MP3_C, "Medium"]]
+            ]) {
+                await expectOpenPuffThrow(`OpenPuff rejects ${tag} on the ${version} MP3 BCD carrier`,
+                    () => runOpFile("OpenPuff Extract", bcdCarrier, [...fn, version, "Auto"]), "generic");
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 BCD carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", bcdCarrier, [MP3_A, MP3_B, MP3_C, "Maximum", other, "Auto"]), "generic");
+
+            const reversedMp3Zip = makeOpenPuffZip([
+                {name: `openpuff-${prefix}-mp3-chain-2.mp3`, data: chain2},
+                {name: `openpuff-${prefix}-mp3-chain-1.mp3`, data: chain1}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} MP3 chain ZIP`,
+                () => runOpFile("OpenPuff Extract", reversedMp3Zip, valuesA), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a single ${version} MP3 chain carrier`,
+                () => runOpFile("OpenPuff Extract", chain1, valuesA), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} MP3 carrier`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, aCarrier, chain2]), valuesA), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 chain ZIP with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, mp3AValues(other)), "generic");
+            const rawChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), valuesA);
+            bytes(`openpuff-${prefix}-mp3-chain · raw carrier order`, rawChain.bytes, chainPayload);
+            check(`openpuff-${prefix}-mp3-chain · raw stored file name`,
+                rawChain.name === "openpuff-mp3-chain.txt", `got ${rawChain.name}`);
+            const mp3RowZip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore me")},
+                {name: "dir/", data: Buffer.alloc(0)},
+                {name: `openpuff-${prefix}-mp3-chain-2.mp3`, data: chain2}
+            ]);
+            const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, mp3RowZip]), valuesA);
+            bytes(`OpenPuff CFOP row-1 MP3 and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+            check(`OpenPuff CFOP MP3 row-2 ZIP stored file name (${version})`,
+                cfopChain.name === "openpuff-mp3-chain.txt", `got ${cfopChain.name}`);
+            const mixedMp3Zip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore me")},
+                {name: `openpuff-${prefix}-mp3-chain-1.mp3`, data: chain1},
+                {name: "dir/", data: Buffer.alloc(0)},
+                {name: `openpuff-${prefix}-mp3-chain-2.mp3`, data: chain2}
+            ]);
+            const mixedMp3Result = await runOpFile("OpenPuff Extract", mixedMp3Zip, valuesA);
+            bytes(`OpenPuff ZIP skips non-MP3 entries and folders in entry order (${version})`, mixedMp3Result.bytes, chainPayload);
+            check(`OpenPuff MP3 ZIP order stored file name (${version})`,
+                mixedMp3Result.name === "openpuff-mp3-chain.txt", `got ${mixedMp3Result.name}`);
+
+            const realAuto = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Auto"]);
+            bytes(`openpuff-${prefix}-mp3-decoy-data · Auto`, realAuto.bytes, decoyReal);
+            check(`openpuff-${prefix}-mp3-decoy-data · Auto stored file name`,
+                realAuto.name === "openpuff-mp3-real.txt", `got ${realAuto.name}`);
+            const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Data only"]);
+            bytes(`openpuff-${prefix}-mp3-decoy-data · Data only`, realDataOnly.bytes, decoyReal);
+            check(`openpuff-${prefix}-mp3-decoy-data · Data only stored file name`,
+                realDataOnly.name === "openpuff-mp3-real.txt", `got ${realDataOnly.name}`);
+            await expectOpenPuffThrow(`openpuff-${prefix}-mp3-decoy-data · Decoy only fails generic`,
+                () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+            const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Auto"]);
+            bytes(`openpuff-${prefix}-mp3-decoy-fake · Auto`, fakeAuto.bytes, decoyFake);
+            check(`openpuff-${prefix}-mp3-decoy-fake · Auto stored file name`,
+                fakeAuto.name === "openpuff-mp3-fake.txt", `got ${fakeAuto.name}`);
+            const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Decoy only"]);
+            bytes(`openpuff-${prefix}-mp3-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, decoyFake);
+            check(`openpuff-${prefix}-mp3-decoy-fake · Decoy only stored file name`,
+                fakeDecoyOnly.name === "openpuff-mp3-fake.txt", `got ${fakeDecoyOnly.name}`);
+            await expectOpenPuffThrow(`openpuff-${prefix}-mp3-decoy-fake · Data only fails generic`,
+                () => runOpFile("OpenPuff Extract", decoy, [FAKE, "", "", "Medium", version, "Data only"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 decoy with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", decoy, [DEC, "", "", "Medium", other, "Auto"]), "generic");
+
+            for (const shape of mp3ShapeKinds) {
+                const carrier = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-${shape}.mp3`, fixtureDir));
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", carrier, [MP3_A, "", "", "Medium", selected, "Auto"]);
+                    bytes(`OpenPuff MP3 shape ${shape} (${version}, ${selected})`, got.bytes, shapePayload);
+                    check(`OpenPuff MP3 shape ${shape} stored file name (${version}, ${selected})`,
+                        got.name === "openpuff-mp3-shape.txt", `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 ${shape} shape with a wrong password`,
+                    () => runOpFile("OpenPuff Extract", carrier, [W_A, "", "", "Medium", version, "Auto"]), "generic");
+            }
+            const vbrCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-vbr.mp3`, fixtureDir));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 VBR shape with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", vbrCarrier, [MP3_A, "", "", "Medium", other, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 VBR shape with wrong bit level Maximum`,
+                () => runOpFile("OpenPuff Extract", vbrCarrier, [MP3_A, "", "", "Maximum", version, "Auto"]), "generic");
+
+            for (const ext of ["wav", "aiff", "flv", "png", "jpg"]) {
+                const renamedZip = makeOpenPuffZip([{name: `renamed.${ext}`, data: aCarrier}]);
+                const renamed = await runOpFile("OpenPuff Extract", renamedZip, valuesA);
+                bytes(`OpenPuff ${version} ZIP content detection ignores .${ext} name for MP3 carrier`, renamed.bytes, aPayload);
+                check(`OpenPuff ${version} renamed .${ext} MP3 carrier stored file name`,
+                    renamed.name === "openpuff-mp3-note.txt", `got ${renamed.name}`);
+            }
+            const flvNamedMp3 = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
+            const flvNamedMp3Payload = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.payload.txt`, fixtureDir));
+            const renamedFlv = await runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "cover.mp3", data: flvNamedMp3}]),
+                ["OpenPuff-Flv-Alpha-93", "", "", "Medium", version, "Auto"]);
+            bytes(`OpenPuff ${version} FLV content named .mp3 in a ZIP stays on the FLV path`, renamedFlv.bytes, flvNamedMp3Payload);
+            check(`OpenPuff ${version} FLV content named .mp3 stored file name`,
+                renamedFlv.name === "openpuff-flv-note.txt", `got ${renamedFlv.name}`);
+            const pngNamedMp3 = await runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "image.mp3", data: plainPng}]),
+                valuesA).then(() => null, err => err);
+            check(`OpenPuff ${version} plain PNG content named .mp3 is not misclassified as MP3`,
+                pngNamedMp3 && String(pngNamedMp3.message) === GENERIC, pngNamedMp3 && pngNamedMp3.message);
+
+            const positions = openPuffMp3SelectedPositions(aCarrier);
+            check(`OpenPuff ${version} MP3 A selected-bit map has 117562 main-data gap bits and S%13=3`,
+                positions.length === 117562 && positions.length % 13 === 3 &&
+                positions.every(p => p.off >= 36 && p.off < aCarrier.length),
+                JSON.stringify({length: positions.length}));
+            const damagedMp3 = flipOpenPuffMp3SelectedBits(aCarrier, 512);
+            check(`OpenPuff damaged-carrier test MP3 flips 512 selected bits (${version})`,
+                damagedMp3.flipped === 512, String(damagedMp3.flipped));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} MP3 carrier with flipped selected gap bits`,
+                () => runOpFile("OpenPuff Extract", damagedMp3.bytes, valuesA), "generic");
+            const trailingMp3 = Buffer.from(aCarrier);
+            for (const p of positions.slice(-3)) trailingMp3[p.off] ^= 1 << p.lsb;
+            const trailingMp3Got = await runOpFile("OpenPuff Extract", trailingMp3, valuesA);
+            bytes(`OpenPuff ${version} MP3 ignores the trailing S%13 selected bits`, trailingMp3Got.bytes, aPayload);
+            check(`OpenPuff ${version} MP3 trailing-bit stored file name`,
+                trailingMp3Got.name === "openpuff-mp3-note.txt", `got ${trailingMp3Got.name}`);
+
+            // Structural MP3 failures and recovered unsupported shapes.
+            const short900 = Buffer.from(aCarrier.subarray(0, 900));
+            const mutateFirst = fn => { const b = Buffer.from(short900); fn(b); return b; };
+            for (const [tag, carrier, fragment] of [
+                ["truncated 50-byte carrier", aCarrier.subarray(0, 50), "Carrier 1: MP3 no valid MPEG Layer III frame header found"],
+                ["4-byte MP3 header", aCarrier.subarray(0, 4), "Carrier 1: MP3 no valid MPEG Layer III frame header found"],
+                ["reserved version bits", mutateFirst(b => { b[1] = (b[1] & 0xe7) | (1 << 3); }), "Carrier 1: MP3"],
+                ["Layer I", mutateFirst(b => { b[1] = (b[1] & 0xf9) | (3 << 1); }), "Carrier 1: MP3"],
+                ["Layer II", mutateFirst(b => { b[1] = (b[1] & 0xf9) | (2 << 1); }), "Carrier 1: MP3"],
+                ["reserved layer", withId3(mutateFirst(b => { b[1] &= 0xf9; })), "Carrier 1: MP3"],
+                ["free bitrate 0", mutateFirst(b => { b[2] &= 0x0f; }), "Carrier 1: MP3"],
+                ["bitrate index 15", mutateFirst(b => { b[2] = (b[2] & 0x0f) | 0xf0; }), "Carrier 1: MP3"],
+                ["sample-rate index 3", mutateFirst(b => { b[2] = (b[2] & 0xf3) | (3 << 2); }), "Carrier 1: MP3"],
+                ["protection bit 0/CRC", mutateFirst(b => { b[1] &= 0xfe; }), "Carrier 1: MP3"]
+            ]) {
+                await expectOpenPuffThrow(`OpenPuff rejects malformed ${version} MP3 (${tag}) as a specific MP3 error`,
+                    () => runOpFile("OpenPuff Extract", carrier, valuesA), "specific", fragment);
+            }
+            const firstHeader = openPuffMp3FrameHeaderAt(aCarrier, 0, true);
+            const secondPos = firstHeader.frameLen;
+            const versionChange = Buffer.from(aCarrier);
+            versionChange[secondPos + 1] = (versionChange[secondPos + 1] & 0xe7) | (2 << 3);
+            await expectOpenPuffThrow(`OpenPuff rejects a ${version} MP3 frame version change as a specific MP3 error`,
+                () => runOpFile("OpenPuff Extract", versionChange, valuesA), "specific", "Carrier 1: MP3 frame version changes");
+            const layoutChange = Buffer.from(aCarrier);
+            layoutChange[secondPos + 3] = (layoutChange[secondPos + 3] & 0x3f) | 0xc0;
+            await expectOpenPuffThrow(`OpenPuff rejects a ${version} MP3 stereo-to-mono side-layout change as a specific MP3 error`,
+                () => runOpFile("OpenPuff Extract", layoutChange, valuesA), "specific", "Carrier 1: MP3 channel side-info layout changes");
+
+            const encryptedMp3Zip = makeOpenPuffZip([{name: "secret.mp3", data: aCarrier, flags: 1}]);
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} MP3 carrier`,
+                () => runOpFile("OpenPuff Extract", encryptedMp3Zip, valuesA), "specific", "secret.mp3");
+            const weirdMp3Zip = makeOpenPuffZip([{name: "weird.mp3", data: aCarrier, method: 12}]);
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} MP3 carrier`,
+                () => runOpFile("OpenPuff Extract", weirdMp3Zip, valuesA), "specific", "weird.mp3");
+            const seventeenMp3 = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.mp3`, data: plainMp3}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} MP3 carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenMp3), valuesA), "specific", "too many carriers");
+
+            for (const kind of ["png", "bmp"]) {
+                const first = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-mixed-${kind}-1.${kind}`, fixtureDir));
+                const second = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-mixed-${kind}-2.mp3`, fixtureDir));
+                const expected = fs.readFileSync(new URL(`openpuff-${prefix}-mp3-mixed-${kind}.payload.txt`, fixtureDir));
+                for (const selected of [version, "Auto"]) {
+                    const mixed = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                        [MP3_A, "", "", "Medium", selected, "Auto"]);
+                    bytes(`OpenPuff mixed ${kind.toUpperCase()}/MP3 CFOP chain (${version}, ${selected})`, mixed.bytes, expected);
+                    check(`OpenPuff mixed ${kind.toUpperCase()}/MP3 CFOP chain stored file name (${version}, ${selected})`,
+                        mixed.name === `openpuff-mp3-mixed-${kind}.txt`, `got ${mixed.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${kind.toUpperCase()}/MP3 CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), valuesA), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${kind.toUpperCase()} first mixed carrier alone with MP3 values (${version})`,
+                    () => runOpFile("OpenPuff Extract", first, valuesA), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${kind.toUpperCase()}/MP3 chain with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), mp3AValues(other)), "generic");
+            }
+        }
+    }
+
     }
 }
 

@@ -6,10 +6,11 @@
  * .buffy/work/openpuff-recon/recovered-3gpp.md for the 3GPP rule,
  * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule,
  * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule,
- * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule, and
- * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule):
+ * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule,
+ * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule, and
+ * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap and FLV carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV and MP3 carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -65,6 +66,19 @@
  *     only gap intervals ending at or before the second-last frame's main-data start
  *     (drop crossing gaps whole), read MSB-first. S seeds whitening and trailing S % 13
  *     bits are ignored; both versions use the same parser and bit rule;
+ *   - MP3 is recognized by content: leading ID3v2 tag bytes, an MPEG audio sync with a
+ *     nonzero layer, or a bounded leading scan for a complete unprotected Layer III frame.
+ *     A direct bounds-checked parser accepts optional leading ID3v2.2/2.3/2.4 tags
+ *     (syncsafe size, footer) then sequential MPEG1/2/2.5 Layer III frames with protection
+ *     bit 1 (CRC refused structurally), valid bitrate/sample-rate tables and fixed version
+ *     and channel side-info layout; leading garbage within a 256-byte sync scan, trailing
+ *     tags/bytes and a truncated final frame after a complete frame are ignored, and
+ *     inter-frame garbage stops a structurally valid prefix. Side info gives main_data_begin
+ *     and part2_3_length sums (MPEG1: 9/5/3/4/2xchannels; MPEG2/2.5: 8/1/2/1xchannels).
+ *     Selected bits are the merged main-data gaps before the last frame's main-data start
+ *     that lie wholly inside one frame or equal one whole unused frame range, skipping
+ *     global bits 0..7 and reading ascending MSB-first. S seeds whitening and trailing
+ *     S % 13 bits are ignored; both versions use the same parser and bit rule;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -186,7 +200,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1791,6 +1805,306 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+
+    /* ------------------------------------------------------------ MP3 carrier decode
+     * Direct bounds-checked standalone MP3 parser and streaming selected-bit walker
+     * (recovered-mp3.md). Optional leading ID3v2 tags, then sequential MPEG1/2/2.5
+     * Layer III frames; selected bits are kept unused main-data reservoir gaps,
+     * streamed without materializing a selected-bit array. Both versions use the same
+     * parser and bit rule.
+     */
+    var MAX_MP3_FRAMES = 1024 * 1024;
+    var MAX_MP3_ID3_TAGS = 65536;
+    var MP3_BITRATES_MPEG1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    var MP3_BITRATES_MPEG2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    var MP3_SAMPLERATES = [
+        [11025, 12000, 8000, 0],
+        null,
+        [22050, 24000, 16000, 0],
+        [44100, 48000, 32000, 0]
+    ];
+
+    function failMp3(label, detail) {
+        failFatal(label + ": MP3 " + detail);
+    }
+
+    // Parse the 4-byte header fields without the protection-bit check; returns null
+    // for reserved/invalid layer, version, bitrate or sample-rate fields.
+    function readMp3HeaderAt(bytes, pos) {
+        if (pos < 0 || pos + 4 > bytes.length) return null;
+        var b0 = bytes[pos];
+        var b1 = bytes[pos + 1];
+        var b2 = bytes[pos + 2];
+        var b3 = bytes[pos + 3];
+        if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+        var version = (b1 >>> 3) & 3;
+        var layer = (b1 >>> 1) & 3;
+        if (version === 1 || layer !== 1) return null;
+        var bitrateIndex = (b2 >>> 4) & 15;
+        var sampleIndex = (b2 >>> 2) & 3;
+        if (bitrateIndex === 0 || bitrateIndex === 15 || sampleIndex === 3) return null;
+        var sampleRate = MP3_SAMPLERATES[version][sampleIndex];
+        if (!sampleRate) return null;
+        var bitrate = (version === 3 ? MP3_BITRATES_MPEG1 : MP3_BITRATES_MPEG2)[bitrateIndex];
+        if (!bitrate) return null;
+        var padding = (b2 >>> 1) & 1;
+        var frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate * 1000 / sampleRate) + padding;
+        if (frameLen < 4) return null;
+        var mode = (b3 >>> 6) & 3;
+        var sideLen = version === 3 ? (mode === 3 ? 17 : 32) : (mode === 3 ? 9 : 17);
+        var mainDataOffset = 4 + sideLen;
+        if (mainDataOffset > frameLen) return null;
+        return {
+            version: version,
+            protection: b1 & 1,
+            layer: layer,
+            sampleRate: sampleRate,
+            bitrate: bitrate,
+            padding: padding,
+            mode: mode,
+            sideLen: sideLen,
+            frameLen: frameLen,
+            mainDataOffset: mainDataOffset
+        };
+    }
+
+    // Content recognition: leading ID3 prefix, an MPEG audio sync with a nonzero
+    // layer (ADTS/AAC has layer 00 and is excluded), or a bounded leading scan for
+    // the first complete unprotected Layer III frame. Standard containers (PNG/JPEG/
+    // MP4/3GPP/AIFF/BMP/FLV) are dispatched before this check.
+    function isMp3Input(bytes) {
+        if (!bytes) return false;
+        // A ZIP header followed by stored MP3 frames is still a ZIP carrier; the
+        // ZIP row expansion path handles its entries separately.
+        if (CF_STEGO.isZipInput(bytes)) return false;
+        var n = bytes.length;
+        if (n >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+        if (n >= 4 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && ((bytes[1] >>> 1) & 3) !== 0) return true;
+        var limit = Math.min(n, 256);
+        for (var i = 0; i < limit; i++) {
+            var h = readMp3HeaderAt(bytes, i);
+            if (h && h.protection === 1 && i + h.frameLen <= n) return true;
+        }
+        return false;
+    }
+
+    function parseMp3SideInfo(bytes, sideStart, header) {
+        var nch = header.mode === 3 ? 1 : 2;
+        var lsf = header.version !== 3;
+        var sideBit = 0;
+        function readBits(n) {
+            var value = 0;
+            for (var q = 0; q < n; q++) {
+                var b = bytes[sideStart + (sideBit >>> 3)];
+                value = (value << 1) | ((b >>> (7 - (sideBit & 7))) & 1);
+                sideBit++;
+            }
+            return value;
+        }
+        var mainDataBegin = readBits(lsf ? 8 : 9);
+        var sum = 0;
+        var ch;
+        if (lsf) {
+            sideBit += nch === 1 ? 1 : 2;
+            for (ch = 0; ch < nch; ch++) {
+                sum += readBits(12);
+                sideBit += 51;
+            }
+        } else {
+            sideBit += nch === 1 ? 5 : 3;
+            sideBit += nch * 4;
+            for (var gr = 0; gr < 2; gr++) {
+                for (ch = 0; ch < nch; ch++) {
+                    sum += readBits(12);
+                    sideBit += 47;
+                }
+            }
+        }
+        return {mdb: mainDataBegin, sum: sum};
+    }
+
+    function parseMp3Carrier(bytes, label) {
+        var n = bytes.length;
+        if (n === 0) failMp3(label, "file is empty.");
+        var pos = 0;
+        var tagCount = 0;
+        while (pos + 3 <= n && bytes[pos] === 0x49 && bytes[pos + 1] === 0x44 && bytes[pos + 2] === 0x33) {
+            if (pos + 10 > n) {
+                failMp3(label, "truncated ID3v2 header at offset " + pos + ".");
+            }
+            var ver = bytes[pos + 3];
+            var flags = bytes[pos + 5];
+            if (ver < 2 || ver > 4) {
+                failMp3(label, "unsupported ID3v2 version " + ver + " at offset " + pos + ".");
+            }
+            if (tagCount >= MAX_MP3_ID3_TAGS) {
+                failMp3(label, "has too many ID3v2 tags (local limit " + MAX_MP3_ID3_TAGS + ").");
+            }
+            var size = ((bytes[pos + 6] & 0x7f) << 21) | ((bytes[pos + 7] & 0x7f) << 14) |
+                ((bytes[pos + 8] & 0x7f) << 7) | (bytes[pos + 9] & 0x7f);
+            var footer = ver === 4 && (flags & 0x10) ? 10 : 0;
+            var total = 10 + size + footer;
+            if (pos + total > n) {
+                failMp3(label, "ID3v2 tag at offset " + pos + " declares " + total + " bytes, past end of file.");
+            }
+            tagCount++;
+            pos += total;
+        }
+        var framePos = -1;
+        var scanLimit = pos + 256;
+        for (var i = pos; i + 4 <= n && i < scanLimit; i++) {
+            var scanHeader = readMp3HeaderAt(bytes, i);
+            if (scanHeader && scanHeader.protection === 1 && i + scanHeader.frameLen <= n) {
+                framePos = i;
+                break;
+            }
+        }
+        if (framePos < 0) {
+            failMp3(label, "no valid MPEG Layer III frame header found.");
+        }
+        var frames = [];
+        var firstVersion = -1;
+        var firstSideLen = -1;
+        var R = 0;
+        while (framePos + 4 <= n) {
+            if (frames.length >= MAX_MP3_FRAMES) {
+                failMp3(label, "has too many MP3 frames (local limit " + MAX_MP3_FRAMES + ").");
+            }
+            var header = readMp3HeaderAt(bytes, framePos);
+            if (!header) break;
+            if (header.protection !== 1) {
+                failMp3(label, "protected/CRC frame at offset " + framePos + " is unsupported.");
+            }
+            if (framePos + header.frameLen > n) break;
+            if (firstVersion < 0) {
+                firstVersion = header.version;
+                firstSideLen = header.sideLen;
+            } else if (header.version !== firstVersion) {
+                failMp3(label, "frame version changes at offset " + framePos + ".");
+            } else if (header.sideLen !== firstSideLen) {
+                failMp3(label, "channel side-info layout changes at offset " + framePos + ".");
+            }
+            var sideStart = framePos + 4;
+            if (sideStart + header.sideLen > framePos + header.frameLen || sideStart + header.sideLen > n) {
+                failMp3(label, "side info overruns frame at offset " + framePos + ".");
+            }
+            var side = parseMp3SideInfo(bytes, sideStart, header);
+            var L = header.frameLen - header.mainDataOffset;
+            frames.push({
+                offset: framePos,
+                len: header.frameLen,
+                mainStart: framePos + header.mainDataOffset,
+                L: L,
+                R: R,
+                mdb: side.mdb,
+                sum: side.sum
+            });
+            R += L;
+            framePos += header.frameLen;
+        }
+        if (!frames.length) {
+            failMp3(label, "no complete MPEG Layer III frames.");
+        }
+        return {bytes: bytes, label: label, tagCount: tagCount, frameCount: frames.length, frames: frames, totalBits: R * 8};
+    }
+
+    function mp3FrameIndexForByte(frames, byte) {
+        var lo = 0;
+        var hi = frames.length;
+        while (lo + 1 < hi) {
+            var mid = (lo + hi) >> 1;
+            if (frames[mid].R <= byte) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    function buildMp3Gaps(structure) {
+        var frames = structure.frames;
+        var totalBits = structure.totalBits;
+        var used = [];
+        var i;
+        for (i = 0; i < frames.length; i++) {
+            var a = frames[i].R * 8 - frames[i].mdb * 8;
+            var b = a + frames[i].sum;
+            if (a < 0) a = 0;
+            if (b > totalBits) b = totalBits;
+            if (b > a) used.push([a, b]);
+        }
+        used.sort(function (x, y) { return x[0] - y[0]; });
+        var merged = [];
+        for (i = 0; i < used.length; i++) {
+            a = used[i][0];
+            b = used[i][1];
+            if (!merged.length || a > merged[merged.length - 1][1]) {
+                merged.push([a, b]);
+            } else if (b > merged[merged.length - 1][1]) {
+                merged[merged.length - 1][1] = b;
+            }
+        }
+        var cutoff1 = frames[frames.length - 1].R * 8;
+        var gaps = [];
+        function consider(ga, gb) {
+            if (gb <= ga || gb > cutoff1) return;
+            var f0idx = mp3FrameIndexForByte(frames, ga >>> 3);
+            var fEndIdx = mp3FrameIndexForByte(frames, gb >>> 3);
+            var f0 = frames[f0idx];
+            var wholeFrameUnused = ga === f0.R * 8 && gb === (f0.R + f0.L) * 8;
+            if (f0idx !== fEndIdx && !wholeFrameUnused) return;
+            if (ga < 8) ga = Math.min(8, gb);
+            if (ga < gb) gaps.push([ga, gb]);
+        }
+        var cur = 0;
+        for (i = 0; i < merged.length; i++) {
+            a = merged[i][0];
+            b = merged[i][1];
+            if (a > cur) consider(cur, a);
+            if (b > cur) cur = b;
+        }
+        if (cur < totalBits) consider(cur, totalBits);
+        return gaps;
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit.
+    function mp3ForEachSelectedBit(structure, gaps, callback) {
+        var bytes = structure.bytes;
+        var frames = structure.frames;
+        var count = 0;
+        var frameIndex = 0;
+        for (var gi = 0; gi < gaps.length; gi++) {
+            var ga = gaps[gi][0];
+            var gb = gaps[gi][1];
+            for (var g = ga; g < gb; g++) {
+                var byteIndex = g >>> 3;
+                while (frameIndex + 1 < frames.length && byteIndex >= frames[frameIndex + 1].R) {
+                    frameIndex++;
+                }
+                var frame = frames[frameIndex];
+                var filePos = frame.mainStart + (byteIndex - frame.R);
+                if (callback) callback((bytes[filePos] >>> (7 - (g & 7))) & 1);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    function makeMp3Carrier(label, bytes) {
+        var structure = parseMp3Carrier(bytes, label);
+        var gaps = buildMp3Gaps(structure);
+        var gapBitCount = 0;
+        for (var i = 0; i < gaps.length; i++) gapBitCount += gaps[i][1] - gaps[i][0];
+        return {
+            label: label,
+            kind: "mp3",
+            tagCount: structure.tagCount,
+            mp3FrameCount: structure.frameCount,
+            mp3GapBitCount: gapBitCount,
+            forEachSelectedBit: function (callback) {
+                return mp3ForEachSelectedBit(structure, gaps, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------- whitening, framing, crypto */
     function whiteningTable(selectedCount, eng) {
         var seedText = String(selectedCount);
@@ -2033,6 +2347,9 @@ var CF_OPENPUFF = (function () {
             } else if (isFlvInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "flv"});
+            } else if (isMp3Input(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "mp3"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -2053,6 +2370,7 @@ var CF_OPENPUFF = (function () {
                     else if (isAiffFamilyInput(entry.data)) entryKind = "aiff";
                     else if (isBmpInput(entry.data)) entryKind = "bmp";
                     else if (isFlvInput(entry.data)) entryKind = "flv";
+                    else if (isMp3Input(entry.data)) entryKind = "mp3";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -2064,10 +2382,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -2095,6 +2413,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
                     carrier = makeFlvCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "mp3") {
+                    carrier = makeMp3Carrier(prepared[i].label, prepared[i].bytes);
                 } else {
                     var png = await decodePng(prepared[i].bytes, prepared[i].label);
                     carrier = makePngCarrier(prepared[i].label, png);
@@ -2107,6 +2427,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);

@@ -9,10 +9,11 @@
  * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule,
  * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule,
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
- * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule, and
- * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule):
+ * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
+ * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule, and
+ * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG and Next/Sun carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun and PCX carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -55,6 +56,23 @@
  *     s & 1; both versions use the same parser and bit rule. Structural faults are
  *     specific fatal Next/Sun errors; a valid plain carrier reaches the generic error.
  *     The trailing S % 13 selected bits are ignored;
+ *   - PCX is recognized by content only as the ZSoft manufacturer byte 0x0A at offset 0
+ *     (never by filename extension; .pcx is a picker hint only). Any 0x0A-prefixed input
+ *     routes to the PCX parser so malformed inputs fail with specific fatal PCX errors.
+ *     A direct bounds-checked parser validates header version 0..5, encoding 0
+ *     (uncompressed) or 1 (RLE), positive inclusive dimensions, exact
+ *     BytesPerLine == (width + 1) & ~1, and a 256 MB decoded-byte limit; bitsPerPixel,
+ *     header planes, palette, reserved, DPI, PaletteInfo, screen dimensions, filler, EOF
+ *     palette and trailing bytes are ignored. It always decodes height * 3 * BytesPerLine
+ *     bytes as fixed R/G/B plane rows (runs may cross plane rows inside one image row but
+ *     not image-row boundaries; count 0 and overshoot are structural). Selected bits are
+ *     active pixels only: if every active pixel has R=G=B the Mono branch selects one
+ *     sample per active pixel, otherwise rows top-down, columns left-to-right, channels
+ *     interleaved R,G,B. Samples are selected with 8 <= v <= 247 and read v & 1; the
+ *     trailing S % 13 bits are ignored. Both versions use the same parser and bit rule.
+ *     Add requires nonzero capacity at the Minimum bit selection (>= 128 bits = 16 CARRIER
+ *     bytes): 4.01 uses floor(unwh/8)&~0x7f, 4.00 subtracts the 2984-bit reservation
+ *     first; version-specific/zero-capacity faults are specific fatal PCX errors;
  *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
  *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
  *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
@@ -232,7 +250,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1688,6 +1706,229 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+    /* -------------------------------------------------------------- PCX carrier decode
+     * Direct bounds-checked ZSoft PCX parser and streaming selected-bit walker
+     * (recovered-pcx.md). No image decoder, library, selected-bit array or full decoded
+     * image: validation and Mono detection walk one bounded image-row buffer, and
+     * counting/extraction re-walk the input view row by row. Both versions share the
+     * same parser and bit rule.
+     */
+    var MAX_PCX_DECODED_BYTES = 256 * 1024 * 1024;
+    var MAX_PCX_HEADER_BYTES = 128;
+
+    function failPcx(label, detail) {
+        failFatal(label + ": PCX " + detail);
+    }
+
+    // Content recognition: ZSoft manufacturer byte 0x0A at offset 0 only. Extensions
+    // (.pcx/.PCX) are picker hints and are never used. A 0x0A-prefixed malformed input
+    // routes to the PCX parser so it fails with a specific structural error.
+    function isPcxInput(bytes) {
+        return !!bytes && bytes.length >= 1 && bytes[0] === 0x0a;
+    }
+
+    // Walk every decoded image row without retaining the full image. For uncompressed
+    // carriers the callback receives a view into the input; for RLE it receives the same
+    // reusable bounded row buffer (3 * BytesPerLine bytes). Returns the raw data end
+    // offset (trailing bytes after it are ignored) and validates every RLE row.
+    function pcxWalkRows(bytes, structure, label, onRow) {
+        var height = structure.height;
+        var bpl = structure.bytesPerLine;
+        var rowBytes = structure.rowBytes;
+        var y, out;
+        if (structure.encoding === 0) {
+            for (y = 0; y < height; y++) {
+                var start = structure.dataStart + y * rowBytes;
+                onRow(bytes.subarray(start, start + rowBytes), y);
+            }
+            return structure.dataStart + height * rowBytes;
+        }
+        var row = new Uint8Array(rowBytes);
+        var pos = structure.dataStart;
+        var n = bytes.length;
+        for (y = 0; y < height; y++) {
+            out = 0;
+            while (out < rowBytes) {
+                if (pos >= n) {
+                    failPcx(label, "truncated RLE data in image row " + y + " (decoded " + out + " of " + rowBytes + " bytes).");
+                }
+                var ctrl = bytes[pos++];
+                if (ctrl >= 0xc0) {
+                    var count = ctrl & 0x3f;
+                    if (count === 0) {
+                        failPcx(label, "invalid RLE count 0 (0xC0 token) in image row " + y + ".");
+                    }
+                    if (pos >= n) {
+                        failPcx(label, "truncated RLE run value in image row " + y + ".");
+                    }
+                    var val = bytes[pos++];
+                    if (out + count > rowBytes) {
+                        failPcx(label, "RLE run of " + count + " bytes overshoots the " + rowBytes +
+                            "-byte image row " + y + " (" + (rowBytes - out) +
+                            " bytes remain; runs may not cross image-row boundaries).");
+                    }
+                    row.fill(val, out, out + count);
+                    out += count;
+                } else {
+                    row[out++] = ctrl;
+                }
+            }
+            onRow(row, y);
+        }
+        return pos;
+    }
+
+    function parsePcxCarrier(bytes, label) {
+        var n = bytes.length;
+        if (n < MAX_PCX_HEADER_BYTES) {
+            failPcx(label, "truncated 128-byte PCX header (" + n + " bytes).");
+        }
+        if (!isPcxInput(bytes)) {
+            failPcx(label, "missing ZSoft manufacturer byte 0x0A at offset 0 (got 0x" +
+                (bytes[0] < 16 ? "0" : "") + bytes[0].toString(16) + ").");
+        }
+        var version = bytes[1];
+        if (version > 5) {
+            failPcx(label, "unsupported version " + version + " (accepted versions are 0..5).");
+        }
+        var encoding = bytes[2];
+        if (encoding !== 0 && encoding !== 1) {
+            failPcx(label, "unsupported encoding " + encoding +
+                " (only 0 = uncompressed and 1 = RLE are accepted).");
+        }
+        var bitsPerPixel = bytes[3];
+        var xMin = readLE16(bytes, 4);
+        var yMin = readLE16(bytes, 6);
+        var xMax = readLE16(bytes, 8);
+        var yMax = readLE16(bytes, 10);
+        var width = xMax - xMin + 1;
+        var height = yMax - yMin + 1;
+        if (width <= 0) {
+            failPcx(label, "width is " + width + " (XMin=" + xMin + ", XMax=" + xMax + "; width must be > 0).");
+        }
+        if (height <= 0) {
+            failPcx(label, "height is " + height + " (YMin=" + yMin + ", YMax=" + yMax + "; height must be > 0).");
+        }
+        var bpl = readLE16(bytes, 66);
+        var expectedBpl = (width + 1) & ~1;
+        if (bpl !== expectedBpl) {
+            failPcx(label, "BytesPerLine " + bpl + " does not equal the required even-rounded width " +
+                expectedBpl + " (width " + width + ").");
+        }
+        var rowBytes = 3 * bpl;
+        var decodedBytes = height * rowBytes;
+        if (!Number.isSafeInteger(decodedBytes) || decodedBytes > MAX_PCX_DECODED_BYTES) {
+            failPcx(label, "decoded image size " + decodedBytes + " bytes exceeds limit " +
+                MAX_PCX_DECODED_BYTES + ".");
+        }
+        if (encoding === 0 && n - MAX_PCX_HEADER_BYTES < decodedBytes) {
+            failPcx(label, "truncated uncompressed pixel data (" + (n - MAX_PCX_HEADER_BYTES) +
+                " bytes available, need " + decodedBytes + ").");
+        }
+        var structure = {
+            label: label,
+            version: version,
+            encoding: encoding,
+            bitsPerPixel: bitsPerPixel,
+            planes: bytes[65],
+            width: width,
+            height: height,
+            bytesPerLine: bpl,
+            rowBytes: rowBytes,
+            dataStart: MAX_PCX_HEADER_BYTES,
+            decodedBytes: decodedBytes,
+            mono: true
+        };
+        var dataEnd = pcxWalkRows(bytes, structure, label, function (row) {
+            if (!structure.mono) return;
+            for (var x = 0; x < width; x++) {
+                var r = row[x];
+                if (r !== row[bpl + x] || r !== row[2 * bpl + x]) {
+                    structure.mono = false;
+                    break;
+                }
+            }
+        });
+        structure.dataEnd = dataEnd;
+        structure.trailingBytes = n - dataEnd;
+        return structure;
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit. Only active
+    // pixels (x < width) participate; row padding, header, palette, RLE bytes and
+    // trailing bytes never select. Mono (every active pixel R=G=B) selects one sample
+    // per active pixel from plane 0; normal mode walks pixel-interleaved R,G,B.
+    function pcxForEachSelectedBit(bytes, structure, callback) {
+        var width = structure.width;
+        var bpl = structure.bytesPerLine;
+        var mono = structure.mono;
+        var count = 0;
+        pcxWalkRows(bytes, structure, structure.label, function (row, y) {
+            var x, plane, v;
+            if (mono) {
+                for (x = 0; x < width; x++) {
+                    v = row[x];
+                    if (v < 8 || v > 247) continue;
+                    if (callback) callback(v & 1);
+                    count++;
+                }
+            } else {
+                for (x = 0; x < width; x++) {
+                    for (plane = 0; plane < 3; plane++) {
+                        v = row[plane * bpl + x];
+                        if (v < 8 || v > 247) continue;
+                        if (callback) callback(v & 1);
+                        count++;
+                    }
+                }
+            }
+        });
+        return count;
+    }
+
+    function makePcxCarrier(label, bytes) {
+        var structure = parsePcxCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "pcx",
+            version: structure.version,
+            encoding: structure.encoding,
+            bitsPerPixel: structure.bitsPerPixel,
+            planes: structure.planes,
+            width: structure.width,
+            height: structure.height,
+            bytesPerLine: structure.bytesPerLine,
+            rowBytes: structure.rowBytes,
+            decodedBytes: structure.decodedBytes,
+            mono: structure.mono,
+            trailingBytes: structure.trailingBytes,
+            forEachSelectedBit: function (callback) {
+                return pcxForEachSelectedBit(bytes, structure, callback);
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): a zero
+    // result sets warning flag 0x04 ("at least 16 CARRIER bytes per carrier"), independent
+    // of the selected bit level. 4.01 has no reservation; 4.00 reserves 2984 bits first.
+    function pcxMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkPcxMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (pcxMinimumCapacityBits(selectedCount, "4.01") > 0 ||
+                pcxMinimumCapacityBits(selectedCount, "4.00") > 0) return;
+        } else if (pcxMinimumCapacityBits(selectedCount, version) > 0) {
+            return;
+        }
+        failPcx(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier).");
+    }
+
     /* ------------------------------------------------------------ FLV carrier decode
      * Direct bounds-checked FLV container parser and streaming selected-bit walker
      * (recovered-flv.md). No media/video decoder and no selected-bit array: selected
@@ -2029,7 +2270,8 @@ var CF_OPENPUFF = (function () {
     // Content recognition: leading ID3 prefix, an MPEG audio sync with a nonzero
     // layer (ADTS/AAC has layer 00 and is excluded), or a bounded leading scan for
     // the first complete unprotected Layer III frame. Standard containers (PNG/JPEG/
-    // MP4/3GPP/AIFF/BMP/FLV) are dispatched before this check.
+    // MP4/3GPP/AIFF/BMP/FLV) are dispatched before this check; PCX (0x0A) and ZIP are
+    // handled after the MP3 and Next/Sun checks.
     function isMp3Input(bytes) {
         if (!bytes) return false;
         // A ZIP header followed by stored MP3 frames is still a ZIP carrier; the
@@ -2697,6 +2939,9 @@ var CF_OPENPUFF = (function () {
             } else if (isAuInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "au"});
+            } else if (isPcxInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "pcx"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -2721,6 +2966,7 @@ var CF_OPENPUFF = (function () {
                     else if (isMpegVideoElementaryInput(entry.data)) continue;
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
                     else if (isAuInput(entry.data)) entryKind = "au";
+                    else if (isPcxInput(entry.data)) entryKind = "pcx";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -2732,10 +2978,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -2761,6 +3007,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "au") {
                     carrier = makeAuCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "pcx") {
+                    carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
@@ -2780,6 +3028,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
@@ -2789,6 +3038,9 @@ var CF_OPENPUFF = (function () {
             carrier.selectedCount = countCarrierBits(carrier);
             if (carrier.kind === "bmp" && carrier.selectedCount === 0) {
                 failBmp(prepared[i].label, "no eligible pixel values (zero-capacity bitmap).");
+            }
+            if (carrier.kind === "pcx") {
+                checkPcxMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             decoded.push(carrier);
         }

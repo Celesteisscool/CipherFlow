@@ -29,10 +29,10 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG and Next/Sun
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun and PCX
  * carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
  * failures, ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP,
- * PNG/3GPP, PNG/BMP+FLV, MPG and Next/Sun chains).
+ * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun and PNG/BMP/AIFF+PCX chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -40,11 +40,12 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all one hundred eighty committed OpenPuff 4.01/4.00 vendor fixtures
+ * The `OpenPuff` block runs all two hundred fifty-eight committed OpenPuff 4.01/4.00 vendor fixtures
  * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
- * FLV, twenty-eight MP3, thirty-six MPG and thirty-two Next/Sun (twelve core and twenty
- * accepted shapes)), including Auto/explicit version, passwords, bit levels, chain order,
- * decoys, PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun structural failures, ZIP/CFOP
+ * FLV, twenty-eight MP3, thirty-six MPG, thirty-two Next/Sun (twelve core and twenty
+ * accepted shapes) and seventy-eight PCX (fourteen core and sixty-four accepted shapes)),
+ * including Auto/explicit version, passwords, bit levels, chain order, decoys,
+ * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX structural failures, ZIP/CFOP
  * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
@@ -1294,7 +1295,12 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return out;
     }
 
-    check("OpenPuff has one hundred eighty vendor fixtures", fixtures.length === 180, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has two hundred fifty-eight vendor fixtures", fixtures.length === 258, JSON.stringify(fixtures.map(f => f.id)));
+    const pcxFixtures = fixtures.filter(f => f.id.includes("-pcx-"));
+    check("OpenPuff has seventy-eight PCX fixtures (fourteen core and sixty-four accepted shapes)",
+        pcxFixtures.length === 78 && pcxFixtures.filter(f => f.shape && f.shape !== "uncompressed").length === 64 &&
+        pcxFixtures.filter(f => f.shape && typeof f.shapeDescription === "string" && f.shapeDescription.length > 0).length === 66,
+        `${pcxFixtures.length} PCX fixtures`);
     const auFixtures = fixtures.filter(f => f.id.includes("-au-"));
     check("OpenPuff has thirty-two Next/Sun fixtures (twelve core and twenty accepted shapes)",
         auFixtures.length === 32 && auFixtures.filter(f => f.shape).length === 20 &&
@@ -1521,6 +1527,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names Next/Sun entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no Next/Sun entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PCX entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no PCX entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1528,7 +1537,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -2073,7 +2082,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2234,10 +2243,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2245,7 +2254,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2489,10 +2498,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -3001,7 +3010,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3457,7 +3466,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
             () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
         const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
-        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.";
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.";
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
             () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
@@ -3861,7 +3870,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["PES length lands inside file on non-block", Buffer.concat([mpgPack2, Buffer.from([0x00, 0x00, 0x01, 0xe0, 0, 1, 0xaa, 0xbb])]), "Carrier 1: MPG"],
             ["small VOB-like PS has too little Medium capacity", mpgPack2, "Carrier 1: MPG carrier is too small"],
             ["raw MPEG video elementary stream", Buffer.from([0x00, 0x00, 0x01, 0xb3, 1, 2, 3, 4]), "Carrier 1: MPG raw MPEG elementary video streams are not supported."],
-            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun or ZIP file"]
+            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX or ZIP file"]
         ];
         for (const [tag, carrier, fragment] of mpgStructuralCases) {
             await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported MPG (${tag}) as a specific error`,
@@ -4080,8 +4089,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         ["truncated .snd magic only", Buffer.from(".snd", "latin1"), "Carrier 1: Next/Sun truncated dataOffset word at offset 4."],
         ["truncated 12-byte header", makeOpenPuffAu().subarray(0, 12), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 12."],
         ["truncated 20-byte header", makeOpenPuffAu().subarray(0, 20), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 20."],
-        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file."],
-        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file."],
+        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file."],
+        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file."],
         ["dataOffset 16", makeOpenPuffAu({dataOffset: 16}), "Carrier 1: Next/Sun dataOffset 16 is below the 24-byte header size."],
         ["dataOffset 23", makeOpenPuffAu({dataOffset: 23}), "Carrier 1: Next/Sun dataOffset 23 is below the 24-byte header size."],
         ["dataOffset equals EOF", makeOpenPuffAu({data: Buffer.alloc(0)}), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 24."],
@@ -4364,6 +4373,368 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
                 () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
                     [AU_A, "", "", "Medium", other, "Auto"]), "generic");
+        }
+    }
+
+    // PCX (ZSoft) vendor fixtures, content recognition, parser boundaries, ZIP/CFOP and mixed chains.
+    {
+        const PCX_A = "OpenPuff-Aiff-Alpha-94";
+        const PCX_B = "Amber$Falcon-58";
+        const PCX_C = "Jasper#Lantern-47";
+        const PCX_DEC = "Cobalt!Lantern-84";
+        const PCX_FAKE = "Saffron%Harbor-39";
+        const PCX_W_A = "OpenPuff-Aiff-Alpha-95";
+        const PCX_W_B = "Amber$Falcon-59";
+        const PCX_W_C = "Jasper#Lantern-48";
+        const PCX_W_DEC = "Cobalt!Lantern-85";
+        const PCX_W_FAKE = "Saffron%Harbor-38";
+        const readFixture = (name) => fs.readFileSync(new URL(name, fixtureDir));
+        const pcxArgs = (version, p = {A: PCX_A}, level = "Medium", mode = "Auto") =>
+            [p.A || "", p.B || "", p.C || "", level, version, mode];
+        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.";
+
+        function makePcxHeader(o = {}) {
+            const width = o.width == null ? 2 : o.width;
+            const height = o.height == null ? 1 : o.height;
+            const xMin = o.xMin == null ? 0 : o.xMin;
+            const yMin = o.yMin == null ? 0 : o.yMin;
+            const h = Buffer.alloc(128);
+            h[0] = o.manufacturer == null ? 0x0a : o.manufacturer;
+            h[1] = o.version == null ? 5 : o.version;
+            h[2] = o.encoding == null ? 0 : o.encoding;
+            h[3] = o.bpp == null ? 8 : o.bpp;
+            h.writeUInt16LE(xMin, 4);
+            h.writeUInt16LE(yMin, 6);
+            h.writeUInt16LE(o.xMax == null ? xMin + width - 1 : o.xMax, 8);
+            h.writeUInt16LE(o.yMax == null ? yMin + height - 1 : o.yMax, 10);
+            h[65] = o.planes == null ? 3 : o.planes;
+            h.writeUInt16LE(o.bpl == null ? ((width + 1) & ~1) : o.bpl, 66);
+            return h;
+        }
+        function makePlainUncompressedPcx(width, height) {
+            const bpl = (width + 1) & ~1;
+            const body = Buffer.alloc(height * 3 * bpl);
+            for (let i = 0; i < body.length; i++) body[i] = [0x20, 0x21, 0x22][i % 3];
+            return Buffer.concat([makePcxHeader({width, height, bpl, encoding: 0}), body]);
+        }
+
+        for (const fixture of pcxFixtures) {
+            if (!fixture.shape) continue;
+            const wrong = fixture.values[4] === "4.01" ? "4.00" : "4.01";
+            const wrongValues = fixture.values.slice();
+            wrongValues[4] = wrong;
+            await expectOpenPuffThrow(`OpenPuff rejects ${fixture.id} with explicit wrong Version ${wrong}`,
+                () => runOpFile(fixture.operation, readFixture(fixture.carrier), wrongValues), "generic");
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const a = readFixture(`openpuff-${prefix}-pcx-a.pcx`);
+            const aPayload = readFixture(`openpuff-${prefix}-pcx-a.payload.txt`);
+            const bcd = readFixture(`openpuff-${prefix}-pcx-bcd.pcx`);
+            const bcdPayload = readFixture(`openpuff-${prefix}-pcx-bcd.payload.bin`);
+            const chain1 = readFixture(`openpuff-${prefix}-pcx-chain-1.pcx`);
+            const chain2 = readFixture(`openpuff-${prefix}-pcx-chain-2.pcx`);
+            const chainZip = readFixture(`openpuff-${prefix}-pcx-chain.zip`);
+            const chainPayload = readFixture(`openpuff-${prefix}-pcx-chain.payload.txt`);
+            const decoy = readFixture(`openpuff-${prefix}-pcx-decoy.pcx`);
+            const decoyRealPayload = readFixture(`openpuff-${prefix}-pcx-decoy-real.payload.txt`);
+            const decoyFakePayload = readFixture(`openpuff-${prefix}-pcx-decoy-fake.payload.txt`);
+            const uncompressed = readFixture(`openpuff-${prefix}-pcx-uncompressed.pcx`);
+            const mono = readFixture(`openpuff-${prefix}-pcx-mono.pcx`);
+            const shapePayload = readFixture(`openpuff-${prefix}-pcx-shape.payload.txt`);
+
+            const aData = await runOpFile("OpenPuff Extract", a, pcxArgs(version, {A: PCX_A}, "Medium", "Data only"));
+            bytes(`OpenPuff ${version} PCX A Data only`, aData.bytes, aPayload);
+            check(`OpenPuff ${version} PCX A Data only stored file name`, aData.name === "openpuff-pcx-note.txt", `got ${aData.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} PCX A carrier`,
+                () => runOpFile("OpenPuff Extract", a, pcxArgs(version, {A: PCX_A}, "Medium", "Decoy only")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} PCX A carrier`,
+                () => runOpFile("OpenPuff Extract", a, pcxArgs(version, {A: PCX_W_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} PCX Medium carrier`,
+                () => runOpFile("OpenPuff Extract", a, pcxArgs(version, {A: PCX_A}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PCX A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", a, pcxArgs(other, {A: PCX_A})), "generic");
+
+            const bcdGot = await runOpFile("OpenPuff Extract", bcd, pcxArgs(version, {A: PCX_A, B: PCX_B, C: PCX_C}, "Maximum"));
+            bytes(`OpenPuff ${version} PCX BCD Maximum`, bcdGot.bytes, bcdPayload);
+            check(`OpenPuff ${version} PCX BCD stored file name`, bcdGot.name === "openpuff-pcx-data.bin", `got ${bcdGot.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} PCX BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pcxArgs(version, {A: PCX_W_A, B: PCX_B, C: PCX_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} PCX BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pcxArgs(version, {A: PCX_A, B: PCX_W_B, C: PCX_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} PCX BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pcxArgs(version, {A: PCX_A, B: PCX_B, C: PCX_W_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} PCX Maximum carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pcxArgs(version, {A: PCX_A, B: PCX_B, C: PCX_C}, "Medium")), "generic");
+
+            const reversedZip = makeOpenPuffZip([
+                {name: `openpuff-${prefix}-pcx-chain-2.pcx`, data: chain2},
+                {name: `openpuff-${prefix}-pcx-chain-1.pcx`, data: chain1}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} PCX chain ZIP`,
+                () => runOpFile("OpenPuff Extract", reversedZip, pcxArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a single ${version} PCX chain carrier`,
+                () => runOpFile("OpenPuff Extract", chain1, pcxArgs(version)), "generic");
+            const extraMiddle = T.openpuff.packCarriers([chain1, a, chain2]);
+            await expectOpenPuffThrow(`OpenPuff rejects an extra middle carrier in the ${version} PCX chain`,
+                () => runOpFile("OpenPuff Extract", extraMiddle, pcxArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PCX chain with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, pcxArgs(other)), "generic");
+
+            for (const [tag, p, payload, stored, modes] of [
+                ["decoy data", {A: PCX_DEC}, decoyRealPayload, "openpuff-pcx-real.txt", ["Auto", "Data only"]],
+                ["decoy fake", {A: PCX_FAKE}, decoyFakePayload, "openpuff-pcx-fake.txt", ["Auto", "Decoy only"]]
+            ]) {
+                for (const mode of modes) {
+                    const got = await runOpFile("OpenPuff Extract", decoy, pcxArgs(version, p, "Medium", mode));
+                    bytes(`OpenPuff ${version} PCX ${tag} ${mode}`, got.bytes, payload);
+                    check(`OpenPuff ${version} PCX ${tag} ${mode} stored file name`, got.name === stored, `got ${got.name}`);
+                }
+                const wrongMode = tag === "decoy data" ? "Decoy only" : "Data only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PCX ${tag} in ${wrongMode} mode`,
+                    () => runOpFile("OpenPuff Extract", decoy, pcxArgs(version, p, "Medium", wrongMode)), "generic");
+                const wrongPwd = {A: tag === "decoy data" ? PCX_W_DEC : PCX_W_FAKE};
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PCX ${tag} with a wrong password`,
+                    () => runOpFile("OpenPuff Extract", decoy, pcxArgs(version, wrongPwd)), "generic");
+                const otherPwd = {A: tag === "decoy data" ? PCX_FAKE : PCX_DEC};
+                const streamMode = tag === "decoy data" ? "Data only" : "Decoy only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PCX ${tag} with the other password in ${streamMode}`,
+                    () => runOpFile("OpenPuff Extract", decoy, pcxArgs(version, otherPwd, "Medium", streamMode)), "generic");
+            }
+
+            for (const [tag, carrier, payload, stored] of [
+                ["uncompressed 24-bit RGB", uncompressed, shapePayload, "openpuff-pcx-shape.txt"],
+                ["Mono", mono, shapePayload, "openpuff-pcx-shape.txt"]
+            ]) {
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", carrier, pcxArgs(selected));
+                    bytes(`OpenPuff ${version} PCX ${tag} (${selected})`, got.bytes, payload);
+                    check(`OpenPuff ${version} PCX ${tag} stored file name (${selected})`, got.name === stored, `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PCX ${tag} with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", carrier, pcxArgs(other)), "generic");
+            }
+
+            for (const [tag, mutate] of [
+                ["bitsPerPixel 0", (b) => { b[3] = 0; }],
+                ["bitsPerPixel 24", (b) => { b[3] = 24; }],
+                ["bitsPerPixel 255", (b) => { b[3] = 255; }],
+                ["header planes 0", (b) => { b[65] = 0; }],
+                ["header planes 1", (b) => { b[65] = 1; }],
+                ["header planes 33", (b) => { b[65] = 33; }],
+                ["header planes 255", (b) => { b[65] = 255; }],
+                ["header version 0", (b) => { b[1] = 0; }],
+                ["header version 1", (b) => { b[1] = 1; }],
+                ["header version 4", (b) => { b[1] = 4; }],
+                ["nonzero header palette, DPI, reserved, PaletteInfo, screen dims and filler", (b) => {
+                    for (let i = 16; i < 64; i++) b[i] = (i * 7 + 3) & 0xff;
+                    b.writeUInt16LE(0, 12); b.writeUInt16LE(0xffff, 14);
+                    b[64] = 0xa5;
+                    b.writeUInt16LE(0, 68);
+                    b.writeUInt16LE(1, 70); b.writeUInt16LE(4096, 72);
+                    for (let i = 74; i < 128; i++) b[i] = 0x5a;
+                }]
+            ]) {
+                const copy = Buffer.from(a);
+                mutate(copy);
+                const got = await runOpFile("OpenPuff Extract", copy, pcxArgs(version));
+                bytes(`OpenPuff ${version} PCX accepted/ignored ${tag} still decodes`, got.bytes, aPayload);
+                check(`OpenPuff ${version} PCX accepted/ignored ${tag} stored file name`,
+                    got.name === "openpuff-pcx-note.txt", `got ${got.name}`);
+            }
+            const eofTrail = Buffer.concat([Buffer.from([0x0c]), Buffer.alloc(768, 0x77), Buffer.from([1, 2, 3, 4])]);
+            for (const [tag, carrier, payload] of [["RLE", a, aPayload], ["uncompressed", uncompressed, shapePayload]]) {
+                for (const [suffix, bytesToAdd] of [
+                    ["EOF palette plus trailing bytes", eofTrail],
+                    ["short 0x0C trailing bytes", Buffer.from([0x0c, 0x11, 0x22])],
+                    ["dangling 0xC1 control byte", Buffer.from([0xc1])]
+                ]) {
+                    const got = await runOpFile("OpenPuff Extract", Buffer.concat([carrier, bytesToAdd]), pcxArgs(version));
+                    bytes(`OpenPuff ${version} PCX ${tag} ${suffix} accepted and ignored`, got.bytes, payload);
+                }
+            }
+
+            const damaged = Buffer.from(uncompressed);
+            let flipped = 0;
+            for (let y = 0; y < 256 && flipped < 500; y++) {
+                for (let x = 0; x < 256 && flipped < 500; x++) {
+                    for (let ch = 0; ch < 3 && flipped < 500; ch++) {
+                        const idx = 128 + y * 3 * 256 + ch * 256 + x;
+                        const v = damaged[idx];
+                        if (v >= 8 && v <= 247) {
+                            damaged[idx] = v ^ 1;
+                            flipped++;
+                        }
+                    }
+                }
+            }
+            check(`OpenPuff ${version} PCX damaged-carrier test flips selected LSBs`, flipped === 500, String(flipped));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PCX carrier with flipped selected bits`,
+                () => runOpFile("OpenPuff Extract", damaged, pcxArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PCX carrier with flipped selected bits in Auto`,
+                () => runOpFile("OpenPuff Extract", damaged, pcxArgs("Auto")), "generic");
+        }
+
+        for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+            const a = readFixture(`openpuff-${prefix}-pcx-a.pcx`);
+            const aPayload = readFixture(`openpuff-${prefix}-pcx-a.payload.txt`);
+            for (const ext of ["pcx", "PCX", "wav", "aiff", "mp3", "png", "jpg", "zip", "bin", "dat"]) {
+                const zip = makeOpenPuffZip([{name: `renamed.${ext}`, data: a}]);
+                const got = await runOpFile("OpenPuff Extract", zip, pcxArgs(version));
+                bytes(`OpenPuff ${version} PCX content named renamed.${ext} decodes by content`, got.bytes, aPayload);
+                check(`OpenPuff ${version} PCX content named renamed.${ext} stored file name`,
+                    got.name === "openpuff-pcx-note.txt", `got ${got.name}`);
+            }
+        }
+        for (const tag of ["openpuff-401-a-rgba", "openpuff-401-jpeg-a", "openpuff-401-bmp-a", "openpuff-401-mpg-a", "openpuff-401-au-a", "openpuff-401-aiff-a"]) {
+            const fixture = fixtures.find(f => f.id === tag);
+            if (!fixture) {
+                report(`OpenPuff ${tag} content named .pcx stays on its own path`, "missing fixture");
+                continue;
+            }
+            const carrier = readFixture(fixture.carrier);
+            const payload = readFixture(fixture.payload);
+            const zip = makeOpenPuffZip([{name: `looks-like-${fixture.id}.pcx`, data: carrier}]);
+            const got = await runOpFile("OpenPuff Extract", zip, fixture.values);
+            bytes(`OpenPuff ${fixture.id} content named .pcx stays on its own path`, got.bytes, payload);
+            check(`OpenPuff ${fixture.id} content named .pcx stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+        }
+
+        const plainPcx = makePlainUncompressedPcx(64, 64);
+        for (const selected of ["4.01", "4.00", "Auto"]) {
+            await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid PCX carrier (${selected})`,
+                () => runOpFile("OpenPuff Extract", plainPcx, pcxArgs(selected)), "generic");
+        }
+        const pcx32 = makePlainUncompressedPcx(32, 32);
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a 4.01-admissible 32x32 plain PCX (Auto)",
+            () => runOpFile("OpenPuff Extract", pcx32, pcxArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff reaches the generic error for a 4.01-admissible 32x32 plain PCX (4.01)",
+            () => runOpFile("OpenPuff Extract", pcx32, pcxArgs("4.01")), "generic");
+        await expectOpenPuffThrow("OpenPuff rejects a 4.00 zero-Minimum-capacity 32x32 plain PCX specifically (4.00)",
+            () => runOpFile("OpenPuff Extract", pcx32, pcxArgs("4.00")), "specific", "capacity at Minimum");
+        const pcx16 = makePlainUncompressedPcx(16, 16);
+        for (const selected of ["4.01", "4.00", "Auto"]) {
+            await expectOpenPuffThrow(`OpenPuff rejects a zero-Minimum-capacity 16x16 PCX specifically (${selected})`,
+                () => runOpFile("OpenPuff Extract", pcx16, pcxArgs(selected)), "specific", "capacity at Minimum");
+        }
+
+        await expectOpenPuffThrow("OpenPuff routes a 1-byte 0x0A input to the PCX parser",
+            () => runOpFile("OpenPuff Extract", Buffer.from([0x0a]), pcxArgs("4.01")), "specific", "Carrier 1: PCX");
+        await expectOpenPuffThrow("OpenPuff routes a 4-byte 0x0A input to the PCX parser",
+            () => runOpFile("OpenPuff Extract", Buffer.from([0x0a, 5, 1, 8]), pcxArgs("4.01")), "specific", "truncated 128-byte PCX header");
+        const wrongManufacturer = makePcxHeader();
+        wrongManufacturer[0] = 0x0b;
+        await expectOpenPuffThrow("OpenPuff rejects a wrong PCX manufacturer as an invalid carrier",
+            () => runOpFile("OpenPuff Extract", wrongManufacturer, pcxArgs("4.01")), "specific", pcxInvalid);
+        for (const [tag, bytesInput, fragment] of [
+            ["header-only RLE carrier", makePcxHeader({encoding: 1}), "truncated RLE data"],
+            ["truncated uncompressed pixel data", Buffer.concat([makePcxHeader({encoding: 0}), Buffer.alloc(5, 0x20)]), "truncated uncompressed pixel data"],
+            ["RLE count 0", Buffer.concat([makePcxHeader({encoding: 1}), Buffer.from([0xc0, 0x44])]), "invalid RLE count 0"],
+            ["RLE run missing value", Buffer.concat([makePcxHeader({encoding: 1}), Buffer.from([0xc2])]), "truncated RLE run value"],
+            ["RLE run overshooting the image row", Buffer.concat([makePcxHeader({width: 2, encoding: 1}), Buffer.from([0xc7, 0x44])]), "overshoots the 6-byte image row"],
+            ["RLE run crossing an image-row boundary", Buffer.concat([makePcxHeader({width: 2, height: 1, encoding: 1}), Buffer.from([0x20, 0x20, 0x20, 0x20, 0xc6, 0x20])]), "overshoots the 6-byte image row"],
+            ["unsupported encoding 2", makePcxHeader({encoding: 2}), "unsupported encoding"],
+            ["unsupported encoding 255", makePcxHeader({encoding: 255}), "unsupported encoding"],
+            ["unsupported version 6", makePcxHeader({version: 6}), "unsupported version"],
+            ["unsupported version 255", makePcxHeader({version: 255}), "unsupported version"],
+            ["zero width", makePcxHeader({xMin: 10, xMax: 9, width: 0}), "width must be > 0"],
+            ["zero height", makePcxHeader({yMin: 10, yMax: 9, height: 0}), "height must be > 0"],
+            ["BytesPerLine mismatch", makePcxHeader({width: 2, bpl: 4}), "BytesPerLine"],
+            ["width 65536 overflow with wrapped BytesPerLine 0", makePcxHeader({xMin: 0, xMax: 65535, bpl: 0}), "BytesPerLine"],
+            ["over-limit 4096x65535 decoded dimensions", makePcxHeader({width: 4096, height: 65535, bpl: 4096, encoding: 0}), "exceeds limit"],
+            ["synthetic tiny valid PCX with zero Minimum capacity", Buffer.concat([makePcxHeader({width: 2, height: 1, bpl: 2, encoding: 0}), Buffer.alloc(6, 0x20)]), "capacity at Minimum"]
+        ]) {
+            for (const selected of ["4.01", "4.00", "Auto"]) {
+                await expectOpenPuffThrow(`OpenPuff rejects synthetic PCX ${tag} specifically (${selected})`,
+                    () => runOpFile("OpenPuff Extract", bytesInput, pcxArgs(selected)), "specific", fragment);
+            }
+        }
+        const rowEnc = Buffer.from([0xff, 0x20, 0xff, 0x20, 0xc2, 0x20, 0xff, 0x22, 0xc1, 0x22]);
+        const crossOk = Buffer.concat([makePcxHeader({width: 64, height: 64, bpl: 64, encoding: 1}), ...Array.from({length: 64}, () => rowEnc)]);
+        await expectOpenPuffThrow("OpenPuff accepts synthetic RLE runs crossing plane rows inside an image row (Auto)",
+            () => runOpFile("OpenPuff Extract", crossOk, pcxArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff accepts synthetic RLE runs crossing plane rows inside an image row (4.00)",
+            () => runOpFile("OpenPuff Extract", crossOk, pcxArgs("4.00")), "generic");
+
+        for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+            const a = readFixture(`openpuff-${prefix}-pcx-a.pcx`);
+            const aPayload = readFixture(`openpuff-${prefix}-pcx-a.payload.txt`);
+            const chain1 = readFixture(`openpuff-${prefix}-pcx-chain-1.pcx`);
+            const chain2 = readFixture(`openpuff-${prefix}-pcx-chain-2.pcx`);
+            const chainPayload = readFixture(`openpuff-${prefix}-pcx-chain.payload.txt`);
+            for (const selected of [version, "Auto"]) {
+                const rowZip = makeOpenPuffZip([
+                    {name: "note.txt", data: Buffer.from("ignore me")},
+                    {name: "dir/", data: Buffer.alloc(0)},
+                    {name: `openpuff-${prefix}-pcx-chain-2.pcx`, data: chain2}
+                ]);
+                const cfop = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, rowZip]), pcxArgs(selected));
+                bytes(`OpenPuff CFOP row-1 PCX and row-2 ZIP expands in place (${version}, ${selected})`, cfop.bytes, chainPayload);
+                check(`OpenPuff CFOP PCX row-2 ZIP stored file name (${version}, ${selected})`,
+                    cfop.name === "openpuff-pcx-chain.txt", `got ${cfop.name}`);
+            }
+            const orderZip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore")},
+                {name: "folder/", data: Buffer.alloc(0)},
+                {name: "first.bin", data: chain1},
+                {name: "second.bin", data: chain2}
+            ]);
+            const orderGot = await runOpFile("OpenPuff Extract", orderZip, pcxArgs(version));
+            bytes(`OpenPuff ZIP expands ${version} PCX chain entries in archive order`, orderGot.bytes, chainPayload);
+            check(`OpenPuff ZIP PCX chain order stored file name (${version})`,
+                orderGot.name === "openpuff-pcx-chain.txt", `got ${orderGot.name}`);
+            const plainZip = makeOpenPuffZip([
+                {name: "notes.txt", data: Buffer.from("ignore me")},
+                {name: "plain.pcx", data: plainPcx},
+                {name: "folder/", data: Buffer.alloc(0)}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff reaches the generic error for a ${version} ZIP with a plain PCX entry`,
+                () => runOpFile("OpenPuff Extract", plainZip, pcxArgs(version)), "generic");
+            const dataZip = makeOpenPuffZip([
+                {name: "notes.txt", data: Buffer.from("ignore me")},
+                {name: "folder/", data: Buffer.alloc(0)},
+                {name: "carrier.dat", data: a}
+            ]);
+            const dataZipGot = await runOpFile("OpenPuff Extract", dataZip, pcxArgs(version));
+            bytes(`OpenPuff ${version} ZIP expands PCX content named .dat and skips junk`, dataZipGot.bytes, aPayload);
+            check(`OpenPuff ${version} ZIP PCX content .dat stored file name`,
+                dataZipGot.name === "openpuff-pcx-note.txt", `got ${dataZipGot.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} PCX carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.pcx", data: a, flags: 1}]), pcxArgs(version)),
+                "specific", "ZIP: The ZIP entry \"secret.pcx\" is encrypted.");
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} PCX carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.pcx", data: a, method: 12}]), pcxArgs(version)),
+                "specific", "ZIP: The ZIP entry \"weird.pcx\" uses unsupported compression method 12.");
+            const seventeen = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.pcx`, data: a}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} PCX carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeen), pcxArgs(version)),
+                "specific", "too many carriers");
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            for (const mixed of [
+                {tag: "PNG/PCX", first: `openpuff-${prefix}-pcx-mixed-png-1.png`, second: `openpuff-${prefix}-pcx-mixed-png-2.pcx`, payload: `openpuff-${prefix}-pcx-mixed-png.payload.txt`},
+                {tag: "PCX/PNG", first: `openpuff-${prefix}-pcx-mixed-pngrev-1.pcx`, second: `openpuff-${prefix}-pcx-mixed-pngrev-2.png`, payload: `openpuff-${prefix}-pcx-mixed-png.payload.txt`},
+                {tag: "BMP/PCX", first: `openpuff-${prefix}-pcx-mixed-bmp-1.bmp`, second: `openpuff-${prefix}-pcx-mixed-bmp-2.pcx`, payload: `openpuff-${prefix}-pcx-mixed-bmp.payload.txt`},
+                {tag: "AIFF/PCX", first: `openpuff-${prefix}-pcx-mixed-aiff-1.aif`, second: `openpuff-${prefix}-pcx-mixed-aiff-2.pcx`, payload: `openpuff-${prefix}-pcx-mixed-aiff.payload.txt`}
+            ]) {
+                const first = readFixture(mixed.first);
+                const second = readFixture(mixed.second);
+                const expected = readFixture(mixed.payload);
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                        pcxArgs(selected, {A: PCX_A}, "Medium", "Data only"));
+                    bytes(`OpenPuff mixed ${mixed.tag} CFOP chain (${version}, ${selected})`, got.bytes, expected);
+                    check(`OpenPuff mixed ${mixed.tag} CFOP chain stored file name (${version}, ${selected})`,
+                        got.name === "openpuff-mixed-pcx.txt", `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${mixed.tag} CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]),
+                        pcxArgs(version, {A: PCX_A}, "Medium", "Data only")), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                        pcxArgs(other, {A: PCX_A}, "Medium", "Data only")), "generic");
+            }
         }
     }
 }

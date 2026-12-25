@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6097,6 +6097,16 @@
         if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
         if (at(0, "GIF8")) return "gif";
         if (at(0, "BM") && bytes[6] === 0 && bytes[7] === 0 && bytes[8] === 0 && bytes[9] === 0) return "bmp";
+        // ZSoft PCX header: manufacturer 0x0A, version 0..5, encoding 0 or 1, positive
+        // inclusive dimensions and even-rounded BytesPerLine matching the width.
+        if (bytes.length >= 128 && bytes[0] === 0x0a) {
+            const u16 = offset => bytes[offset] | (bytes[offset + 1] << 8);
+            const version = bytes[1], encoding = bytes[2];
+            const width = u16(8) - u16(4) + 1;
+            const height = u16(10) - u16(6) + 1;
+            if (version <= 5 && (encoding === 0 || encoding === 1) &&
+                width > 0 && height > 0 && u16(66) === ((width + 1) & ~1)) return "pcx";
+        }
         if (at(0, "II*\0") || at(0, "MM\0*")) return "tiff";
         if (at(0, "P5") || at(0, "P2")) return "pgm";
         if (at(0, "RIFF")) {

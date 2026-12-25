@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6113,6 +6113,20 @@
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
         if (at(0, "FLV")) return "flv";
         if (at(4, "ftyp")) return "mp4";
+        // MPEG-1/2 Program Stream signature: a leading Program Stream block start code,
+        // or a valid pack header after a bounded leading scan (matching OpenPuff's MPG
+        // content recognition). Raw video, transport streams and audio frames do not match.
+        if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1) {
+            const id = bytes[3];
+            if (id === 0xba || id === 0xbb || id === 0xbc || id === 0xbd || id === 0xbe ||
+                (id >= 0xc0 && id <= 0xef) || id === 0xff) return "mpg";
+        }
+        for (let i = 1, limit = Math.min(bytes.length - 5, 128); i <= limit; i++) {
+            if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1 && bytes[i + 3] === 0xba) {
+                const b4 = bytes[i + 4];
+                if ((b4 >>> 6) === 1 || (b4 >>> 4) === 2) return "mpg";
+            }
+        }
         if (at(0, "ID3")) return "mp3";
         if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && ((bytes[1] >>> 1) & 3) !== 0) return "mp3";
         // Match OpenPuff's bounded leading scan for a complete unprotected Layer III frame.

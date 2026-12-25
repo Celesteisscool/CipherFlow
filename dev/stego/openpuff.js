@@ -7,10 +7,11 @@
  * .buffy/work/openpuff-recon/recovered-jpeg.md for the JPEG rule,
  * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule,
  * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule,
- * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule, and
- * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule):
+ * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule,
+ * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule, and
+ * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV and MP3 carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3 and MPG carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -79,6 +80,23 @@
  *     that lie wholly inside one frame or equal one whole unused frame range, skipping
  *     global bits 0..7 and reading ascending MSB-first. S seeds whitening and trailing
  *     S % 13 bits are ignored; both versions use the same parser and bit rule;
+ *   - MPG I/II is recognized by content as an MPEG-1/MPEG-2 Program Stream: a leading
+ *     00 00 01 start code with a recovered Program Stream block id (pack start BA and the
+ *     other accepted block ids; raw MPEG elementary video/audio and transport streams are
+ *     not recognized). The direct bounds-checked walker requires pack blocks (MPEG-1 top
+ *     nibble 0010, 12-byte header; MPEG-2 top bits 01, 14-byte header plus byte13&7 stuffing
+ *     bytes), fixed 18-byte system headers (header length field ignored), packet headers
+ *     with ids BC, BD, BE, C0..EF or FF advanced by 6+declared 16-bit length without an EOF
+ *     fit check (final packets may run past EOF), rejects BF/private_stream_2 and invalid
+ *     ids, and stops at B9 program_end_code ignoring trailing bytes. PES headers, optional
+ *     fields, payloads, PSM/private/padding blocks and end/trailing bytes are never parsed
+ *     or selected. Leading/inter-packet/trailing garbage and bad framing are specific fatal
+ *     MPG errors; a structurally valid plain carrier reaches the generic error. Selected
+ *     bits are in file block order, MSB-first: MPEG-1 pack (6,0),(8,0),(9,7),(11,0);
+ *     MPEG-2 pack (6,2),(8,2),(9,0),(12,1),(12,0),(13,7..3), then every bit (MSB-first) of
+ *     each pack stuffing byte; system header (using the preceding pack format) (6,7),(8,0),
+ *     (10,5) plus byte 11 bits 7..0 (MPEG-1) or bits 6..0 (MPEG-2). Both versions use the
+ *     same parser and bit rule; the existing S % 13 trailing handling applies;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -200,7 +218,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -2105,6 +2123,187 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+    /* ------------------------------------------------------------ MPG I/II carrier decode
+     * Direct bounds-checked MPEG-1/MPEG-2 Program Stream parser and streaming
+     * selected-bit walker (recovered-mpg.md). No codec, media or payload copy is
+     * used: packet headers are skipped by their declared 16-bit lengths and the
+     * selected bits are streamed directly from the input view.
+     */
+    var MAX_MPG_BLOCKS = 16 * 1024 * 1024;
+    var MPG_PACK1_POS = [[6, 0], [8, 0], [9, 7], [11, 0]];
+    var MPG_PACK2_POS = [[6, 2], [8, 2], [9, 0], [12, 1], [12, 0], [13, 7], [13, 6], [13, 5], [13, 4], [13, 3]];
+    var MPG_SYS1_POS = [[6, 7], [8, 0], [10, 5], [11, 7], [11, 6], [11, 5], [11, 4], [11, 3], [11, 2], [11, 1], [11, 0]];
+    var MPG_SYS2_POS = [[6, 7], [8, 0], [10, 5], [11, 6], [11, 5], [11, 4], [11, 3], [11, 2], [11, 1], [11, 0]];
+
+    function failMpg(label, detail) {
+        failFatal(label + ": MPG " + detail);
+    }
+
+    // Content recognition: Program Stream block start code. Raw MPEG video (B3),
+    // MPEG transport streams and audio frames do not match this prefix/block set.
+    // A bounded leading scan also finds a valid pack header after leading garbage
+    // or a damaged first start code, so those cases reach the specific MPG parser
+    // error instead of being misread by the bounded MP3 scan.
+    function isMpgInput(bytes) {
+        if (!bytes || bytes.length < 4) return false;
+        // A ZIP header followed by stored MPG bytes is still a ZIP carrier; the ZIP
+        // row expansion path handles its entries separately (as MP3 does).
+        if (CF_STEGO.isZipInput(bytes)) return false;
+        if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1) {
+            var id = bytes[3];
+            if (id === 0xba || id === 0xbb || id === 0xbc || id === 0xbd || id === 0xbe ||
+                (id >= 0xc0 && id <= 0xef) || id === 0xff) return true;
+        }
+        var limit = Math.min(bytes.length - 5, 128);
+        for (var i = 1; i <= limit; i++) {
+            if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1 && bytes[i + 3] === 0xba) {
+                var b4 = bytes[i + 4];
+                if ((b4 >>> 6) === 1 || (b4 >>> 4) === 2) return true;
+            }
+        }
+        return false;
+    }
+
+    // Raw MPEG-1/2 video elementary streams start with a sequence header (00 00 01 B3).
+    // They are not Program Stream carriers; recognize them before the MP3 leading scan
+    // can mistake embedded payload bytes for audio frames and reject them specifically.
+    function isMpegVideoElementaryInput(bytes) {
+        return !!bytes && bytes.length >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0xb3;
+    }
+
+    // One shared bounds-checked walker used by validation/counting and bit streaming.
+    // Calls onPack(offset, format, stuffingLength) and onSystem(offset, format) when
+    // supplied; returns block and selected-bit counts. Packet payloads and internals
+    // are skipped by 6 + declared 16-bit length with no EOF fit check (the final packet
+    // may run past EOF and the walk then succeeds). B9 stops the walk and ignores trailing.
+    function mpgWalk(bytes, label, onPack, onSystem) {
+        var n = bytes.length;
+        if (n === 0) failMpg(label, "file is empty.");
+        var pos = 0;
+        var blocks = 0;
+        var packCount = 0;
+        var systemCount = 0;
+        var selectedCount = 0;
+        var lastFmt = 1; // fallback only for a leading system header; valid streams start with a pack
+        while (pos < n) {
+            if (++blocks > MAX_MPG_BLOCKS) {
+                failMpg(label, "has too many Program Stream blocks (local limit " + MAX_MPG_BLOCKS + ").");
+            }
+            if (pos + 4 > n) {
+                failMpg(label, "truncated start code at offset " + pos + ".");
+            }
+            if (bytes[pos] !== 0 || bytes[pos + 1] !== 0 || bytes[pos + 2] !== 1) {
+                failMpg(label, "missing 00 00 01 start code at offset " + pos + ".");
+            }
+            var id = bytes[pos + 3];
+            if (id === 0xba) {
+                if (pos + 5 > n) failMpg(label, "truncated pack header at offset " + pos + ".");
+                var b4 = bytes[pos + 4];
+                var fmt, headerLen, stuffing = 0;
+                if ((b4 >>> 6) === 1) {
+                    if (pos + 14 > n) {
+                        failMpg(label, "truncated MPEG-2 pack header at offset " + pos + ".");
+                    }
+                    stuffing = bytes[pos + 13] & 7;
+                    if (pos + 14 + stuffing > n) {
+                        failMpg(label, "truncated MPEG-2 pack stuffing at offset " + pos + ".");
+                    }
+                    fmt = 2;
+                    headerLen = 14 + stuffing;
+                    selectedCount += 10 + stuffing * 8;
+                } else if ((b4 >>> 4) === 2) {
+                    if (pos + 12 > n) {
+                        failMpg(label, "truncated MPEG-1 pack header at offset " + pos + ".");
+                    }
+                    fmt = 1;
+                    headerLen = 12;
+                    selectedCount += 4;
+                } else {
+                    failMpg(label, "invalid pack header format bits at offset " + pos + ".");
+                }
+                lastFmt = fmt;
+                packCount++;
+                if (onPack) onPack(pos, fmt, stuffing);
+                pos += headerLen;
+            } else if (id === 0xbb) {
+                if (pos + 18 > n) {
+                    failMpg(label, "truncated system header at offset " + pos + " (need 18 bytes).");
+                }
+                systemCount++;
+                selectedCount += lastFmt === 2 ? 10 : 11;
+                if (onSystem) onSystem(pos, lastFmt === 2 ? 2 : 1);
+                pos += 18;
+            } else if (id === 0xb9) {
+                pos += 4;
+                break;
+            } else if (id === 0xbf) {
+                failMpg(label, "private_stream_2 (0xBF) is not supported at offset " + pos + ".");
+            } else {
+                var allowed = id === 0xbc || id === 0xbd || id === 0xbe ||
+                    (id >= 0xc0 && id <= 0xef) || id === 0xff;
+                if (!allowed) {
+                    failMpg(label, "unsupported stream_id 0x" + (id < 16 ? "0" : "") + id.toString(16) + " at offset " + pos + ".");
+                }
+                if (pos + 6 > n) {
+                    failMpg(label, "truncated packet header at offset " + pos + ".");
+                }
+                var packetLength = (bytes[pos + 4] << 8) | bytes[pos + 5];
+                pos += 6 + packetLength;
+            }
+        }
+        return {packCount: packCount, systemCount: systemCount, selectedCount: selectedCount};
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit: walks
+    // the validated stream from the input view and streams each selected bit MSB-first.
+    function mpgForEachSelectedBit(bytes, label, callback) {
+        var count = 0;
+        function emit(byteIndex, bitIndex) {
+            if (callback) callback((bytes[byteIndex] >>> bitIndex) & 1);
+            count++;
+        }
+        mpgWalk(bytes, label, function (offset, format, stuffing) {
+            var pos = format === 1 ? MPG_PACK1_POS : MPG_PACK2_POS;
+            for (var i = 0; i < pos.length; i++) emit(offset + pos[i][0], pos[i][1]);
+            if (format === 2) {
+                for (var j = 0; j < stuffing; j++) {
+                    var stuffOffset = offset + 14 + j;
+                    for (var bit = 7; bit >= 0; bit--) emit(stuffOffset, bit);
+                }
+            }
+        }, function (offset, format) {
+            var pos = format === 2 ? MPG_SYS2_POS : MPG_SYS1_POS;
+            for (var i = 0; i < pos.length; i++) emit(offset + pos[i][0], pos[i][1]);
+        });
+        return count;
+    }
+
+    function parseMpgCarrier(bytes, label) {
+        if (!bytes || bytes.length === 0) failMpg(label, "file is empty.");
+        if (!isMpgInput(bytes)) failMpg(label, "this input is not an MPEG-1/MPEG-2 Program Stream.");
+        var structure = mpgWalk(bytes, label, null, null);
+        // Recovered Add contract: at least 16 carrier bytes of capacity at Medium.
+        var unwhBits = Math.floor(structure.selectedCount / 13) * 6;
+        var mediumBits = Math.floor(Math.floor(unwhBits / 5) / 128) * 128;
+        if (mediumBits < 128) {
+            failMpg(label, "carrier is too small (" + (mediumBits / 8) + " carrier bytes at Medium; minimum 16).");
+        }
+        return {packCount: structure.packCount, systemCount: structure.systemCount, selectedCount: structure.selectedCount};
+    }
+
+    function makeMpgCarrier(label, bytes) {
+        var structure = parseMpgCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "mpg",
+            packCount: structure.packCount,
+            systemCount: structure.systemCount,
+            forEachSelectedBit: function (callback) {
+                return mpgForEachSelectedBit(bytes, label, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------- whitening, framing, crypto */
     function whiteningTable(selectedCount, eng) {
         var seedText = String(selectedCount);
@@ -2347,6 +2546,11 @@ var CF_OPENPUFF = (function () {
             } else if (isFlvInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "flv"});
+            } else if (isMpgInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "mpg"});
+            } else if (isMpegVideoElementaryInput(bytes)) {
+                failMpg(label, "raw MPEG elementary video streams are not supported.");
             } else if (isMp3Input(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mp3"});
@@ -2370,6 +2574,8 @@ var CF_OPENPUFF = (function () {
                     else if (isAiffFamilyInput(entry.data)) entryKind = "aiff";
                     else if (isBmpInput(entry.data)) entryKind = "bmp";
                     else if (isFlvInput(entry.data)) entryKind = "flv";
+                    else if (isMpgInput(entry.data)) entryKind = "mpg";
+                    else if (isMpegVideoElementaryInput(entry.data)) continue;
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
@@ -2382,10 +2588,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3 or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -2413,6 +2619,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
                     carrier = makeFlvCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "mpg") {
+                    carrier = makeMpgCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "mp3") {
                     carrier = makeMp3Carrier(prepared[i].label, prepared[i].bytes);
                 } else {
@@ -2428,6 +2636,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "mpg") failMpg(prepared[i].label, "malformed or truncated carrier.");
                 failOpenPuff(prepared[i].label + ": malformed or truncated PNG.");
             }
             carrier.selectedCount = countCarrierBits(carrier);

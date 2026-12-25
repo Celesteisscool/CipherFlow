@@ -8,10 +8,11 @@
  * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule,
  * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule,
  * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule,
- * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule, and
- * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule):
+ * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
+ * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule, and
+ * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3 and MPG carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG and Next/Sun carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -41,6 +42,19 @@
  *     big-endian interleaved file order, share the WAV predicate
  *     popcount(((s & 0x7fff) >>> 3)) in 1..10 and read s & 1; both versions use the
  *     same parser and bit rule;
+ *   - Next/Sun (Sun/NeXT AU) is recognized by content as a 4-byte case-insensitive
+ *     ".snd" magic (never by filename extension; .au/.snd are picker hints only).
+ *     A direct bounds-checked big-endian parser reads u32BE dataOffset (>= 24 and
+ *     < fileSize, may be odd), u32BE dataSize (nonzero, even, or 0xffffffff with even
+ *     remainder, non-overflowing and <= fileSize), and u32BE encoding 3 (16-bit linear
+ *     PCM). sampleRate and channels are read for reporting only (never validated or
+ *     used, so there is no unsupported-channels error); annotation bytes before
+ *     dataOffset and trailing bytes after the effective data are accepted/ignored.
+ *     Walk big-endian signed 16-bit interleaved samples in file order (no channel
+ *     split), share the WAV predicate popcount(((s & 0x7fff) >>> 3)) in 1..10 and read
+ *     s & 1; both versions use the same parser and bit rule. Structural faults are
+ *     specific fatal Next/Sun errors; a valid plain carrier reaches the generic error.
+ *     The trailing S % 13 selected bits are ignored;
  *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
  *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
  *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
@@ -218,7 +232,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1548,6 +1562,132 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+    /* --------------------------------------------------------- Next/Sun carrier decode
+     * Direct big-endian Sun/NeXT AU parser and streaming selected-bit walker
+     * (recovered-au.md). No library, audio decoder or selected-bit array: one shared
+     * predicate/walker streams selected bits directly from the input view.
+     */
+    function failAu(label, detail) {
+        failFatal(label + ": Next/Sun " + detail);
+    }
+
+    function asciiLower(c) {
+        return c >= 0x41 && c <= 0x5a ? c + 0x20 : c;
+    }
+
+    // Content recognition: 4-byte case-insensitive ".snd" magic only. Extensions
+    // (.au/.snd) are picker hints and are never used. Any .snd-prefixed input routes
+    // to the Next/Sun parser so malformed/truncated carriers fail as specific
+    // structural errors rather than the generic invalid-carrier message.
+    function isAuInput(bytes) {
+        return !!bytes && bytes.length >= 4 && bytes[0] === 0x2e &&
+            asciiLower(bytes[1]) === 0x73 && asciiLower(bytes[2]) === 0x6e &&
+            asciiLower(bytes[3]) === 0x64;
+    }
+
+    function parseAuCarrier(bytes, label) {
+        if (!bytes || bytes.length < 4) {
+            failAu(label, "truncated header (" + (bytes ? bytes.length : 0) + " bytes, need 4-byte .snd magic).");
+        }
+        if (!isAuInput(bytes)) {
+            failAu(label, "missing .snd magic at offset 0.");
+        }
+        if (bytes.length < 8) failAu(label, "truncated dataOffset word at offset 4.");
+        var dataOffset = readBE32(bytes, 4);
+        if (dataOffset < 24) {
+            failAu(label, "dataOffset " + dataOffset + " is below the 24-byte header size.");
+        }
+        if (dataOffset >= bytes.length) {
+            failAu(label, "dataOffset " + dataOffset + " must be less than file length " + bytes.length + ".");
+        }
+        if (bytes.length < 12) failAu(label, "truncated dataSize word at offset 8.");
+        var declaredDataSize = readBE32(bytes, 8);
+        if (declaredDataSize === 0) failAu(label, "dataSize is 0.");
+        if (bytes.length < 16) failAu(label, "truncated encoding word at offset 12.");
+        var encoding = readBE32(bytes, 12);
+        if (encoding !== 3) {
+            failAu(label, "unsupported encoding " + encoding + " (only 3 = 16-bit linear PCM is accepted).");
+        }
+        var dataSize;
+        if (declaredDataSize === 0xffffffff) {
+            dataSize = bytes.length - dataOffset;
+            if (dataSize & 1) {
+                failAu(label, "unknown dataSize 0xffffffff leaves an odd byte count " + dataSize + " after dataOffset.");
+            }
+        } else {
+            if (declaredDataSize & 1) failAu(label, "dataSize " + declaredDataSize + " is odd.");
+            var declaredEnd = dataOffset + declaredDataSize;
+            if (!Number.isSafeInteger(declaredEnd) || declaredEnd < dataOffset ||
+                declaredEnd > 0xffffffff || declaredEnd > bytes.length) {
+                failAu(label, "dataOffset " + dataOffset + " + dataSize " + declaredDataSize +
+                    " exceeds file length " + bytes.length + ".");
+            }
+            dataSize = declaredDataSize;
+        }
+        // The vendor parser skips bytes 16..dataOffset-1 completely: sampleRate and
+        // channels are never validated or used and annotation bytes are ignored.
+        // Trailing bytes after dataOffset+dataSize are ignored as well. Because
+        // dataOffset >= 24 and dataOffset < bytes.length, bytes 16..23 always exist.
+        var sampleRate = readBE32(bytes, 16);
+        var channels = readBE32(bytes, 20);
+        var dataEnd = dataOffset + dataSize;
+        return {
+            dataOffset: dataOffset,
+            declaredDataSize: declaredDataSize,
+            dataSize: dataSize,
+            dataSizeUnknown: declaredDataSize === 0xffffffff,
+            encoding: encoding,
+            sampleRate: sampleRate,
+            channels: channels,
+            annotationBytes: dataOffset - 24,
+            dataStart: dataOffset,
+            dataEnd: dataEnd,
+            trailingBytes: bytes.length - dataEnd,
+            sampleCount: dataSize / 2
+        };
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit. Samples
+    // are big-endian signed 16-bit in file order with no channel split:
+    // v = (s & 0x7fff) >>> 3; select s & 1 when popcount(v) is 1..10 (same as WAV/AIFF).
+    function auForEachSelectedBit(bytes, structure, callback) {
+        var count = 0;
+        var end = structure.dataStart + structure.dataSize;
+        for (var at = structure.dataStart; at < end; at += 2) {
+            var sample = (bytes[at] << 8) | bytes[at + 1];
+            var v = (sample & 0x7fff) >>> 3;
+            var ones = 0;
+            var x = v;
+            while (x) { x &= x - 1; ones++; }
+            if (ones >= 1 && ones <= 10) {
+                if (callback) callback(sample & 1);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    function makeAuCarrier(label, bytes) {
+        var structure = parseAuCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "au",
+            dataOffset: structure.dataOffset,
+            declaredDataSize: structure.declaredDataSize,
+            dataSize: structure.dataSize,
+            dataSizeUnknown: structure.dataSizeUnknown,
+            encoding: structure.encoding,
+            sampleRate: structure.sampleRate,
+            channels: structure.channels,
+            annotationBytes: structure.annotationBytes,
+            trailingBytes: structure.trailingBytes,
+            sampleCount: structure.sampleCount,
+            forEachSelectedBit: function (callback) {
+                return auForEachSelectedBit(bytes, structure, callback);
+            }
+        };
+    }
+
     /* ------------------------------------------------------------ FLV carrier decode
      * Direct bounds-checked FLV container parser and streaming selected-bit walker
      * (recovered-flv.md). No media/video decoder and no selected-bit array: selected
@@ -2554,6 +2694,9 @@ var CF_OPENPUFF = (function () {
             } else if (isMp3Input(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mp3"});
+            } else if (isAuInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "au"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -2577,6 +2720,7 @@ var CF_OPENPUFF = (function () {
                     else if (isMpgInput(entry.data)) entryKind = "mpg";
                     else if (isMpegVideoElementaryInput(entry.data)) continue;
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
+                    else if (isAuInput(entry.data)) entryKind = "au";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -2588,10 +2732,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -2615,6 +2759,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeJpegCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "aiff") {
                     carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "au") {
+                    carrier = makeAuCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
@@ -2633,6 +2779,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "3gpp") failFatal(prepared[i].label + ": malformed or truncated 3GPP.");
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");

@@ -29,10 +29,10 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV and ZIP carriers (A-only,
- * password-triple, chain, decoy, JPEG/MP4/3GPP/AIFF/Bitmap/FLV structural failures,
- * ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP, PNG/3GPP and
- * PNG/BMP+FLV chains).
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG and Next/Sun
+ * carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
+ * failures, ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP,
+ * PNG/3GPP, PNG/BMP+FLV, MPG and Next/Sun chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -40,11 +40,12 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all one hundred forty-eight committed OpenPuff 4.01/4.00 vendor fixtures
+ * The `OpenPuff` block runs all one hundred eighty committed OpenPuff 4.01/4.00 vendor fixtures
  * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
- * FLV, twenty-eight MP3 and thirty-six MPG), including Auto/explicit version, passwords,
- * bit levels, chain order, decoys, JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MPG structural failures,
- * ZIP/CFOP envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
+ * FLV, twenty-eight MP3, thirty-six MPG and thirty-two Next/Sun (twelve core and twenty
+ * accepted shapes)), including Auto/explicit version, passwords, bit levels, chain order,
+ * decoys, PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun structural failures, ZIP/CFOP
+ * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
  * SKEIN512 determinism and password/length rejection.
@@ -1224,7 +1225,81 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return {bytes: out, flipped};
     }
 
-    check("OpenPuff has one hundred forty-eight vendor fixtures", fixtures.length === 148, JSON.stringify(fixtures.map(f => f.id)));
+    // Minimal synthetic Next/Sun (Sun/NeXT AU/SND) writer for plain-carrier,
+    // ignored-header and malformed-shape tests. Tests mutate or slice the
+    // returned bytes; no extra cover files are committed.
+    function makeOpenPuffAu(opts = {}) {
+        const magic = opts.magic == null ? ".snd" : opts.magic;
+        const annotation = opts.annotation ? Buffer.from(opts.annotation) : Buffer.alloc(0);
+        const data = opts.data ? Buffer.from(opts.data) : Buffer.from([0x11, 0x22, 0x33, 0x44]);
+        const dataOffset = opts.dataOffset == null ? 24 + annotation.length : opts.dataOffset;
+        const dataSize = opts.dataSize == null ? data.length : opts.dataSize;
+        const encoding = opts.encoding == null ? 3 : opts.encoding;
+        const sampleRate = opts.sampleRate == null ? 8000 : opts.sampleRate;
+        const channels = opts.channels == null ? 1 : opts.channels;
+        const trailing = opts.trailing ? Buffer.from(opts.trailing) : Buffer.alloc(0);
+        const out = Buffer.alloc(24 + annotation.length + data.length + trailing.length);
+        out.write(magic, 0, 4, "latin1");
+        out.writeUInt32BE(dataOffset >>> 0, 4);
+        out.writeUInt32BE(dataSize >>> 0, 8);
+        out.writeUInt32BE(encoding >>> 0, 12);
+        out.writeUInt32BE(sampleRate >>> 0, 16);
+        out.writeUInt32BE(channels >>> 0, 20);
+        annotation.copy(out, 24);
+        data.copy(out, 24 + annotation.length);
+        trailing.copy(out, 24 + annotation.length + data.length);
+        return out;
+    }
+
+    // Step 2 predicate walker: selected Next/Sun bit is the sample LSB when
+    // popcount((s & 0x7fff) >>> 3) is 1..10; samples are big-endian in file order.
+    function openPuffAuSelectedPositions(buf) {
+        const out = [];
+        if (!buf || buf.length < 24) return out;
+        const dataOffset = buf.readUInt32BE(4);
+        const sizeWord = buf.readUInt32BE(8);
+        if (dataOffset < 24 || dataOffset >= buf.length) return out;
+        const end = sizeWord === 0xffffffff ? buf.length : Math.min(buf.length, dataOffset + sizeWord);
+        for (let at = dataOffset; at + 1 < end; at += 2) {
+            const sample = (buf[at] << 8) | buf[at + 1];
+            let x = (sample & 0x7fff) >>> 3;
+            let ones = 0;
+            while (x) { x &= x - 1; ones++; }
+            if (ones >= 1 && ones <= 10) out.push(at + 1);
+        }
+        return out;
+    }
+
+    function flipOpenPuffAuSelectedBits(buf, start = 100, count = 512) {
+        const positions = openPuffAuSelectedPositions(buf);
+        const out = Buffer.from(buf);
+        let flipped = 0;
+        for (let i = start; i < positions.length && flipped < count; i++) {
+            out[positions[i]] ^= 1;
+            flipped++;
+        }
+        return {bytes: out, flipped, selected: positions.length};
+    }
+
+    function mutateOpenPuffZipDeclaredSize(zip, size) {
+        const out = Buffer.from(zip);
+        const eocd = out.length - 22;
+        if (eocd < 0 || out.readUInt32LE(eocd) !== 0x06054b50) throw new Error("test ZIP has no EOCD");
+        const central = out.readUInt32LE(eocd + 16);
+        if (central + 46 > out.length || out.readUInt32LE(central) !== 0x02014b50) {
+            throw new Error("test ZIP has no central directory entry");
+        }
+        out.writeUInt32LE(size >>> 0, central + 20);
+        out.writeUInt32LE(size >>> 0, central + 24);
+        return out;
+    }
+
+    check("OpenPuff has one hundred eighty vendor fixtures", fixtures.length === 180, JSON.stringify(fixtures.map(f => f.id)));
+    const auFixtures = fixtures.filter(f => f.id.includes("-au-"));
+    check("OpenPuff has thirty-two Next/Sun fixtures (twelve core and twenty accepted shapes)",
+        auFixtures.length === 32 && auFixtures.filter(f => f.shape).length === 20 &&
+        auFixtures.filter(f => f.shape && typeof f.shapeDescription === "string" && f.shapeDescription.length > 0).length === 20,
+        `${auFixtures.length} Next/Sun fixtures, ${auFixtures.filter(f => f.shape).length} shapes`);
     for (const fixture of fixtures) {
         try {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
@@ -1443,6 +1518,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names MPG entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no MPG entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names Next/Sun entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no Next/Sun entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1450,7 +1528,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -1995,7 +2073,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2156,10 +2234,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2167,7 +2245,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2411,10 +2489,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -2923,7 +3001,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3379,7 +3457,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
             () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
         const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
-        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP file.";
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file.";
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
             () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
@@ -3783,7 +3861,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["PES length lands inside file on non-block", Buffer.concat([mpgPack2, Buffer.from([0x00, 0x00, 0x01, 0xe0, 0, 1, 0xaa, 0xbb])]), "Carrier 1: MPG"],
             ["small VOB-like PS has too little Medium capacity", mpgPack2, "Carrier 1: MPG carrier is too small"],
             ["raw MPEG video elementary stream", Buffer.from([0x00, 0x00, 0x01, 0xb3, 1, 2, 3, 4]), "Carrier 1: MPG raw MPEG elementary video streams are not supported."],
-            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG or ZIP file"]
+            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun or ZIP file"]
         ];
         for (const [tag, carrier, fragment] of mpgStructuralCases) {
             await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported MPG (${tag}) as a specific error`,
@@ -3965,6 +4043,327 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                 await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
                     () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), mpgAValues(other)), "generic");
             }
+        }
+    }
+
+    // Next/Sun (Sun/NeXT AU/SND) vendor fixtures, negatives, structural failures,
+    // content recognition and ZIP/CFOP handling.
+    const AU_A = "OpenPuff-Aiff-Alpha-94";
+    const AU_B = "Amber$Falcon-58";
+    const AU_C = "Jasper#Lantern-47";
+    const AU_DEC = "Cobalt!Lantern-84";
+    const AU_FAKE = "Saffron%Harbor-39";
+    const auShapeKinds = [
+        "canonical-24", "annotation", "annotation-odd", "declared-smaller", "unknown-size",
+        "trailing", "channels-zero", "rate-44100", "magic-uppercase", "snd-ext"
+    ];
+    const plainAu = makeOpenPuffAu({
+        data: Buffer.from(Array.from({length: 256}, (_, i) => (i * 73 + 19) & 0xff))
+    });
+    for (const [tag, au] of [
+        ["canonical 24-byte header", makeOpenPuffAu()],
+        ["odd dataOffset with 1-byte annotation", makeOpenPuffAu({annotation: Buffer.from("A")})],
+        ["arbitrary annotation bytes", makeOpenPuffAu({annotation: Buffer.from([0x00, 0xff, 0x20, 0x7e, 0x80])})],
+        ["trailing bytes", makeOpenPuffAu({trailing: Buffer.from("ignored trailing bytes")})],
+        ["declared smaller dataSize", makeOpenPuffAu({data: Buffer.alloc(64, 0x11), dataSize: 62, trailing: Buffer.from([9, 9])})],
+        ["unknown-size even data", makeOpenPuffAu({data: Buffer.alloc(64, 0x11), dataSize: 0xffffffff})],
+        ["sampleRate 0 and channels 0", makeOpenPuffAu({sampleRate: 0, channels: 0})],
+        ["sampleRate 0xffffffff and channels 0xffffffff", makeOpenPuffAu({sampleRate: 0xffffffff, channels: 0xffffffff})],
+        ["uppercase .SND magic", makeOpenPuffAu({magic: ".SND"})],
+        ["mixed-case .sNd magic", makeOpenPuffAu({magic: ".sNd"})]
+    ]) {
+        await expectOpenPuffThrow(`OpenPuff accepts plain Next/Sun shape (${tag}) and reaches the generic error`,
+            () => runOpFile("OpenPuff Extract", au, [AU_A, "", "", "Medium", "Auto", "Auto"]), "generic");
+    }
+
+    const auSyntheticBad = [
+        ["truncated .snd magic only", Buffer.from(".snd", "latin1"), "Carrier 1: Next/Sun truncated dataOffset word at offset 4."],
+        ["truncated 12-byte header", makeOpenPuffAu().subarray(0, 12), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 12."],
+        ["truncated 20-byte header", makeOpenPuffAu().subarray(0, 20), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 20."],
+        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file."],
+        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP file."],
+        ["dataOffset 16", makeOpenPuffAu({dataOffset: 16}), "Carrier 1: Next/Sun dataOffset 16 is below the 24-byte header size."],
+        ["dataOffset 23", makeOpenPuffAu({dataOffset: 23}), "Carrier 1: Next/Sun dataOffset 23 is below the 24-byte header size."],
+        ["dataOffset equals EOF", makeOpenPuffAu({data: Buffer.alloc(0)}), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 24."],
+        ["dataOffset beyond EOF", makeOpenPuffAu({dataOffset: 100}), "Carrier 1: Next/Sun dataOffset 100 must be less than file length 28."],
+        ["dataSize 0", makeOpenPuffAu({dataSize: 0}), "Carrier 1: Next/Sun dataSize is 0."],
+        ["odd dataSize", makeOpenPuffAu({dataSize: 3}), "Carrier 1: Next/Sun dataSize 3 is odd."],
+        ["overflowing dataSize", makeOpenPuffAu({dataOffset: 32, annotation: Buffer.alloc(8), dataSize: 0xfffffffe, data: Buffer.from([0, 0])}), "Carrier 1: Next/Sun dataOffset 32 + dataSize 4294967294 exceeds file length 34."],
+        ["oversized dataSize", makeOpenPuffAu({dataSize: 64000, data: Buffer.alloc(4)}), "Carrier 1: Next/Sun dataOffset 24 + dataSize 64000 exceeds file length 28."],
+        ["truncated data", makeOpenPuffAu({data: Buffer.alloc(64, 0x22)}).subarray(0, 50), "Carrier 1: Next/Sun dataOffset 24 + dataSize 64 exceeds file length 50."],
+        ["unknown-size odd remainder", makeOpenPuffAu({annotation: Buffer.from("A"), data: Buffer.alloc(3, 0x11), dataSize: 0xffffffff}), "Carrier 1: Next/Sun unknown dataSize 0xffffffff leaves an odd byte count 3 after dataOffset."]
+    ];
+    for (const [tag, badAu, fragment] of auSyntheticBad) {
+        await expectOpenPuffThrow(`OpenPuff rejects malformed Next/Sun (${tag}) specifically`,
+            () => runOpFile("OpenPuff Extract", badAu, [AU_A, "", "", "Medium", "Auto", "Auto"]), "specific", fragment);
+    }
+    for (const [tag, enc] of [
+        ["mu-law", 1], ["8-bit linear", 2], ["24-bit linear", 4], ["32-bit linear", 5],
+        ["32-bit float", 6], ["64-bit double", 7], ["ADPCM", 27], ["reserved 0", 0], ["reserved 99", 99]
+    ]) {
+        await expectOpenPuffThrow(`OpenPuff rejects Next/Sun ${tag} encoding ${enc} specifically`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffAu({encoding: enc}), [AU_A, "", "", "Medium", "Auto", "Auto"]),
+            "specific", `Carrier 1: Next/Sun unsupported encoding ${enc} (only 3 = 16-bit linear PCM is accepted).`);
+    }
+    const overLimitAuZip = mutateOpenPuffZipDeclaredSize(
+        makeOpenPuffZip([{name: "huge.au", data: plainAu}]), T.openpuff.MAX_CARRIER_BYTES + 1);
+    await expectOpenPuffThrow("OpenPuff rejects an over-256 MB synthetic Next/Sun ZIP entry before allocation",
+        () => runOpFile("OpenPuff Extract", overLimitAuZip, [AU_A, "", "", "Medium", "Auto", "Auto"]),
+        "specific", "Carrier 1 ZIP: The ZIP entry \"huge.au\" is larger than the 268435456 byte limit.");
+    const overLimitAuCfop = Buffer.from(T.openpuff.packCarriers([plainAu]));
+    overLimitAuCfop.writeUInt32LE(T.openpuff.MAX_CARRIER_BYTES + 1, 12);
+    await expectOpenPuffThrow("OpenPuff rejects an over-256 MB CFOP Next/Sun carrier before allocation",
+        () => runOpFile("OpenPuff Extract", overLimitAuCfop, [AU_A, "", "", "Medium", "Auto", "Auto"]),
+        "specific", "256 MB");
+
+    for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+        const other = version === "4.01" ? "4.00" : "4.01";
+        const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-au-a.au`, fixtureDir));
+        const aPayload = fs.readFileSync(new URL(`openpuff-${prefix}-au-a.payload.txt`, fixtureDir));
+        const bcdCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-au-bcd.au`, fixtureDir));
+        const bcdPayload = fs.readFileSync(new URL(`openpuff-${prefix}-au-bcd.payload.bin`, fixtureDir));
+        const chain1 = fs.readFileSync(new URL(`openpuff-${prefix}-au-chain-1.au`, fixtureDir));
+        const chain2 = fs.readFileSync(new URL(`openpuff-${prefix}-au-chain-2.au`, fixtureDir));
+        const chainPayload = fs.readFileSync(new URL(`openpuff-${prefix}-au-chain.payload.txt`, fixtureDir));
+        const decoy = fs.readFileSync(new URL(`openpuff-${prefix}-au-decoy.au`, fixtureDir));
+        const decoyReal = fs.readFileSync(new URL(`openpuff-${prefix}-au-decoy-real.payload.txt`, fixtureDir));
+        const decoyFake = fs.readFileSync(new URL(`openpuff-${prefix}-au-decoy-fake.payload.txt`, fixtureDir));
+        const multiCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-au-multi.au`, fixtureDir));
+        const multiPayload = fs.readFileSync(new URL(`openpuff-${prefix}-au-multi.payload.txt`, fixtureDir));
+        const shapePayload = fs.readFileSync(new URL(`openpuff-${prefix}-au-shape.payload.txt`, fixtureDir));
+        const valuesA = [AU_A, "", "", "Medium", version, "Auto"];
+        const valuesBcd = [AU_A, AU_B, AU_C, "Maximum", version, "Auto"];
+
+        const autoA = await runOpFile("OpenPuff Extract", aCarrier, [AU_A, "", "", "Medium", "Auto", "Auto"]);
+        bytes(`openpuff-${prefix}-au-a · Auto version`, autoA.bytes, aPayload);
+        check(`openpuff-${prefix}-au-a · Auto stored file name`, autoA.name === "openpuff-au-note.txt", `got ${autoA.name}`);
+        const bcdGot = await runOpFile("OpenPuff Extract", bcdCarrier, valuesBcd);
+        bytes(`openpuff-${prefix}-au-bcd · explicit version`, bcdGot.bytes, bcdPayload);
+        check(`openpuff-${prefix}-au-bcd · explicit stored file name`,
+            bcdGot.name === "openpuff-au-data.bin", `got ${bcdGot.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Next/Sun A carrier with explicit wrong Version ${other}`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [AU_A, "", "", "Medium", other, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Next/Sun BCD carrier with explicit wrong Version ${other}`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [AU_A, AU_B, AU_C, "Maximum", other, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} Next/Sun Maximum carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [AU_A, AU_B, AU_C, "Medium", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} Next/Sun Medium carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [AU_A, "", "", "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} Next/Sun BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [W_A, AU_B, AU_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} Next/Sun BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [AU_A, W_B, AU_C, "Maximum", version, "Auto"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} Next/Sun BCD carrier`,
+            () => runOpFile("OpenPuff Extract", bcdCarrier, [AU_A, AU_B, W_C, "Maximum", version, "Auto"]), "generic");
+
+        const valuesChain = [AU_A, "", "", "Medium", version, "Auto"];
+        const rawChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), valuesChain);
+        bytes(`openpuff-${prefix}-au-chain · raw carrier order (${version})`, rawChain.bytes, chainPayload);
+        check(`openpuff-${prefix}-au-chain · raw stored file name`, rawChain.name === "openpuff-au-chain.txt", `got ${rawChain.name}`);
+        const reversedZip = makeOpenPuffZip([
+            {name: `openpuff-${prefix}-au-chain-2.au`, data: chain2},
+            {name: `openpuff-${prefix}-au-chain-1.au`, data: chain1}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} Next/Sun chain ZIP`,
+            () => runOpFile("OpenPuff Extract", reversedZip, valuesA), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects a single ${version} Next/Sun chain carrier`,
+            () => runOpFile("OpenPuff Extract", chain1, valuesA), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects an extra middle ${version} Next/Sun carrier`,
+            () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, aCarrier, chain2]), valuesA), "generic");
+
+        const realAuto = await runOpFile("OpenPuff Extract", decoy, [AU_DEC, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-au-decoy-data · Auto`, realAuto.bytes, decoyReal);
+        check(`openpuff-${prefix}-au-decoy-data · Auto stored file name`,
+            realAuto.name === "openpuff-au-real.txt", `got ${realAuto.name}`);
+        const realDataOnly = await runOpFile("OpenPuff Extract", decoy, [AU_DEC, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-au-decoy-data · Data only`, realDataOnly.bytes, decoyReal);
+        check(`openpuff-${prefix}-au-decoy-data · Data only stored file name`,
+            realDataOnly.name === "openpuff-au-real.txt", `got ${realDataOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-au-decoy-data · Decoy only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [AU_DEC, "", "", "Medium", version, "Decoy only"]), "generic");
+        const fakeAuto = await runOpFile("OpenPuff Extract", decoy, [AU_FAKE, "", "", "Medium", version, "Auto"]);
+        bytes(`openpuff-${prefix}-au-decoy-fake · Auto`, fakeAuto.bytes, decoyFake);
+        check(`openpuff-${prefix}-au-decoy-fake · Auto stored file name`,
+            fakeAuto.name === "openpuff-au-fake.txt", `got ${fakeAuto.name}`);
+        const fakeDecoyOnly = await runOpFile("OpenPuff Extract", decoy, [AU_FAKE, "", "", "Medium", version, "Decoy only"]);
+        bytes(`openpuff-${prefix}-au-decoy-fake · Decoy only`, fakeDecoyOnly.bytes, decoyFake);
+        check(`openpuff-${prefix}-au-decoy-fake · Decoy only stored file name`,
+            fakeDecoyOnly.name === "openpuff-au-fake.txt", `got ${fakeDecoyOnly.name}`);
+        await expectOpenPuffThrow(`openpuff-${prefix}-au-decoy-fake · Data only fails generic`,
+            () => runOpFile("OpenPuff Extract", decoy, [AU_FAKE, "", "", "Medium", version, "Data only"]), "generic");
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Next/Sun decoy carrier with a wrong password`,
+            () => runOpFile("OpenPuff Extract", decoy, [W_A, "", "", "Medium", version, "Auto"]), "generic");
+
+        const aDataOnly = await runOpFile("OpenPuff Extract", aCarrier, [AU_A, "", "", "Medium", version, "Data only"]);
+        bytes(`openpuff-${prefix}-au-a · Data only`, aDataOnly.bytes, aPayload);
+        check(`openpuff-${prefix}-au-a · Data only stored file name`,
+            aDataOnly.name === "openpuff-au-note.txt", `got ${aDataOnly.name}`);
+        await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} A-only Next/Sun carrier`,
+            () => runOpFile("OpenPuff Extract", aCarrier, [AU_A, "", "", "Medium", version, "Decoy only"]), "generic");
+
+        for (const selected of [version, "Auto"]) {
+            const got = await runOpFile("OpenPuff Extract", multiCarrier, [AU_A, "", "", "Medium", selected, "Auto"]);
+            bytes(`OpenPuff ${version} Next/Sun multi-channel · ${selected} version`, got.bytes, multiPayload);
+            check(`OpenPuff ${version} Next/Sun multi-channel stored file name (${selected})`,
+                got.name === "openpuff-au-multi.txt", `got ${got.name}`);
+        }
+
+        for (const shape of auShapeKinds) {
+            const ext = shape === "snd-ext" ? ".snd" : ".au";
+            const carrier = fs.readFileSync(new URL(`openpuff-${prefix}-au-${shape}${ext}`, fixtureDir));
+            for (const selected of [version, "Auto"]) {
+                const got = await runOpFile("OpenPuff Extract", carrier, [AU_A, "", "", "Medium", selected, "Auto"]);
+                bytes(`OpenPuff Next/Sun shape ${shape} (${version}, ${selected})`, got.bytes, shapePayload);
+                check(`OpenPuff Next/Sun shape ${shape} stored file name (${version}, ${selected})`,
+                    got.name === "openpuff-au-shape.txt", `got ${got.name}`);
+            }
+        }
+
+        const ignoredHeader = Buffer.from(aCarrier);
+        ignoredHeader.writeUInt32BE(0, 16);
+        ignoredHeader.writeUInt32BE(0xffffffff, 20);
+        const ignoredGot = await runOpFile("OpenPuff Extract", ignoredHeader, valuesA);
+        bytes(`OpenPuff ${version} Next/Sun ignores sampleRate=0 and channels=0xffffffff`, ignoredGot.bytes, aPayload);
+        check(`OpenPuff ${version} Next/Sun ignored-rate stored file name`,
+            ignoredGot.name === "openpuff-au-note.txt", `got ${ignoredGot.name}`);
+        const changedAnnotation = Buffer.from(aCarrier);
+        for (let i = 24; i < 32; i++) changedAnnotation[i] = 0xa5;
+        const annotationGot = await runOpFile("OpenPuff Extract", changedAnnotation, valuesA);
+        bytes(`OpenPuff ${version} Next/Sun ignores arbitrary annotation bytes`, annotationGot.bytes, aPayload);
+        check(`OpenPuff ${version} Next/Sun annotation stored file name`,
+            annotationGot.name === "openpuff-au-note.txt", `got ${annotationGot.name}`);
+        const withTrailing = Buffer.concat([aCarrier, Buffer.from("ignored trailing bytes")]);
+        const trailingGot = await runOpFile("OpenPuff Extract", withTrailing, valuesA);
+        bytes(`OpenPuff ${version} Next/Sun ignores trailing bytes`, trailingGot.bytes, aPayload);
+        check(`OpenPuff ${version} Next/Sun trailing stored file name`,
+            trailingGot.name === "openpuff-au-note.txt", `got ${trailingGot.name}`);
+        const oddAnnotation = Buffer.concat([aCarrier.subarray(0, 24), aCarrier.subarray(24, 25), aCarrier.subarray(32)]);
+        oddAnnotation.writeUInt32BE(25, 4);
+        const oddAnnotationGot = await runOpFile("OpenPuff Extract", oddAnnotation, valuesA);
+        bytes(`OpenPuff ${version} Next/Sun accepts an odd dataOffset with annotation`, oddAnnotationGot.bytes, aPayload);
+        check(`OpenPuff ${version} Next/Sun odd-offset stored file name`,
+            oddAnnotationGot.name === "openpuff-au-note.txt", `got ${oddAnnotationGot.name}`);
+        const unknownSize = Buffer.from(aCarrier);
+        unknownSize.writeUInt32BE(0xffffffff, 8);
+        const unknownGot = await runOpFile("OpenPuff Extract", unknownSize, valuesA);
+        bytes(`OpenPuff ${version} Next/Sun accepts unknown-size even data`, unknownGot.bytes, aPayload);
+        check(`OpenPuff ${version} Next/Sun unknown-size stored file name`,
+            unknownGot.name === "openpuff-au-note.txt", `got ${unknownGot.name}`);
+
+        const positions = openPuffAuSelectedPositions(aCarrier);
+        check(`OpenPuff ${version} Next/Sun A selected-bit map has 31911 bits and S%13=9`,
+            positions.length === 31911 && positions.length % 13 === 9, JSON.stringify({length: positions.length}));
+        const damagedAu = flipOpenPuffAuSelectedBits(aCarrier, 100, 512);
+        check(`OpenPuff damaged-carrier test Next/Sun flips 512 selected LSBs (${version})`,
+            damagedAu.flipped === 512, String(damagedAu.flipped));
+        await expectOpenPuffThrow(`OpenPuff rejects the ${version} Next/Sun carrier with flipped selected sample bits`,
+            () => runOpFile("OpenPuff Extract", damagedAu.bytes, valuesA), "generic");
+
+        for (const ext of ["au", "snd", "AU", "SND", "wav", "aiff", "mp3", "png", "jpg", "zip", "bin"]) {
+            const renamedZip = makeOpenPuffZip([{name: `renamed.${ext}`, data: aCarrier}]);
+            const renamedGot = await runOpFile("OpenPuff Extract", renamedZip, valuesA);
+            bytes(`OpenPuff ${version} Next/Sun content renamed .${ext} decodes by content`, renamedGot.bytes, aPayload);
+            check(`OpenPuff ${version} renamed .${ext} Next/Sun entry stored file name`,
+                renamedGot.name === "openpuff-au-note.txt", `got ${renamedGot.name}`);
+        }
+
+        for (const [tag, carrierName, zipName] of [
+            ["PNG", `openpuff-${prefix}-a-rgba.png`, "mismatch.snd"],
+            ["AIFF", `openpuff-${prefix}-aiff-a.aif`, "mismatch.au"],
+            ["MP3", `openpuff-${prefix}-mp3-a.mp3`, "mismatch.snd"],
+            ["MPG", `openpuff-${prefix}-mpg-a.mpg`, "mismatch.au"],
+            ["FLV", `openpuff-${prefix}-flv-a.flv`, "mismatch.snd"],
+            ["MP4", `openpuff-${prefix}-mp4-a.mp4`, "mismatch.au"]
+        ]) {
+            const fixture = fixtures.find(f => f.carrier === carrierName);
+            if (!fixture) {
+                report(`OpenPuff ${version} ${tag} content named ${zipName} stays on its own path`, `missing fixture ${carrierName}`);
+                continue;
+            }
+            const otherCarrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const otherPayload = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            const mismatchZip = makeOpenPuffZip([{name: zipName, data: otherCarrier}]);
+            const mismatchGot = await runOpFile("OpenPuff Extract", mismatchZip, fixture.values);
+            bytes(`OpenPuff ${version} ${tag} content named ${zipName} stays on its own path`,
+                mismatchGot.bytes, otherPayload);
+            check(`OpenPuff ${version} ${tag} content named ${zipName} stored file name`,
+                mismatchGot.name === fixture.storedName, `got ${mismatchGot.name}`);
+        }
+        const wavAsSndZip = makeOpenPuffZip([
+            {name: "notes.txt", data: Buffer.from("hello")},
+            {name: "wav-as.snd", data: plainWav},
+            {name: "folder/", data: Buffer.alloc(0)}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff ${version} ZIP does not classify WAV named .snd as Next/Sun`,
+            () => runOpFile("OpenPuff Extract", wavAsSndZip, valuesA), "specific", "no Next/Sun entries");
+
+        const cfopRowZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-au-chain-2.au`, data: chain2}
+        ]);
+        const cfopChain = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, cfopRowZip]), valuesA);
+        bytes(`OpenPuff CFOP row-1 Next/Sun and row-2 ZIP expands in place (${version})`, cfopChain.bytes, chainPayload);
+        check(`OpenPuff CFOP Next/Sun row-2 ZIP stored file name (${version})`,
+            cfopChain.name === "openpuff-au-chain.txt", `got ${cfopChain.name}`);
+        const entryZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore me")},
+            {name: `openpuff-${prefix}-au-chain-1.au`, data: chain1},
+            {name: "dir/", data: Buffer.alloc(0)},
+            {name: `openpuff-${prefix}-au-chain-2.au`, data: chain2}
+        ]);
+        const entryZipGot = await runOpFile("OpenPuff Extract", entryZip, valuesA);
+        bytes(`OpenPuff ZIP skips non-Next/Sun entries and folders in entry order (${version})`,
+            entryZipGot.bytes, chainPayload);
+        check(`OpenPuff Next/Sun ZIP order stored file name (${version})`,
+            entryZipGot.name === "openpuff-au-chain.txt", `got ${entryZipGot.name}`);
+
+        const plainAuZip = makeOpenPuffZip([
+            {name: "notes.txt", data: Buffer.from("hello")},
+            {name: "cover.au", data: plainAu},
+            {name: "folder/", data: Buffer.alloc(0)}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff reaches the generic error for a ZIP with a plain Next/Sun entry (${version})`,
+            () => runOpFile("OpenPuff Extract", plainAuZip, valuesA), "generic");
+        const malformedAuZip = makeOpenPuffZip([
+            {name: "note.txt", data: Buffer.from("ignore")},
+            {name: "bad.au", data: aCarrier.subarray(0, 100)}
+        ]);
+        await expectOpenPuffThrow(`OpenPuff rejects a malformed ${version} Next/Sun ZIP entry specifically`,
+            () => runOpFile("OpenPuff Extract", malformedAuZip, valuesA), "specific", "ZIP entry \"bad.au\": Next/Sun");
+        await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} Next/Sun carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.au", data: aCarrier, flags: 1}]), valuesA),
+            "specific", "ZIP: The ZIP entry \"secret.au\" is encrypted.");
+        await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} Next/Sun carrier`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.au", data: aCarrier, method: 12}]), valuesA),
+            "specific", "ZIP: The ZIP entry \"weird.au\" uses unsupported compression method 12.");
+        const seventeenAu = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.au`, data: aCarrier}));
+        await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} Next/Sun carriers`,
+            () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenAu), valuesA),
+            "specific", "too many carriers");
+
+        for (const mixed of [
+            {tag: "PNG/Next/Sun", first: `openpuff-${prefix}-au-mixed-png-1.png`, second: `openpuff-${prefix}-au-mixed-png-2.au`, payload: `openpuff-${prefix}-au-mixed-png.payload.txt`},
+            {tag: "Next/Sun/PNG", first: `openpuff-${prefix}-au-mixed-pngrev-1.au`, second: `openpuff-${prefix}-au-mixed-pngrev-2.png`, payload: `openpuff-${prefix}-au-mixed-png.payload.txt`},
+            {tag: "AIFF/Next/Sun", first: `openpuff-${prefix}-au-mixed-aiff-1.aif`, second: `openpuff-${prefix}-au-mixed-aiff-2.au`, payload: `openpuff-${prefix}-au-mixed-aiff.payload.txt`},
+            {tag: "Bitmap/Next/Sun", first: `openpuff-${prefix}-au-mixed-bmp-1.bmp`, second: `openpuff-${prefix}-au-mixed-bmp-2.au`, payload: `openpuff-${prefix}-au-mixed-bmp.payload.txt`}
+        ]) {
+            const first = fs.readFileSync(new URL(mixed.first, fixtureDir));
+            const second = fs.readFileSync(new URL(mixed.second, fixtureDir));
+            const expected = fs.readFileSync(new URL(mixed.payload, fixtureDir));
+            for (const selected of [version, "Auto"]) {
+                const got = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                    [AU_A, "", "", "Medium", selected, "Auto"]);
+                bytes(`OpenPuff mixed ${mixed.tag} CFOP chain (${version}, ${selected})`, got.bytes, expected);
+                check(`OpenPuff mixed ${mixed.tag} CFOP chain stored file name (${version}, ${selected})`,
+                    got.name === "openpuff-mixed-au.txt", `got ${got.name}`);
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${mixed.tag} CFOP chain (${version})`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]),
+                    [AU_A, "", "", "Medium", version, "Auto"]), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
+                    [AU_A, "", "", "Medium", other, "Auto"]), "generic");
         }
     }
 }

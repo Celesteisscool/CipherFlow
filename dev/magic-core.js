@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6107,7 +6107,11 @@
         if (at(0, "FORM") && at(8, "AIFF")) return "aiff";
         if (at(0, "fLaC")) return "flac";
         if (at(0, "MAC ")) return "ape";
-        if (at(0, ".snd")) return "au";
+        // Next/Sun magic is case-insensitive ".snd" at bytes 0..3.
+        if (bytes[0] === 0x2e &&
+            (bytes[1] === 0x73 || bytes[1] === 0x53) &&
+            (bytes[2] === 0x6e || bytes[2] === 0x4e) &&
+            (bytes[3] === 0x64 || bytes[3] === 0x44)) return "au";
         if (at(0, "Creative Voice File")) return "voc";
         if (at(0, "%PDF")) return "pdf";
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";

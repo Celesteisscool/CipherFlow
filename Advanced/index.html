@@ -23,7 +23,7 @@
 <title>CipherFlow — node-based CyberChef</title>
 <meta name="description" content="A node editor for chaining CyberChef's operations with multiple inputs.">
 <meta name="cipherflow-symbols" content="357">
-<meta name="cipherflow-version" content="1.1.0.28">
+<meta name="cipherflow-version" content="1.1.0.29">
 <style>
 /* CipherFlow — single-file node editor for the embedded CyberChef engine */
 :root {
@@ -4949,7 +4949,7 @@ textarea.note-text {
 
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
-            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.28">CipherFlow · v1.1.0.28</span></div>
+            <div class="brand"><span class="brand-mark"></span><span title="CipherFlow version 1.1.0.29">CipherFlow · v1.1.0.29</span></div>
             <a class="btn-secondary sidebar-simple" id="simpleBtn" href="../" title="Open Simple mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.7 4.6L18.5 9l-3.4 3.3.8 4.7-3.9-2.2-3.9 2.2.8-4.7L5.5 9l4.8-1.4z"/></svg>Simple mode</a>
             <div class="sidebar-title-row">
                 <h1 class="sidebar-title">Node list</h1>
@@ -5152,7 +5152,7 @@ textarea.note-text {
                     <li><b>Spectrogram</b> draws audio as a frequency plot. Scroll to zoom time, hold <kbd>Shift</kbd> while scrolling to zoom frequency, drag to move and double-click to fit. <b>Merge channels</b> combines left and right. The output is a PNG.</li>
                     <li><b>Audio Levels</b> reports peak, RMS, DC offset, clipping and silence.</li>
                 </ul>
-                <p>The <b>Steganography</b> group has 37 extractors for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. Pick the extractor that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password and is extraction only, distinct from OutGuess 0.2-0.4. OpenPuff is extraction only for versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG, baseline JPEG, MP4/M4A, 3GPP, 16-bit linear AIFF, Bitmap/BMP, FLV, MP3 and MPG I/II carriers in ordered carrier rows or a ZIP, 8–32 printable-ASCII passwords, seven bit levels, and no signature requirement.</p>
+                <p>The <b>Steganography</b> group has 37 extractors for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. Pick the extractor that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password and is extraction only, distinct from OutGuess 0.2-0.4. OpenPuff is extraction only for versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG, baseline JPEG, MP4/M4A, 3GPP, 16-bit linear AIFF, Bitmap/BMP, FLV, MP3, MPG I/II and Next/Sun carriers in ordered carrier rows or a ZIP, 8–32 printable-ASCII passwords, seven bit levels, and no signature requirement.</p>
                 <p>All of these run in this page. Nothing is uploaded.</p>
             </details>
             <details class="help-section">
@@ -5249,7 +5249,7 @@ textarea.note-text {
             </details>
         </div>
         <div class="settings-foot">
-            <span class="settings-version" title="CipherFlow version 1.1.0.28">CipherFlow v1.1.0.28</span>
+            <span class="settings-version" title="CipherFlow version 1.1.0.29">CipherFlow v1.1.0.29</span>
             <button class="btn-secondary" id="kbReset" type="button">Reset to defaults</button>
             <button class="btn-primary" id="settingsDone" type="button">Done</button>
         </div>
@@ -12277,7 +12277,7 @@ globalThis.CipherFlowMagicIdentifier = {
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -12345,7 +12345,11 @@ globalThis.CipherFlowMagicIdentifier = {
         if (at(0, "FORM") && at(8, "AIFF")) return "aiff";
         if (at(0, "fLaC")) return "flac";
         if (at(0, "MAC ")) return "ape";
-        if (at(0, ".snd")) return "au";
+        // Next/Sun magic is case-insensitive ".snd" at bytes 0..3.
+        if (bytes[0] === 0x2e &&
+            (bytes[1] === 0x73 || bytes[1] === 0x53) &&
+            (bytes[2] === 0x6e || bytes[2] === 0x4e) &&
+            (bytes[3] === 0x64 || bytes[3] === 0x44)) return "au";
         if (at(0, "Creative Voice File")) return "voc";
         if (at(0, "%PDF")) return "pdf";
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
@@ -15779,7 +15783,7 @@ function packOpenPuffCarriers(carriers) {
         if (value instanceof Uint8Array) bytes = value;
         else if (value instanceof ArrayBuffer) bytes = new Uint8Array(value);
         else if (ArrayBuffer.isView(value)) bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-        else throw new Error(`OpenPuff: Carrier ${i + 1} must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP stream.`);
+        else throw new Error(`OpenPuff: Carrier ${i + 1} must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.`);
         if (bytes.length > OPENPUFF_MAX_CARRIER_BYTES) throw new Error(`OpenPuff: Carrier ${i + 1} is larger than 256 MB.`);
         parts.push(bytes);
         total += 4 + bytes.length;
@@ -18147,7 +18151,7 @@ async function readFileToOpInput(node, file) {
 }
 
 // An OpenPuff node replaces the normal input row with ordered carrier rows. Each row
-// has a stable wire port, an optional attached PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/ZIP, a picker and a drag handle.
+// has a stable wire port, an optional attached PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun (AU)/ZIP, a picker and a drag handle.
 function buildOpenPuffNode(node) {
     const rows = openpuffRows(node);
     const wrap = document.createElement("div");
@@ -18158,8 +18162,8 @@ function buildOpenPuffNode(node) {
     rows.forEach((row, index) => list.appendChild(buildOpenPuffRow(node, row, index, rows.length)));
     const hint = document.createElement("div");
     hint.className = "openpuff-hint";
-    hint.title = "PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP · 16 rows max · 256 MB per carrier";
-    hint.textContent = "PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP · 16 rows max · 256 MB per carrier";
+    hint.title = "PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP · 16 rows max · 256 MB per carrier";
+    hint.textContent = "PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP · 16 rows max · 256 MB per carrier";
     const add = document.createElement("button");
     add.type = "button";
     add.className = "join-add openpuff-add";
@@ -18183,17 +18187,17 @@ function buildOpenPuffRow(node, row, index, rowCount) {
     rowEl.dataset.rowId = String(row.id);
     const attachChip = row.fileAttached
         ? `<span class="openpuff-file" title="${esc(row.fileName || "Attached file")}"><span class="openpuff-file-icon">${iconFill("file")}</span><span class="openpuff-file-name">${esc(row.fileName || "Attached file")}</span><span class="bytes">${formatBytes(row.fileSize || 0)}</span></span>`
-        : `<span class="openpuff-file-hint">PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/ZIP</span>`;
+        : `<span class="openpuff-file-hint">PNG/JPG/MP4/3GP/AIF/BMP/FLV/MP3/MPG/AU/ZIP</span>`;
     rowEl.innerHTML = `
         <button type="button" class="openpuff-drag" title="Drag to reorder Carrier ${index + 1}" aria-label="Drag to reorder Carrier ${index + 1}">⋮⋮</button>
         <span class="openpuff-label">Carrier ${index + 1}</span>
-        <span class="port in${edge ? " connected" : ""}" data-port="${esc(port)}" title="${edge ? `Carrier ${index + 1} is wired; the wire overrides the attachment` : `Wire a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP into Carrier ${index + 1}`}"></span>
+        <span class="port in${edge ? " connected" : ""}" data-port="${esc(port)}" title="${edge ? `Carrier ${index + 1} is wired; the wire overrides the attachment` : `Wire a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP into Carrier ${index + 1}`}"></span>
         <span class="openpuff-wire">${edge ? chipHtml(src, edge) : ""}</span>
         <div class="openpuff-attach${edge ? " overridden" : ""}">
             ${attachChip}
             ${edge ? `<span class="openpuff-wire-used" title="The wire into Carrier ${index + 1} overrides the attached file; the attachment stays saved.">wire used</span>` : ""}
-            <button type="button" class="openpuff-pick" title="Choose a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP for Carrier ${index + 1}">${iconFill("folder")}<span>${row.fileAttached ? "Replace" : "Choose"}</span></button>
-            <input type="file" hidden accept=".png,.jpg,.jpe,.jpeg,.jfif,.zip,.mp4,.mpg4,.mpeg4,.m4a,.m4v,.mp4a,.mp4v,image/png,image/jpeg,application/zip,video/mp4,audio/mp4,.3gp,.3gpp,.3g2,.3gp2,video/3gpp,video/3gpp2,audio/3gpp,audio/3gpp2,.aif,.aiff,audio/aiff,audio/x-aiff,audio/x-aif,.bmp,.dib,image/bmp,image/x-ms-bmp,image/x-bmp,.flv,.f4v,.f4p,.f4a,.f4b,video/x-flv,.mp3,audio/mpeg,.mpg,.mpeg,.mpa,.mpv,.mp1,.mpg1,.m1a,.m1v,.mp1a,.mp1v,.mp2,.mpg2,.m2a,.m2v,.mp2a,.mp2v,video/mpeg,video/mpg,video/x-mpeg">
+            <button type="button" class="openpuff-pick" title="Choose a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP for Carrier ${index + 1}">${iconFill("folder")}<span>${row.fileAttached ? "Replace" : "Choose"}</span></button>
+            <input type="file" hidden accept=".png,.jpg,.jpe,.jpeg,.jfif,.zip,.mp4,.mpg4,.mpeg4,.m4a,.m4v,.mp4a,.mp4v,image/png,image/jpeg,application/zip,video/mp4,audio/mp4,.3gp,.3gpp,.3g2,.3gp2,video/3gpp,video/3gpp2,audio/3gpp,audio/3gpp2,.aif,.aiff,audio/aiff,audio/x-aiff,audio/x-aif,.bmp,.dib,image/bmp,image/x-ms-bmp,image/x-bmp,.flv,.f4v,.f4p,.f4a,.f4b,video/x-flv,.mp3,audio/mpeg,.mpg,.mpeg,.mpa,.mpv,.mp1,.mpg1,.m1a,.m1v,.mp1a,.mp1v,.mp2,.mpg2,.m2a,.m2v,.mp2a,.mp2v,video/mpeg,video/mpg,video/x-mpeg,.au,.snd,audio/basic,audio/x-au,audio/x-snd">
         </div>
         ${rowCount > 1 ? `<button type="button" class="openpuff-remove" data-action="openpuff-remove-row" data-node="${node.id}" data-row="${row.id}" title="Remove Carrier ${index + 1}" aria-label="Remove Carrier ${index + 1}">${iconFill("x")}</button>` : ""}
     `;
@@ -18431,6 +18435,20 @@ async function openpuffFileLooksLikeMp3(file) {
     }
 }
 
+async function openpuffFileLooksLikeAu(file) {
+    const type = String(file.type || "").toLowerCase();
+    if (type === "audio/basic" || type === "audio/x-au" || type === "audio/x-snd") return true;
+    if (/\.(?:au|snd)$/i.test(file.name || "")) return true;
+    try {
+        // Next/Sun is recognized by content: a case-insensitive ".snd" magic at offset 0.
+        const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+        return head.length >= 4 &&
+            String.fromCharCode(head[0], head[1], head[2], head[3]).toLowerCase() === ".snd";
+    } catch {
+        return false;
+    }
+}
+
 async function openpuffFileLooksLikeMpg(file) {
     const type = String(file.type || "").toLowerCase();
     if (OPENPUFF_MPG_TYPES.has(type)) return true;
@@ -18500,6 +18518,10 @@ async function readFileToOpenPuffRow(node, rowId, file) {
         }
         if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikeFlv(file)) {
             toast(`OpenPuff: Carrier ${index + 1} FLV is larger than 256 MB.`, "error");
+            return;
+        }
+        if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikeAu(file)) {
+            toast(`OpenPuff: Carrier ${index + 1} Next/Sun is larger than 256 MB.`, "error");
             return;
         }
         if (file.size > OPENPUFF_MAX_CARRIER_BYTES && await openpuffFileLooksLikeMp3(file)) {
@@ -22818,7 +22840,7 @@ async function executeGraph(nodes, edges, opts = {}) {
                                 const src = sourceBytesForPort(incoming, node.id, port, results);
                                 if (src.error) throw new Error("Upstream error: " + src.error);
                                 if (src.bytes == null || isListValue(src.bytes)) {
-                                    throw new Error(`OpenPuff: ${label} must be a single PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG or ZIP stream.`);
+                                    throw new Error(`OpenPuff: ${label} must be a single PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun or ZIP stream.`);
                                 }
                                 carriers.push(src.bytes);
                             } else {

@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6085,10 +6085,96 @@
     // sweep. Ordinary inputs still test them.
     const MAGIC_BIG_INTEGER_OPS = new Set(["To Base58", "From Base58", "To Base62", "From Base62"]);
     const MAGIC_BIG_INTEGER_LIMIT = 8 * 1024;
+    // PDF content recognition, matching OpenPuff's Step 2 rules: ASCII "%PDF-" anywhere, or a
+    // headerless indirect-object header plus endobj/endstream, while strong non-PDF carrier
+    // magics keep their own kinds. Extensions are never used.
+    function magicPdfAsciiUpper(bytes, offset, text) {
+        if (offset < 0 || offset + text.length > bytes.length) return false;
+        for (let i = 0; i < text.length; i++) {
+            let c = bytes[offset + i];
+            if (c >= 0x61 && c <= 0x7a) c -= 32;
+            if (c !== text.charCodeAt(i)) return false;
+        }
+        return true;
+    }
+    function magicPdfContainsAscii(bytes, text) {
+        const n = bytes.length, len = text.length;
+        if (len === 0 || n < len) return false;
+        const first = text.charCodeAt(0);
+        let pos = 0;
+        while (pos <= n - len) {
+            const idx = bytes.indexOf(first, pos);
+            if (idx < 0 || idx > n - len) return false;
+            let match = true;
+            for (let j = 0; j < len; j++) {
+                if (bytes[idx + j] !== text.charCodeAt(j)) { match = false; break; }
+            }
+            if (match) return true;
+            pos = idx + 1;
+        }
+        return false;
+    }
+    function magicPdfWhitespace(c) {
+        return c === 0x00 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x20;
+    }
+    function magicPdfHasHeaderlessObject(bytes) {
+        const n = bytes.length;
+        let pos = 0;
+        while (pos + 3 < n) {
+            const idx = bytes.indexOf(0x6f, pos);
+            if (idx < 0 || idx + 3 >= n) return false;
+            if (bytes[idx + 1] === 0x62 && bytes[idx + 2] === 0x6a) {
+                const after = bytes[idx + 3];
+                if (magicPdfWhitespace(after) || after === 0x3c) {
+                    let q = idx - 1;
+                    if (q >= 0 && magicPdfWhitespace(bytes[q])) {
+                        while (q >= 0 && magicPdfWhitespace(bytes[q])) q--;
+                        const d2end = q;
+                        while (q >= 0 && bytes[q] >= 0x30 && bytes[q] <= 0x39) q--;
+                        const d2start = q + 1;
+                        if (d2start <= d2end && q >= 0 && magicPdfWhitespace(bytes[q])) {
+                            while (q >= 0 && magicPdfWhitespace(bytes[q])) q--;
+                            const d1end = q;
+                            while (q >= 0 && bytes[q] >= 0x30 && bytes[q] <= 0x39) q--;
+                            if (q + 1 <= d1end) return true;
+                        }
+                    }
+                }
+            }
+            pos = idx + 1;
+        }
+        return false;
+    }
+    function magicBytesArePdf(bytes) {
+        const n = bytes.length;
+        if (n === 0) return false;
+        if (n >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+            ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) return false;
+        if (n >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+            bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return false;
+        if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return false;
+        if (n >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return false;
+        if (n >= 4 && magicPdfAsciiUpper(bytes, 0, "FORM")) return false;
+        if (n >= 4 && magicPdfAsciiUpper(bytes, 0, ".SND")) return false;
+        if (n >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return false;
+        if (n >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return false;
+        if (n >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return false;
+        if (n >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) return false;
+        if (n >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return false;
+        if (n >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return false;
+        if (n >= 4 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 &&
+            (bytes[3] === 0xba || bytes[3] === 0xb3)) return false;
+        if (bytes[0] === 0x0a) return false;
+        if (magicPdfContainsAscii(bytes, "%PDF-")) return true;
+        return magicPdfHasHeaderlessObject(bytes) &&
+            (magicPdfContainsAscii(bytes, "endobj") || magicPdfContainsAscii(bytes, "endstream"));
+    }
+
     /* What kind of carrier these bytes open as, by signature. "text" means mostly printable, and
      * "other" is anything Magic cannot name — which is exactly where a raw StegFS volume lands. */
     function magicCarrierKind(bytes) {
-        if (!bytes || bytes.length < 12) return "text";
+        if (!bytes || bytes.length === 0) return "text";
+        if (bytes.length < 12) return magicBytesArePdf(bytes) ? "pdf" : "text";
         const at = (offset, text) => {
             for (let i = 0; i < text.length; i++) if (bytes[offset + i] !== text.charCodeAt(i)) return false;
             return true;
@@ -6123,7 +6209,6 @@
             (bytes[2] === 0x6e || bytes[2] === 0x4e) &&
             (bytes[3] === 0x64 || bytes[3] === 0x44)) return "au";
         if (at(0, "Creative Voice File")) return "voc";
-        if (at(0, "%PDF")) return "pdf";
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
         if (at(0, "FLV")) return "flv";
         if (at(4, "ftyp")) return "mp4";
@@ -6163,6 +6248,7 @@
             const sideLen = version === 3 ? (mode === 3 ? 17 : 32) : (mode === 3 ? 9 : 17);
             if (frameLen >= 4 && 4 + sideLen <= frameLen && i + frameLen <= bytes.length) return "mp3";
         }
+        if (magicBytesArePdf(bytes)) return "pdf";
         // Text can be invisible: zwsp-steg and StegCloak hide a payload in zero-width characters,
         // and Steg in trailing spaces. Decode as UTF-8 and count every printable character, not
         // just ASCII, so those carriers are not mistaken for unknown binary.

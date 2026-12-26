@@ -10,10 +10,11 @@
  * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule,
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
  * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
- * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule, and
- * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule):
+ * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule,
+ * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule, and
+ * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun and PCX carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX and PDF carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -73,6 +74,27 @@
  *     Add requires nonzero capacity at the Minimum bit selection (>= 128 bits = 16 CARRIER
  *     bytes): 4.01 uses floor(unwh/8)&~0x7f, 4.00 subtracts the 2984-bit reservation
  *     first; version-specific/zero-capacity faults are specific fatal PCX errors;
+ *   - PDF is recognized by content only (never by filename extension; .pdf/.PDF are picker
+ *     hints only): any input containing ASCII "%PDF-" anywhere, or a headerless indirect-object
+ *     header plus endobj/endstream, routes to the PDF parser; strong non-PDF carrier magics
+ *     keep the earlier dispatch order and are not reclassified. Header presence and version
+ *     are ignored; leading junk, xref, trailer, startxref, %%EOF, filters, DecodeParms,
+ *     encryption and object contents are not validated for acceptance. The direct
+ *     bounds-checked tokenizer reads file bytes in order; % is a delimiter and comment text is
+ *     tokenized, not skipped (a standalone top-level comment obj opens the object state so the
+ *     next real obj opening is ignored until endobj), while literal strings, hex strings, names
+ *     and stream data are skipped. It selects one EOL byte immediately after top-level keyword
+ *     token obj, keyword token endobj, and keyword token endstream only for the end of a
+ *     validated stream (CR = 1, LF = 0; CRLF is one collapsed slot; space/tab after a
+ *     keyword is not selected). A direct /Length stream skips the declared bytes, allows one
+ *     EOL and requires endstream (bad length, overflow or missing endstream are structural);
+ *     an indirect /Length reference jumps to endstream and does not select that endstream EOL.
+ *     A stream keyword must be followed by LF or CRLF (bare CR is structural); unclosed objects
+ *     and object tokens after the final %%EOF are structural; zero selectable positions are a
+ *     specific PDF too-small error. Add admission uses capacity at Minimum (divisor 8) >= 128
+ *     bits: 4.01 has no reservation, 4.00 reserves 2984 bits first. Both versions use the same
+ *     parser and bit rule; the trailing S % 13 selected bits are ignored. See
+ *     `.buffy/work/openpuff-recon/recovered-pdf.md`;
  *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
  *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
  *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
@@ -250,7 +272,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -1929,6 +1951,472 @@ var CF_OPENPUFF = (function () {
         failPcx(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier).");
     }
 
+    /* -------------------------------------------------------------- PDF carrier decode
+     * Direct bounds-checked PDF syntax tokenizer and streaming selected-bit walker
+     * (recovered-pdf.md). No PDF library, renderer, decompressor, full parsed document
+     * copy or selected-bit array: the tokenizer scans the input view in file byte order
+     * and streams selected EOL bits to the callback. Both versions share the same parser
+     * and bit rule.
+     */
+    var MAX_PDF_OBJECTS = 1000000;
+    var MAX_PDF_STREAMS = 100000;
+    var MAX_PDF_SELECTED_BITS = 64 * 1024 * 1024;
+    var MAX_PDF_TOKENS = 16 * 1024 * 1024;
+    var MAX_PDF_NESTING_DEPTH = 1024;
+    var MAX_PDF_STRING_BYTES = 64 * 1024 * 1024;
+    var MAX_PDF_STREAM_LENGTH = MAX_CARRIER_BYTES;
+
+    function failPdf(label, detail) {
+        failFatal(label + ": PDF " + detail);
+    }
+
+    function isPdfWhitespaceByte(c) {
+        return c === 0x00 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x20;
+    }
+
+    function isPdfDelimiterByte(c) {
+        return c === 0x28 || c === 0x29 || c === 0x3c || c === 0x3e || c === 0x5b || c === 0x5d ||
+            c === 0x7b || c === 0x7d || c === 0x2f || c === 0x25;
+    }
+
+    function pdfByteIsAscii(bytes, offset, text) {
+        if (offset < 0 || offset + text.length > bytes.length) return false;
+        for (var j = 0; j < text.length; j++) {
+            if (bytes[offset + j] !== text.charCodeAt(j)) return false;
+        }
+        return true;
+    }
+
+    function pdfContainsAscii(bytes, text, from) {
+        var n = bytes.length;
+        var len = text.length;
+        var pos = from || 0;
+        if (len === 0 || n < len) return false;
+        var first = text.charCodeAt(0);
+        while (pos <= n - len) {
+            var idx = bytes.indexOf(first, pos);
+            if (idx < 0 || idx > n - len) return false;
+            if (pdfByteIsAscii(bytes, idx, text)) return true;
+            pos = idx + 1;
+        }
+        return false;
+    }
+
+    // Literal keyword match with a token boundary after it (whitespace, delimiter or EOF).
+    function pdfKeywordAt(bytes, offset, text) {
+        if (!pdfByteIsAscii(bytes, offset, text)) return false;
+        var after = offset + text.length;
+        if (after >= bytes.length) return true;
+        var c = bytes[after];
+        return isPdfWhitespaceByte(c) || isPdfDelimiterByte(c);
+    }
+
+    function pdfFindKeywordToken(bytes, text, from) {
+        var n = bytes.length;
+        var len = text.length;
+        var pos = from;
+        if (len === 0 || n < len) return -1;
+        var first = text.charCodeAt(0);
+        while (pos <= n - len) {
+            var idx = bytes.indexOf(first, pos);
+            if (idx < 0 || idx > n - len) return -1;
+            var prevOk = idx === 0 || isPdfWhitespaceByte(bytes[idx - 1]) || isPdfDelimiterByte(bytes[idx - 1]);
+            if (prevOk && pdfKeywordAt(bytes, idx, text)) return idx;
+            pos = idx + 1;
+        }
+        return -1;
+    }
+
+    // All-digit token -> number clamped above MAX_PDF_STREAM_LENGTH; null for any non-digit.
+    function pdfDigitTokenValue(bytes, start, end) {
+        if (end <= start) return null;
+        var value = 0;
+        for (var j = start; j < end; j++) {
+            var c = bytes[j];
+            if (c < 0x30 || c > 0x39) return null;
+            if (value <= MAX_PDF_STREAM_LENGTH) {
+                var d = c - 0x30;
+                if (value > (MAX_PDF_STREAM_LENGTH - d) / 10) value = MAX_PDF_STREAM_LENGTH + 1;
+                else value = value * 10 + d;
+            }
+        }
+        return value;
+    }
+
+    // Headerless fallback for content recognition: /\d+\s+\d+\s+obj(?:\r|\n|\s|<)/ without a
+    // full-file string copy. Strong carrier magics are excluded by isPdfInput.
+    function pdfHasHeaderlessObject(bytes) {
+        var n = bytes.length;
+        var pos = 0;
+        while (pos + 3 < n) {
+            var idx = bytes.indexOf(0x6f, pos);
+            if (idx < 0 || idx + 3 >= n) return false;
+            if (bytes[idx + 1] === 0x62 && bytes[idx + 2] === 0x6a) {
+                var after = bytes[idx + 3];
+                if (isPdfWhitespaceByte(after) || after === 0x3c) {
+                    var q = idx - 1;
+                    if (q >= 0 && isPdfWhitespaceByte(bytes[q])) {
+                        while (q >= 0 && isPdfWhitespaceByte(bytes[q])) q--;
+                        var d2end = q;
+                        while (q >= 0 && bytes[q] >= 0x30 && bytes[q] <= 0x39) q--;
+                        var d2start = q + 1;
+                        if (d2start <= d2end && q >= 0 && isPdfWhitespaceByte(bytes[q])) {
+                            while (q >= 0 && isPdfWhitespaceByte(bytes[q])) q--;
+                            var d1end = q;
+                            while (q >= 0 && bytes[q] >= 0x30 && bytes[q] <= 0x39) q--;
+                            if (q + 1 <= d1end) return true;
+                        }
+                    }
+                }
+            }
+            pos = idx + 1;
+        }
+        return false;
+    }
+
+    // Content recognition: %PDF- anywhere, or headerless indirect-object syntax plus a PDF end
+    // marker. Extensions (.pdf/.PDF) are picker hints and never used. Strong non-PDF carrier
+    // magics keep the existing dispatch order intact; a matching malformed input routes here.
+    function isPdfInput(bytes) {
+        if (!bytes || bytes.length === 0) return false;
+        var n = bytes.length;
+        if (CF_STEGO.isZipInput(bytes)) return false;
+        if (n >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+            bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return false;
+        if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return false;
+        if (n >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return false;
+        if (n >= 4 && asciiUpper(bytes, 0, 4) === "FORM") return false;
+        if (n >= 4 && asciiUpper(bytes, 0, 4) === ".SND") return false;
+        if (n >= 4 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return false;
+        if (n >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return false;
+        if (n >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return false;
+        if (n >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) return false;
+        if (n >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return false;
+        if (n >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return false;
+        if (n >= 4 && bytes[0] === 0x00 && bytes[1] === 0x00 && bytes[2] === 0x01 &&
+            (bytes[3] === 0xba || bytes[3] === 0xb3)) return false;
+        if (bytes[0] === 0x0a) return false;
+        if (pdfContainsAscii(bytes, "%PDF-", 0)) return true;
+        return pdfHasHeaderlessObject(bytes) &&
+            (pdfContainsAscii(bytes, "endobj", 0) || pdfContainsAscii(bytes, "endstream", 0));
+    }
+
+    // One shared bounds-checked tokenizer/walker for validation/counting and bit streaming.
+    // Returns selectedCount plus bounded object/stream counts; no selected-bit array or
+    // parsed-document copy is allocated.
+    function pdfScanSelectedBits(bytes, label, callback) {
+        var n = bytes.length;
+        if (n > MAX_CARRIER_BYTES) {
+            failPdf(label, "file size " + n + " exceeds the 256 MB limit.");
+        }
+        var selectedCount = 0;
+        var objectCount = 0;
+        var streamCount = 0;
+        var tokenCount = 0;
+        var openObjects = 0;
+        var lastObjOffset = -1;
+        var lastEofEnd = -1;
+        var trailingToken = null;
+        var pdfLength = null;
+        var lengthState = 0; // 0 none, 1 expect first number, 2 direct candidate set, 3 expect R
+        var expectEndstream = false;
+        var i = 0;
+
+        function emitBit(bit) {
+            selectedCount++;
+            if (selectedCount > MAX_PDF_SELECTED_BITS) {
+                failPdf(label, "selected-bit count exceeds local limit " + MAX_PDF_SELECTED_BITS + ".");
+            }
+            if (callback) callback(bit);
+        }
+
+        function emitKeywordEol(after) {
+            if (after >= n) return after;
+            var c = bytes[after];
+            if (c === 0x0d) {
+                if (after + 1 < n && bytes[after + 1] === 0x0a) {
+                    emitBit(1);
+                    return after + 2;
+                }
+                emitBit(1);
+                return after + 1;
+            }
+            if (c === 0x0a) {
+                emitBit(0);
+                return after + 1;
+            }
+            return after;
+        }
+
+        function cancelLengthPending() {
+            if (lengthState !== 0) lengthState = 0;
+        }
+
+        function resetLength() {
+            pdfLength = null;
+            lengthState = 0;
+        }
+
+        while (i < n) {
+            var c = bytes[i];
+            if (isPdfWhitespaceByte(c)) {
+                i++;
+                continue;
+            }
+            if (c === 0x25) { // '%' is a delimiter: vendor tokenizes comment text; %%EOF tracked here
+                cancelLengthPending();
+                if (i + 5 <= n && bytes[i] === 0x25 && bytes[i + 1] === 0x25 &&
+                    bytes[i + 2] === 0x45 && bytes[i + 3] === 0x4f && bytes[i + 4] === 0x46) {
+                    lastEofEnd = i + 5;
+                    trailingToken = null;
+                }
+                i++;
+                continue;
+            }
+            if (c === 0x28) { // literal string with nested parentheses and backslash escapes
+                cancelLengthPending();
+                var strStart = i;
+                var depth = 1;
+                i++;
+                while (i < n && depth > 0) {
+                    var b = bytes[i];
+                    if (b === 0x5c) {
+                        i += 2;
+                        if (i - strStart > MAX_PDF_STRING_BYTES) {
+                            failPdf(label, "literal string at offset " + strStart +
+                                " exceeds local size limit " + MAX_PDF_STRING_BYTES + " bytes.");
+                        }
+                        continue;
+                    }
+                    if (b === 0x28) {
+                        depth++;
+                        if (depth > MAX_PDF_NESTING_DEPTH) {
+                            failPdf(label, "literal string nesting depth exceeds local limit " +
+                                MAX_PDF_NESTING_DEPTH + " at offset " + i + ".");
+                        }
+                    } else if (b === 0x29) {
+                        depth--;
+                    }
+                    i++;
+                    if (i - strStart > MAX_PDF_STRING_BYTES) {
+                        failPdf(label, "literal string at offset " + strStart +
+                            " exceeds local size limit " + MAX_PDF_STRING_BYTES + " bytes.");
+                    }
+                }
+                continue;
+            }
+            if (c === 0x3c) { // << delimiter or hex string
+                cancelLengthPending();
+                if (i + 1 < n && bytes[i + 1] === 0x3c) {
+                    i += 2;
+                    continue;
+                }
+                var hexStart = i;
+                i++;
+                while (i < n && bytes[i] !== 0x3e) {
+                    i++;
+                    if (i - hexStart > MAX_PDF_STRING_BYTES) {
+                        failPdf(label, "hex string at offset " + hexStart +
+                            " exceeds local size limit " + MAX_PDF_STRING_BYTES + " bytes.");
+                    }
+                }
+                if (i < n) i++;
+                continue;
+            }
+            if (c === 0x3e) { // >> delimiter or lone >
+                cancelLengthPending();
+                if (i + 1 < n && bytes[i + 1] === 0x3e) i += 2; else i++;
+                continue;
+            }
+            if (c === 0x2f) { // name token; track exact /Length for stream handling
+                var nameStart = i;
+                i++;
+                while (i < n && !isPdfWhitespaceByte(bytes[i]) && !isPdfDelimiterByte(bytes[i])) i++;
+                if (i - nameStart === 7 && pdfByteIsAscii(bytes, nameStart, "/Length")) {
+                    pdfLength = null;
+                    lengthState = 1;
+                } else {
+                    cancelLengthPending();
+                }
+                continue;
+            }
+            if (c === 0x29 || c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d) {
+                cancelLengthPending();
+                i++;
+                continue;
+            }
+            // Regular token: keyword, number or other atom split by whitespace/delimiters.
+            var start = i;
+            while (i < n && !isPdfWhitespaceByte(bytes[i]) && !isPdfDelimiterByte(bytes[i])) i++;
+            if (i === start) {
+                cancelLengthPending();
+                i++;
+                continue;
+            }
+            tokenCount++;
+            if (tokenCount > MAX_PDF_TOKENS) {
+                failPdf(label, "token count exceeds local limit " + MAX_PDF_TOKENS + ".");
+            }
+            var tokenEnd = i;
+            var numericValue = pdfDigitTokenValue(bytes, start, tokenEnd);
+            if (numericValue !== null) {
+                if (lengthState === 1) {
+                    pdfLength = {kind: "direct", value: numericValue};
+                    lengthState = 2;
+                } else if (lengthState === 2) {
+                    lengthState = 3;
+                } else if (lengthState === 3) {
+                    lengthState = 0;
+                }
+                continue;
+            }
+            if (lengthState === 3 && tokenEnd - start === 1 && bytes[start] === 0x52) {
+                pdfLength = {kind: "indirect"};
+                lengthState = 0;
+            } else if (lengthState !== 0) {
+                lengthState = 0;
+            }
+            if (tokenEnd - start === 3 && pdfByteIsAscii(bytes, start, "obj")) {
+                // Only a top-level obj opens an object; keyword-like obj tokens inside an open
+                // object (including comment text) are ignored until endobj closes it.
+                if (openObjects === 0) {
+                    if (lastEofEnd >= 0 && !trailingToken) trailingToken = {token: "obj", offset: start};
+                    objectCount++;
+                    if (objectCount > MAX_PDF_OBJECTS) {
+                        failPdf(label, "object count exceeds local limit " + MAX_PDF_OBJECTS + ".");
+                    }
+                    openObjects++;
+                    lastObjOffset = start;
+                    resetLength();
+                    i = emitKeywordEol(tokenEnd);
+                }
+                continue;
+            }
+            if (tokenEnd - start === 6 && pdfByteIsAscii(bytes, start, "endobj")) {
+                if (lastEofEnd >= 0 && !trailingToken) trailingToken = {token: "endobj", offset: start};
+                if (openObjects === 0) {
+                    failPdf(label, "endobj at offset " + start + " has no open object.");
+                }
+                openObjects--;
+                resetLength();
+                i = emitKeywordEol(tokenEnd);
+                continue;
+            }
+            if (tokenEnd - start === 9 && pdfByteIsAscii(bytes, start, "endstream")) {
+                if (lastEofEnd >= 0 && !trailingToken) trailingToken = {token: "endstream", offset: start};
+                if (expectEndstream) {
+                    expectEndstream = false;
+                    i = emitKeywordEol(tokenEnd);
+                }
+                continue;
+            }
+            if (tokenEnd - start === 6 && pdfByteIsAscii(bytes, start, "stream")) {
+                var streamOffset = start;
+                var afterStream = tokenEnd;
+                var dataStart;
+                if (afterStream < n && bytes[afterStream] === 0x0a) {
+                    dataStart = afterStream + 1;
+                } else if (afterStream + 1 < n && bytes[afterStream] === 0x0d &&
+                    bytes[afterStream + 1] === 0x0a) {
+                    dataStart = afterStream + 2;
+                } else {
+                    failPdf(label, "stream keyword at offset " + streamOffset +
+                        " must be followed by LF or CRLF (bare CR stream EOL is unsupported).");
+                }
+                streamCount++;
+                if (streamCount > MAX_PDF_STREAMS) {
+                    failPdf(label, "stream count exceeds local limit " + MAX_PDF_STREAMS + ".");
+                }
+                if (!pdfLength) {
+                    failPdf(label, "stream at offset " + streamOffset + " is missing /Length.");
+                }
+                if (pdfLength.kind === "indirect") {
+                    var endPos = pdfFindKeywordToken(bytes, "endstream", dataStart);
+                    if (endPos < 0) {
+                        failPdf(label, "stream at offset " + streamOffset + " is missing endstream.");
+                    }
+                    i = endPos + 9;
+                    if (i + 1 < n && bytes[i] === 0x0d && bytes[i + 1] === 0x0a) i += 2;
+                    else if (i < n && (bytes[i] === 0x0d || bytes[i] === 0x0a)) i += 1;
+                    resetLength();
+                    continue;
+                }
+                var len = pdfLength.value;
+                if (typeof len !== "number" || !isFinite(len) || len < 0 || len > MAX_PDF_STREAM_LENGTH) {
+                    failPdf(label, "stream at offset " + streamOffset +
+                        " has invalid or over-limit /Length " + len + ".");
+                }
+                var dataEnd = dataStart + len;
+                if (dataEnd > n) {
+                    failPdf(label, "stream at offset " + streamOffset + " /Length " + len +
+                        " overflows the end of file (" + n + " bytes available; bad or truncated stream).");
+                }
+                var p = dataEnd;
+                if (p + 1 < n && bytes[p] === 0x0d && bytes[p + 1] === 0x0a) p += 2;
+                else if (p < n && (bytes[p] === 0x0d || bytes[p] === 0x0a)) p += 1;
+                if (!pdfKeywordAt(bytes, p, "endstream")) {
+                    failPdf(label, "stream at offset " + streamOffset + " /Length " + len +
+                        " does not end at endstream (bad direct /Length or missing endstream).");
+                }
+                resetLength();
+                expectEndstream = true;
+                i = p;
+                continue;
+            }
+        }
+        if (openObjects > 0) {
+            failPdf(label, "indirect object at offset " + lastObjOffset +
+                " is not closed by endobj before EOF (unclosed object).");
+        }
+        if (lastEofEnd >= 0 && trailingToken) {
+            failPdf(label, "trailing object token '" + trailingToken.token +
+                "' after final %%EOF at offset " + trailingToken.offset + " is unsupported.");
+        }
+        if (selectedCount === 0) {
+            failPdf(label, "has no selectable bit positions (no obj/endobj/endstream line endings; too small / tooSmall).");
+        }
+        return {selectedCount: selectedCount, objectCount: objectCount, streamCount: streamCount};
+    }
+
+    function parsePdfCarrier(bytes, label) {
+        return pdfScanSelectedBits(bytes, label, null);
+    }
+
+    function makePdfCarrier(label, bytes) {
+        var structure = parsePdfCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "pdf",
+            objectCount: structure.objectCount,
+            streamCount: structure.streamCount,
+            forEachSelectedBit: function (callback) {
+                if (!callback) return structure.selectedCount;
+                return pdfScanSelectedBits(bytes, label, callback).selectedCount;
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): >= 128 bits
+    // (16 CARRIER bytes), independent of the selected level. 4.01 has no reservation;
+    // 4.00 reserves 2984 bits first. Auto admits if either version admits.
+    function pdfMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkPdfMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (pdfMinimumCapacityBits(selectedCount, "4.01") >= 128 ||
+                pdfMinimumCapacityBits(selectedCount, "4.00") >= 128) return;
+        } else if (pdfMinimumCapacityBits(selectedCount, version) >= 128) {
+            return;
+        }
+        failPdf(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
+    }
+
     /* ------------------------------------------------------------ FLV carrier decode
      * Direct bounds-checked FLV container parser and streaming selected-bit walker
      * (recovered-flv.md). No media/video decoder and no selected-bit array: selected
@@ -2942,6 +3430,9 @@ var CF_OPENPUFF = (function () {
             } else if (isPcxInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "pcx"});
+            } else if (isPdfInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "pdf"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -2967,6 +3458,7 @@ var CF_OPENPUFF = (function () {
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
                     else if (isAuInput(entry.data)) entryKind = "au";
                     else if (isPcxInput(entry.data)) entryKind = "pcx";
+                    else if (isPdfInput(entry.data)) entryKind = "pdf";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -2978,10 +3470,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -3009,6 +3501,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeAuCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pcx") {
                     carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "pdf") {
+                    carrier = makePdfCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
@@ -3029,6 +3523,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "pdf") failPdf(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
@@ -3041,6 +3536,9 @@ var CF_OPENPUFF = (function () {
             }
             if (carrier.kind === "pcx") {
                 checkPcxMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
+            }
+            if (carrier.kind === "pdf") {
+                checkPdfMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             decoded.push(carrier);
         }

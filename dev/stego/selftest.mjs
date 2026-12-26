@@ -29,7 +29,7 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun and PCX
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX and PDF
  * carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
  * failures, ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP,
  * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun and PNG/BMP/AIFF+PCX chains).
@@ -40,12 +40,13 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all two hundred fifty-eight committed OpenPuff 4.01/4.00 vendor fixtures
+ * The `OpenPuff` block runs all three hundred forty-four committed OpenPuff 4.01/4.00 vendor fixtures
  * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
  * FLV, twenty-eight MP3, thirty-six MPG, thirty-two Next/Sun (twelve core and twenty
- * accepted shapes) and seventy-eight PCX (fourteen core and sixty-four accepted shapes)),
+ * accepted shapes), seventy-eight PCX (fourteen core and sixty-four accepted shapes) and
+ * eighty-six PDF (twelve core, sixty-four accepted shapes and ten mixed chains)),
  * including Auto/explicit version, passwords, bit levels, chain order, decoys,
- * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX structural failures, ZIP/CFOP
+ * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX/PDF structural failures, ZIP/CFOP
  * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
@@ -1295,7 +1296,57 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return out;
     }
 
-    check("OpenPuff has two hundred fifty-eight vendor fixtures", fixtures.length === 258, JSON.stringify(fixtures.map(f => f.id)));
+    function openPuffZipEntryNames(buf) {
+        const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        if (eocd < 0) throw new Error("ZIP has no EOCD");
+        const count = buf.readUInt16LE(eocd + 10);
+        let off = buf.readUInt32LE(eocd + 16);
+        const names = [];
+        for (let i = 0; i < count; i++) {
+            if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) {
+                throw new Error("bad ZIP central directory entry");
+            }
+            const nameLen = buf.readUInt16LE(off + 28);
+            const extraLen = buf.readUInt16LE(off + 30);
+            const commentLen = buf.readUInt16LE(off + 32);
+            names.push(buf.toString("utf8", off + 46, off + 46 + nameLen));
+            off += 46 + nameLen + extraLen + commentLen;
+        }
+        return names;
+    }
+
+    check("OpenPuff has three hundred forty-four vendor fixtures", fixtures.length === 344, JSON.stringify(fixtures.map(f => f.id)));
+    const pdfFixtures = fixtures.filter(f => f.id.includes("-pdf-"));
+    const pdfCore = ["a", "bcd", "chain", "decoy-data", "decoy-fake", "shape"];
+    const pdfShapeFixtures = pdfFixtures.filter(f => f.shape);
+    const pdfMixedFixtures = pdfFixtures.filter(f => f.id.includes("-pdf-mixed-"));
+    check("OpenPuff has eighty-six PDF fixtures (twelve core, sixty-four accepted shapes and ten mixed chains)",
+        pdfFixtures.length === 86 &&
+        ["401", "400"].every(prefix => pdfCore.every(suffix => pdfFixtures.some(f => f.id === `openpuff-${prefix}-pdf-${suffix}`))) &&
+        pdfShapeFixtures.length === 64 &&
+        pdfShapeFixtures.every(f => typeof f.shapeDescription === "string" && f.shapeDescription.length > 0) &&
+        pdfMixedFixtures.length === 10,
+        `${pdfFixtures.length} PDF fixtures (${pdfShapeFixtures.length} shapes)`);
+    const pdfMissingFiles = [];
+    for (const fixture of pdfFixtures) {
+        for (const rel of [fixture.carrier, fixture.payload, ...(fixture.members || [])]) {
+            if (!fs.existsSync(new URL(rel, fixtureDir))) pdfMissingFiles.push(`${fixture.id}: ${rel}`);
+        }
+    }
+    check("OpenPuff PDF fixture carrier, payload and member files exist", pdfMissingFiles.length === 0, pdfMissingFiles.join("; "));
+    const zipOrderProblems = [];
+    for (const fixture of fixtures) {
+        if (!fixture.carrier.endsWith(".zip") || !fixture.parameters || !Array.isArray(fixture.parameters.carrierOrder)) continue;
+        try {
+            const names = openPuffZipEntryNames(fs.readFileSync(new URL(fixture.carrier, fixtureDir)));
+            if (names.join("\u0000") !== fixture.parameters.carrierOrder.join("\u0000")) {
+                zipOrderProblems.push(`${fixture.id}: ${names.join(",")} != ${fixture.parameters.carrierOrder.join(",")}`);
+            }
+        } catch (err) {
+            zipOrderProblems.push(`${fixture.id}: ${err.message}`);
+        }
+    }
+    check("OpenPuff ZIP fixture member order matches carrierOrder", zipOrderProblems.length === 0, zipOrderProblems.join("; "));
     const pcxFixtures = fixtures.filter(f => f.id.includes("-pcx-"));
     check("OpenPuff has seventy-eight PCX fixtures (fourteen core and sixty-four accepted shapes)",
         pcxFixtures.length === 78 && pcxFixtures.filter(f => f.shape && f.shape !== "uncompressed").length === 64 &&
@@ -1530,6 +1581,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PCX entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no PCX entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PDF entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no PDF entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1537,7 +1591,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -2082,7 +2136,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2243,10 +2297,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2254,7 +2308,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2498,10 +2552,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -3010,7 +3064,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3466,7 +3520,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
             () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
         const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
-        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.";
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
             () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
@@ -3870,7 +3924,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["PES length lands inside file on non-block", Buffer.concat([mpgPack2, Buffer.from([0x00, 0x00, 0x01, 0xe0, 0, 1, 0xaa, 0xbb])]), "Carrier 1: MPG"],
             ["small VOB-like PS has too little Medium capacity", mpgPack2, "Carrier 1: MPG carrier is too small"],
             ["raw MPEG video elementary stream", Buffer.from([0x00, 0x00, 0x01, 0xb3, 1, 2, 3, 4]), "Carrier 1: MPG raw MPEG elementary video streams are not supported."],
-            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX or ZIP file"]
+            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX, PDF or ZIP file"]
         ];
         for (const [tag, carrier, fragment] of mpgStructuralCases) {
             await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported MPG (${tag}) as a specific error`,
@@ -4089,8 +4143,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         ["truncated .snd magic only", Buffer.from(".snd", "latin1"), "Carrier 1: Next/Sun truncated dataOffset word at offset 4."],
         ["truncated 12-byte header", makeOpenPuffAu().subarray(0, 12), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 12."],
         ["truncated 20-byte header", makeOpenPuffAu().subarray(0, 20), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 20."],
-        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file."],
-        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file."],
+        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file."],
+        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file."],
         ["dataOffset 16", makeOpenPuffAu({dataOffset: 16}), "Carrier 1: Next/Sun dataOffset 16 is below the 24-byte header size."],
         ["dataOffset 23", makeOpenPuffAu({dataOffset: 23}), "Carrier 1: Next/Sun dataOffset 23 is below the 24-byte header size."],
         ["dataOffset equals EOF", makeOpenPuffAu({data: Buffer.alloc(0)}), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 24."],
@@ -4391,7 +4445,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const readFixture = (name) => fs.readFileSync(new URL(name, fixtureDir));
         const pcxArgs = (version, p = {A: PCX_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or ZIP file.";
+        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
 
         function makePcxHeader(o = {}) {
             const width = o.width == null ? 2 : o.width;
@@ -4734,6 +4788,317 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                 await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
                     () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]),
                         pcxArgs(other, {A: PCX_A}, "Medium", "Data only")), "generic");
+            }
+        }
+    }
+
+    // PDF vendor fixtures, content recognition, parser boundaries, ZIP/CFOP and mixed chains.
+    {
+        const PDF_A = "OpenPuff-Aiff-Alpha-94";
+        const PDF_B = "Amber$Falcon-58";
+        const PDF_C = "Jasper#Lantern-47";
+        const PDF_DEC = "Cobalt!Lantern-84";
+        const PDF_FAKE = "Saffron%Harbor-39";
+        const PDF_W_A = "OpenPuff-Aiff-Alpha-95";
+        const PDF_W_B = "Amber$Falcon-59";
+        const PDF_W_C = "Jasper#Lantern-48";
+        const PDF_W_DEC = "Cobalt!Lantern-85";
+        const PDF_W_FAKE = "Saffron%Harbor-38";
+        const readFixture = name => fs.readFileSync(new URL(name, fixtureDir));
+        const pdfArgs = (version, p = {A: PDF_A}, level = "Medium", mode = "Auto") =>
+            [p.A || "", p.B || "", p.C || "", level, version, mode];
+        const pdfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
+
+        function makeSyntheticPdf({objects = 1112, eol = "\r", header, before = "", after = "", suffix} = {}) {
+            const head = header === undefined ? `%PDF-1.4${eol}` : header;
+            const tail = suffix === undefined ? `%%EOF${eol}` : suffix;
+            const parts = [head, before];
+            for (let i = 1; i <= objects; i++) parts.push(`${i} 0 obj${eol}<<>>${eol}endobj${eol}`);
+            parts.push(after, tail);
+            return Buffer.from(parts.join(""), "latin1");
+        }
+        function makePdfStreamObject(num, data, opts = {}) {
+            const raw = Buffer.from(data, "latin1");
+            const dict = opts.dict || `<< /Length ${raw.length} >>`;
+            return `${num} 0 obj\r${dict}\rstream\n${raw.toString("latin1")}\nendstream\rendobj\r`;
+        }
+        function flipPdfSelectedEols(buf, count = 512) {
+            const out = Buffer.from(buf);
+            let flipped = 0;
+            for (let i = 0; i + 6 < out.length && flipped < count; i++) {
+                if (out.toString("latin1", i, i + 6) === "endobj" && (out[i + 6] === 0x0d || out[i + 6] === 0x0a)) {
+                    out[i + 6] = out[i + 6] === 0x0d ? 0x0a : 0x0d;
+                    flipped++;
+                    i += 6;
+                }
+            }
+            return {bytes: out, flipped};
+        }
+
+        for (const fixture of pdfShapeFixtures) {
+            const wrong = fixture.values[4] === "4.01" ? "4.00" : "4.01";
+            const wrongValues = fixture.values.slice();
+            wrongValues[4] = wrong;
+            await expectOpenPuffThrow(`OpenPuff rejects ${fixture.id} with explicit wrong Version ${wrong}`,
+                () => runOpFile(fixture.operation, readFixture(fixture.carrier), wrongValues), "generic");
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const a = readFixture(`openpuff-${prefix}-pdf-a.pdf`);
+            const aPayload = readFixture(`openpuff-${prefix}-pdf-a.payload.txt`);
+            const bcd = readFixture(`openpuff-${prefix}-pdf-bcd.pdf`);
+            const bcdPayload = readFixture(`openpuff-${prefix}-pdf-bcd.payload.bin`);
+            const chain1 = readFixture(`openpuff-${prefix}-pdf-chain-1.pdf`);
+            const chain2 = readFixture(`openpuff-${prefix}-pdf-chain-2.pdf`);
+            const chainZip = readFixture(`openpuff-${prefix}-pdf-chain.zip`);
+            const chainPayload = readFixture(`openpuff-${prefix}-pdf-chain.payload.txt`);
+            const decoy = readFixture(`openpuff-${prefix}-pdf-decoy.pdf`);
+            const decoyRealPayload = readFixture(`openpuff-${prefix}-pdf-decoy-real.payload.txt`);
+            const decoyFakePayload = readFixture(`openpuff-${prefix}-pdf-decoy-fake.payload.txt`);
+            const shape = readFixture(`openpuff-${prefix}-pdf-shape.pdf`);
+
+            const aData = await runOpFile("OpenPuff Extract", a, pdfArgs(version, {A: PDF_A}, "Medium", "Data only"));
+            bytes(`OpenPuff ${version} PDF A Data only`, aData.bytes, aPayload);
+            check(`OpenPuff ${version} PDF A Data only stored file name`, aData.name === "openpuff-pdf-note.txt", `got ${aData.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} PDF A carrier`,
+                () => runOpFile("OpenPuff Extract", a, pdfArgs(version, {A: PDF_A}, "Medium", "Decoy only")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} PDF A carrier`,
+                () => runOpFile("OpenPuff Extract", a, pdfArgs(version, {A: PDF_W_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} PDF Medium carrier`,
+                () => runOpFile("OpenPuff Extract", a, pdfArgs(version, {A: PDF_A}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PDF A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", a, pdfArgs(other, {A: PDF_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PDF shape with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", shape, pdfArgs(other)), "generic");
+
+            const bcdGot = await runOpFile("OpenPuff Extract", bcd, pdfArgs(version, {A: PDF_A, B: PDF_B, C: PDF_C}, "Maximum"));
+            bytes(`OpenPuff ${version} PDF BCD Maximum`, bcdGot.bytes, bcdPayload);
+            check(`OpenPuff ${version} PDF BCD stored file name`, bcdGot.name === "openpuff-pdf-data.bin", `got ${bcdGot.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} PDF BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pdfArgs(version, {A: PDF_W_A, B: PDF_B, C: PDF_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong B password on the ${version} PDF BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pdfArgs(version, {A: PDF_A, B: PDF_W_B, C: PDF_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong C password on the ${version} PDF BCD carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pdfArgs(version, {A: PDF_A, B: PDF_B, C: PDF_W_C}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} PDF Maximum carrier`,
+                () => runOpFile("OpenPuff Extract", bcd, pdfArgs(version, {A: PDF_A, B: PDF_B, C: PDF_C}, "Medium")), "generic");
+
+            const reversedZip = makeOpenPuffZip([
+                {name: `openpuff-${prefix}-pdf-chain-2.pdf`, data: chain2},
+                {name: `openpuff-${prefix}-pdf-chain-1.pdf`, data: chain1}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff rejects a reversed ${version} PDF chain ZIP`,
+                () => runOpFile("OpenPuff Extract", reversedZip, pdfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a single ${version} PDF chain carrier`,
+                () => runOpFile("OpenPuff Extract", chain1, pdfArgs(version)), "generic");
+            const extraMiddle = T.openpuff.packCarriers([chain1, a, chain2]);
+            await expectOpenPuffThrow(`OpenPuff rejects an extra middle carrier in the ${version} PDF chain`,
+                () => runOpFile("OpenPuff Extract", extraMiddle, pdfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PDF chain with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, pdfArgs(other)), "generic");
+            for (const selected of [version, "Auto"]) {
+                const rowZip = makeOpenPuffZip([
+                    {name: "note.txt", data: Buffer.from("ignore me")},
+                    {name: "dir/", data: Buffer.alloc(0)},
+                    {name: `openpuff-${prefix}-pdf-chain-2.pdf`, data: chain2}
+                ]);
+                const cfop = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, rowZip]), pdfArgs(selected));
+                bytes(`OpenPuff CFOP row-1 PDF and row-2 ZIP expands in place (${version}, ${selected})`, cfop.bytes, chainPayload);
+                check(`OpenPuff CFOP PDF row-2 ZIP stored file name (${version}, ${selected})`,
+                    cfop.name === "openpuff-pdf-chain.txt", `got ${cfop.name}`);
+            }
+            const orderZip = makeOpenPuffZip([
+                {name: "note.txt", data: Buffer.from("ignore")},
+                {name: "folder/", data: Buffer.alloc(0)},
+                {name: "first.dat", data: chain1},
+                {name: "second.bin", data: chain2}
+            ]);
+            const orderGot = await runOpFile("OpenPuff Extract", orderZip, pdfArgs(version));
+            bytes(`OpenPuff ZIP expands ${version} PDF chain entries in archive order`, orderGot.bytes, chainPayload);
+            check(`OpenPuff ZIP PDF chain order stored file name (${version})`,
+                orderGot.name === "openpuff-pdf-chain.txt", `got ${orderGot.name}`);
+
+            for (const [tag, p, payload, stored, modes] of [
+                ["decoy data", {A: PDF_DEC}, decoyRealPayload, "openpuff-pdf-real.txt", ["Auto", "Data only"]],
+                ["decoy fake", {A: PDF_FAKE}, decoyFakePayload, "openpuff-pdf-fake.txt", ["Auto", "Decoy only"]]
+            ]) {
+                for (const mode of modes) {
+                    const got = await runOpFile("OpenPuff Extract", decoy, pdfArgs(version, p, "Medium", mode));
+                    bytes(`OpenPuff ${version} PDF ${tag} ${mode}`, got.bytes, payload);
+                    check(`OpenPuff ${version} PDF ${tag} ${mode} stored file name`, got.name === stored, `got ${got.name}`);
+                }
+                const wrongMode = tag === "decoy data" ? "Decoy only" : "Data only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PDF ${tag} in ${wrongMode} mode`,
+                    () => runOpFile("OpenPuff Extract", decoy, pdfArgs(version, p, "Medium", wrongMode)), "generic");
+                const wrongPwd = {A: tag === "decoy data" ? PDF_W_DEC : PDF_W_FAKE};
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PDF ${tag} with a wrong password`,
+                    () => runOpFile("OpenPuff Extract", decoy, pdfArgs(version, wrongPwd)), "generic");
+                const otherPwd = {A: tag === "decoy data" ? PDF_FAKE : PDF_DEC};
+                const streamMode = tag === "decoy data" ? "Data only" : "Decoy only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} PDF ${tag} with the other password in ${streamMode}`,
+                    () => runOpFile("OpenPuff Extract", decoy, pdfArgs(version, otherPwd, "Medium", streamMode)), "generic");
+            }
+
+            for (const ext of ["pdf", "PDF", "Pdf", "txt", "bin", "zip"]) {
+                const zip = makeOpenPuffZip([{name: `renamed.${ext}`, data: a}]);
+                const got = await runOpFile("OpenPuff Extract", zip, pdfArgs(version));
+                bytes(`OpenPuff ${version} PDF content named renamed.${ext} decodes by content`, got.bytes, aPayload);
+                check(`OpenPuff ${version} PDF content named renamed.${ext} stored file name`,
+                    got.name === "openpuff-pdf-note.txt", `got ${got.name}`);
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} PDF carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.pdf", data: a, flags: 1}]), pdfArgs(version)),
+                "specific", "ZIP: The ZIP entry \"secret.pdf\" is encrypted.");
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} PDF carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.pdf", data: a, method: 12}]), pdfArgs(version)),
+                "specific", "ZIP: The ZIP entry \"weird.pdf\" uses unsupported compression method 12.");
+            const seventeen = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.pdf`, data: a}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} PDF carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeen), pdfArgs(version)),
+                "specific", "too many carriers");
+            const noPdfZip = makeOpenPuffZip([
+                {name: "notes.pdf", data: Buffer.from("plain text, not PDF")},
+                {name: "folder/", data: Buffer.alloc(0)}
+            ]);
+            await expectOpenPuffThrow(`OpenPuff ${version} ZIP with only a plain-text .pdf entry names no PDF entries`,
+                () => runOpFile("OpenPuff Extract", noPdfZip, pdfArgs(version)), "specific", "no PDF entries");
+
+            const damaged = flipPdfSelectedEols(a, 512);
+            check(`OpenPuff ${version} PDF damaged-carrier test flips selected EOLs`, damaged.flipped === 512, String(damaged.flipped));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PDF carrier with flipped selected bits`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, pdfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} PDF carrier with flipped selected bits in Auto`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, pdfArgs("Auto")), "generic");
+        }
+
+        for (const tag of ["openpuff-401-a-rgba", "openpuff-401-pcx-a", "openpuff-401-aiff-a"]) {
+            const fixture = fixtures.find(f => f.id === tag);
+            if (!fixture) {
+                report(`OpenPuff ${tag} content named .pdf stays on its own path`, "missing fixture");
+                continue;
+            }
+            const carrier = readFixture(fixture.carrier);
+            const payload = readFixture(fixture.payload);
+            const zip = makeOpenPuffZip([{name: `looks-like-${fixture.id}.pdf`, data: carrier}]);
+            const got = await runOpFile("OpenPuff Extract", zip, fixture.values);
+            bytes(`OpenPuff ${fixture.id} content named .pdf stays on its own path`, got.bytes, payload);
+            check(`OpenPuff ${fixture.id} content named .pdf stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            for (const mixed of [
+                {tag: "PDF/PNG", first: `openpuff-${prefix}-pdf-mixed-png-1.pdf`, second: `openpuff-${prefix}-pdf-mixed-png-2.png`, payload: `openpuff-${prefix}-pdf-mixed-png.payload.txt`},
+                {tag: "PNG/PDF", first: `openpuff-${prefix}-pdf-mixed-pngrev-1.png`, second: `openpuff-${prefix}-pdf-mixed-pngrev-2.pdf`, payload: `openpuff-${prefix}-pdf-mixed-pngrev.payload.txt`},
+                {tag: "PDF/BMP", first: `openpuff-${prefix}-pdf-mixed-bmp-1.pdf`, second: `openpuff-${prefix}-pdf-mixed-bmp-2.bmp`, payload: `openpuff-${prefix}-pdf-mixed-bmp.payload.txt`},
+                {tag: "PDF/AIFF", first: `openpuff-${prefix}-pdf-mixed-aiff-1.pdf`, second: `openpuff-${prefix}-pdf-mixed-aiff-2.aif`, payload: `openpuff-${prefix}-pdf-mixed-aiff.payload.txt`},
+                {tag: "PDF/PCX", first: `openpuff-${prefix}-pdf-mixed-pcx-1.pdf`, second: `openpuff-${prefix}-pdf-mixed-pcx-2.pcx`, payload: `openpuff-${prefix}-pdf-mixed-pcx.payload.txt`}
+            ]) {
+                const first = readFixture(mixed.first);
+                const second = readFixture(mixed.second);
+                const expected = readFixture(mixed.payload);
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), pdfArgs(selected));
+                    bytes(`OpenPuff mixed ${mixed.tag} CFOP chain (${version}, ${selected})`, got.bytes, expected);
+                    check(`OpenPuff mixed ${mixed.tag} CFOP chain stored file name (${version}, ${selected})`,
+                        got.name === "openpuff-mixed-pdf.txt", `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${mixed.tag} CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), pdfArgs(version)), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), pdfArgs(other)), "generic");
+            }
+        }
+
+        // Content recognition and syntax routing: header presence/version, headerless and prefix cases.
+        await expectOpenPuffThrow("OpenPuff rejects a 1-byte % input as a non-carrier",
+            () => runOpFile("OpenPuff Extract", Buffer.from("%"), pdfArgs("Auto")), "specific", pdfInvalid);
+        await expectOpenPuffThrow("OpenPuff rejects a lone headerless obj without end marker as a non-carrier",
+            () => runOpFile("OpenPuff Extract", Buffer.from("1 0 obj\r"), pdfArgs("Auto")), "specific", pdfInvalid);
+        await expectOpenPuffThrow("OpenPuff routes a short %PDF- prefix to the PDF parser",
+            () => runOpFile("OpenPuff Extract", Buffer.from("%PDF-"), pdfArgs("Auto")), "specific", "PDF has no selectable bit positions");
+        await expectOpenPuffThrow("OpenPuff routes a headerless indirect object and endobj to the PDF parser",
+            () => runOpFile("OpenPuff Extract", Buffer.from("1 0 obj\rendobj\r"), pdfArgs("Auto")), "specific", "PDF carrier capacity at Minimum");
+        await expectOpenPuffThrow("OpenPuff does not reclassify a BM file as PDF solely because it contains %PDF-",
+            () => runOpFile("OpenPuff Extract", Buffer.concat([Buffer.from("BM"), Buffer.from("%PDF-1.4\r1 0 obj\rendobj\r")]), pdfArgs("Auto")), "specific", "Bitmap");
+
+        const plainPdf8684 = makeSyntheticPdf({objects: 4342});
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid PDF (${selected})`,
+                () => runOpFile("OpenPuff Extract", plainPdf8684, pdfArgs(selected)), "generic");
+        }
+        const plainWithTrailing = Buffer.concat([plainPdf8684, Buffer.from("TRAILING-BYTE-AFTER-EOF\r%%EOF\n", "latin1")]);
+        await expectOpenPuffThrow("OpenPuff accepts trailing bytes and duplicate %%EOF on a plain PDF",
+            () => runOpFile("OpenPuff Extract", plainWithTrailing, pdfArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff accepts a plain PDF with no %%EOF marker",
+            () => runOpFile("OpenPuff Extract", makeSyntheticPdf({objects: 4342, suffix: ""}), pdfArgs("Auto")), "generic");
+        for (const [tag, header] of [
+            ["short %PDF- header", "%PDF-\r"],
+            ["non-numeric version", "%PDF-ab\r"],
+            ["headerless indirect objects", ""]
+        ]) {
+            await expectOpenPuffThrow(`OpenPuff accepts a plain PDF with ${tag}`,
+                () => runOpFile("OpenPuff Extract", makeSyntheticPdf({objects: 1112, header}), pdfArgs("Auto")), "generic");
+        }
+        const literalSkipped = makeSyntheticPdf({
+            objects: 1112,
+            before: "1 0 obj\r(literal obj\r endobj\r) <6f626a> /endobj /obj\r<<>>\rendobj\r"
+        });
+        await expectOpenPuffThrow("OpenPuff skips literal strings, hex strings and names containing obj/endobj text",
+            () => runOpFile("OpenPuff Extract", literalSkipped, pdfArgs("4.01")), "generic");
+
+        const weirdChunks = [
+            Buffer.from("JUNK\n%PDF-9.9\r", "latin1"),
+            Buffer.from("1 0 obj\r<< /Type /Catalog /Filter /BogusDecode /DecodeParms << /Predictor 99 >> /Encrypt 9 0 R >>\r(literal obj\r endobj\r) <6f626a> /endobj /obj\r<<>>\rendobj\r", "latin1"),
+            Buffer.from(makePdfStreamObject(2, "fake obj\r\nfake endstream\r\n"), "latin1"),
+            Buffer.from(makePdfStreamObject(3, "obj\r\n", {dict: "<< /Length 4 0 R >>"}), "latin1"),
+            Buffer.from("4 0 obj\r123\rendobj\r", "latin1"),
+            Buffer.from("xref garbage trailer << /Size 1 >> startxref notanumber\r", "latin1")
+        ];
+        for (let i = 5; i <= 4342; i++) weirdChunks.push(Buffer.from(`${i} 0 obj\r<<>>\rendobj\r`, "latin1"));
+        weirdChunks.push(Buffer.from("TRAILING-BYTE-AFTER-EOF\r%%EOF\n", "latin1"));
+        const acceptedWeird = Buffer.concat(weirdChunks);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff accepts malformed xref/filter/encrypt, string and stream markers and indirect /Length (${selected})`,
+                () => runOpFile("OpenPuff Extract", acceptedWeird, pdfArgs(selected)), "generic");
+        }
+
+        const malformedPdf = [
+            ["unclosed object", "%PDF-1.4\r1 0 obj\r<<>>\r", "unclosed object"],
+            ["unmatched endobj", "%PDF-1.4\rendobj\r", "has no open object"],
+            ["trailing object after %%EOF", "%PDF-1.4\r1 0 obj\rendobj\r%%EOF\r2 0 obj\rendobj\r", "trailing object token 'obj'"],
+            ["comment obj tokenized", "%PDF-1.4\r% fake obj\r", "unclosed object"],
+            ["stray comment endstream ignored", "%PDF-1.4\r% fake endstream\r", "no selectable bit positions"],
+            ["stream bare CR EOL", "%PDF-1.4\r1 0 obj\r<< /Length 1 >>\rstream\rx\rendstream\rendobj\r", "must be followed by LF or CRLF"],
+            ["stream missing /Length", "%PDF-1.4\r1 0 obj\r<<>>\nstream\nx\nendstream\rendobj\r", "is missing /Length"],
+            ["stream /Length mismatch", "%PDF-1.4\r1 0 obj\r<< /Length 5 >>\nstream\nx\nendstream\rendobj\r", "does not end at endstream"],
+            ["stream /Length overflow", "%PDF-1.4\r1 0 obj\r<< /Length 999999 >>\nstream\nx\nendstream\rendobj\r", "overflows the end of file"],
+            ["stream /Length over limit", "%PDF-1.4\r1 0 obj\r<< /Length 268435457 >>\nstream\nx\nendstream\rendobj\r", "invalid or over-limit /Length"],
+            ["indirect /Length missing endstream", "%PDF-1.4\r1 0 obj\r<< /Length 2 0 R >>\nstream\nx\nendobj\r", "is missing endstream"],
+            ["nested literal string over limit", `%PDF-1.4\r1 0 obj\r${"(".repeat(1025)}${")".repeat(1025)}\rendobj\r`, "nesting depth exceeds local limit"],
+            ["zero selected positions", "%PDF-1.4\r", "no selectable bit positions"]
+        ];
+        for (const [tag, text, fragment] of malformedPdf) {
+            for (const selected of ["Auto", "4.01", "4.00"]) {
+                await expectOpenPuffThrow(`OpenPuff rejects malformed PDF (${tag}, ${selected}) specifically`,
+                    () => runOpFile("OpenPuff Extract", Buffer.from(text, "latin1"), pdfArgs(selected)), "specific", fragment);
+            }
+        }
+
+        const capacityCases = [
+            {label: "S=2222", buf: makeSyntheticPdf({objects: 1111}), expect: {Auto: "capacity", "4.01": "capacity", "4.00": "capacity"}},
+            {label: "S=2223", buf: makeSyntheticPdf({objects: 1110, after: makePdfStreamObject(99999, "x")}), expect: {Auto: "generic", "4.01": "generic", "4.00": "capacity"}},
+            {label: "S=8683", buf: makeSyntheticPdf({objects: 4340, after: makePdfStreamObject(99999, "x")}), expect: {Auto: "generic", "4.01": "generic", "4.00": "capacity"}},
+            {label: "S=8684", buf: makeSyntheticPdf({objects: 4342}), expect: {Auto: "generic", "4.01": "generic", "4.00": "generic"}}
+        ];
+        for (const cap of capacityCases) {
+            for (const selected of ["Auto", "4.01", "4.00"]) {
+                if (cap.expect[selected] === "generic") {
+                    await expectOpenPuffThrow(`OpenPuff PDF capacity boundary ${cap.label} reaches generic (${selected})`,
+                        () => runOpFile("OpenPuff Extract", cap.buf, pdfArgs(selected)), "generic");
+                } else {
+                    await expectOpenPuffThrow(`OpenPuff PDF capacity boundary ${cap.label} fails at Minimum (${selected})`,
+                        () => runOpFile("OpenPuff Extract", cap.buf, pdfArgs(selected)), "specific", "PDF carrier capacity at Minimum");
+                }
             }
         }
     }

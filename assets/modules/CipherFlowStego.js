@@ -18026,10 +18026,11 @@ var CF_OPENPUFF_CRYPTO = (function () {
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
  * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
  * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule,
- * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule, and
- * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule):
+ * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule,
+ * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule, and
+ * .buffy/work/openpuff-recon/recovered-swf.md for the SWF rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX and PDF carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and SWF carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -18110,6 +18111,25 @@ var CF_OPENPUFF_CRYPTO = (function () {
  *     bits: 4.01 has no reservation, 4.00 reserves 2984 bits first. Both versions use the same
  *     parser and bit rule; the trailing S % 13 selected bits are ignored. See
  *     `.buffy/work/openpuff-recon/recovered-pdf.md`;
+ *   - SWF is recognized by content only as an FWS, CWS or ZWS signature at offset 0
+ *     (never by filename extension; .swf/.SWF/.Swf are picker hints only). Only
+ *     uncompressed FWS is accepted: CWS and ZWS are structural unsupported-format
+ *     refusals with no zlib/LZMA body decode. The direct bounds-checked parser requires
+ *     the 8-byte header with u32LE fileLength equal to the input length, a bit-packed
+ *     stage RECT (5-bit nbits, four signed values, byte padding), u16LE frameRate and
+ *     frameCount (ignored), then a short/long tag walk through a required End tag
+ *     (code 0); trailing bytes after End are ignored. Unknown tags are opaque. Shape
+ *     tags 2/22/32/83 parse a RECT at payload offset 2; DefineSound tag 14 parses its
+ *     7-byte header and, for soundFormat 2 MP3, sequential MPEG1/2/2.5 Layer III
+ *     protection=1 frames (mono/stereo side-info lengths; CRC or unsupported frames stop
+ *     the frame walk). Selected bits are streamed from the input view, MSB-first: stage
+ *     RECT padding bits, then tags in file order — shape RECT padding bits, and every
+ *     complete DefineSound MP3 main-data byte after skipping the first main-data byte of
+ *     each frame except the last frame. The trailing S % 13 selected bits are ignored.
+ *     Both versions use the same parser and bit rule. Add admission rejects a
+ *     structurally valid SWF whose Minimum-selection capacity is 0 bytes with a specific
+ *     too-small error (4.01 has no reservation; 4.00 reserves 2984 bits first). See
+ *     `.buffy/work/openpuff-recon/recovered-swf.md`;
  *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
  *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
  *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
@@ -18287,7 +18307,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -20096,6 +20116,7 @@ var CF_OPENPUFF = (function () {
         if (!bytes || bytes.length === 0) return false;
         var n = bytes.length;
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         if (n >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
             bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return false;
         if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return false;
@@ -20430,6 +20451,266 @@ var CF_OPENPUFF = (function () {
             return;
         }
         failPdf(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
+    }
+
+    /* ------------------------------------------------------------ SWF carrier decode
+     * Direct bounds-checked SWF parser and streaming selected-bit walker
+     * (recovered-swf.md). No compression, renderer or selected-bit array: selected
+     * bits are streamed from the input view during the tag walk. Both versions use
+     * the same parser and bit rule; only Minimum-capacity admission differs.
+     */
+    var SWF_RECT_TAG_CODES = [2, 22, 32, 83];
+    var SWF_DEFINE_SOUND_TAG = 14;
+    var SWF_END_TAG = 0;
+    var SWF_MINIMUM_ADMISSIBLE_BITS = 128;
+    var MAX_SWF_TAGS = 4 * 1024 * 1024;
+    var MAX_SWF_MP3_FRAMES = 4 * 1024 * 1024;
+    var SWF_MPEG1_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
+    var SWF_MPEG2_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+    function failSwf(label, detail) {
+        failFatal(label + ": SWF " + detail);
+    }
+
+    // Content recognition: exact FWS/CWS/ZWS signature at offset 0 only. Extensions
+    // (.swf/.SWF/.Swf) are picker hints and never used. All three signatures route
+    // to the SWF parser; CWS/ZWS are then refused structurally before any body parse.
+    function isSwfInput(bytes) {
+        if (!bytes || bytes.length < 3 || bytes[1] !== 0x57 || bytes[2] !== 0x53) return false;
+        var c = bytes[0];
+        return c === 0x46 || c === 0x43 || c === 0x5a;
+    }
+
+    function swfReadUnsigned(bytes, bitPos, count) {
+        var value = 0;
+        for (var i = 0; i < count; i++) {
+            var pos = bitPos + i;
+            var byte = bytes[Math.floor(pos / 8)];
+            value = value * 2 + ((byte >>> (7 - (pos % 8))) & 1);
+        }
+        return value;
+    }
+
+    function swfReadRect(bytes, rectOffset, limit, label, where) {
+        if (rectOffset >= bytes.length || rectOffset >= limit) {
+            failSwf(label, "truncated " + where + " RECT at offset " + rectOffset + ".");
+        }
+        var bitStart = rectOffset * 8;
+        if (bitStart + 5 > bytes.length * 8) {
+            failSwf(label, "truncated " + where + " RECT bit width at offset " + rectOffset + ".");
+        }
+        var nbits = swfReadUnsigned(bytes, bitStart, 5);
+        var totalBits = 5 + 4 * nbits;
+        var lenBytes = Math.ceil(totalBits / 8);
+        if (rectOffset + lenBytes > limit || rectOffset + lenBytes > bytes.length) {
+            failSwf(label, "truncated " + where + " RECT (" + lenBytes + " bytes at offset " + rectOffset + ").");
+        }
+        return {
+            offset: rectOffset,
+            nbits: nbits,
+            totalBits: totalBits,
+            lenBytes: lenBytes,
+            padStartBit: bitStart + totalBits,
+            padBits: lenBytes * 8 - totalBits
+        };
+    }
+
+    function swfEmitRectPad(bytes, rect, emit) {
+        for (var j = 0; j < rect.padBits; j++) {
+            var pos = rect.padStartBit + j;
+            emit((bytes[Math.floor(pos / 8)] >>> (7 - (pos % 8))) & 1);
+        }
+    }
+
+    function swfMp3HeaderAt(bytes, pos, dataEnd) {
+        if (pos + 4 > dataEnd) return null;
+        var b0 = bytes[pos], b1 = bytes[pos + 1], b2 = bytes[pos + 2], b3 = bytes[pos + 3];
+        if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+        var version = (b1 >>> 3) & 3;
+        var layer = (b1 >>> 1) & 3;
+        var protection = b1 & 1;
+        if (layer !== 1 || version === 1 || protection !== 1) return null;
+        var bitrateIndex = (b2 >>> 4) & 0x0f;
+        var rateIndex = (b2 >>> 2) & 3;
+        var padding = (b2 >>> 1) & 1;
+        var bitrate = version === 3 ? SWF_MPEG1_BITRATES[bitrateIndex] : SWF_MPEG2_BITRATES[bitrateIndex];
+        var rate;
+        if (version === 3) rate = rateIndex === 0 ? 44100 : rateIndex === 1 ? 48000 : rateIndex === 2 ? 32000 : 0;
+        else if (version === 2) rate = rateIndex === 0 ? 22050 : rateIndex === 1 ? 24000 : rateIndex === 2 ? 16000 : 0;
+        else rate = rateIndex === 0 ? 11025 : rateIndex === 1 ? 12000 : rateIndex === 2 ? 8000 : 0;
+        if (!bitrate || !rate) return null;
+        var frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate * 1000 / rate) + padding;
+        if (frameLen < 4 || pos + frameLen > dataEnd) return null;
+        var mode = (b3 >>> 6) & 3;
+        var mono = mode === 3;
+        var sideLen = version === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+        if (4 + sideLen > frameLen) return null;
+        return {frameLen: frameLen, mainDataStart: pos + 4 + sideLen};
+    }
+
+    function swfWalkDefineSoundMp3(bytes, dataStart, dataEnd, label, emit) {
+        var pos = dataStart;
+        var frameCount = 0;
+        var lastFrameStart = -1;
+        while (pos + 4 <= dataEnd) {
+            var header = swfMp3HeaderAt(bytes, pos, dataEnd);
+            if (!header) break;
+            if (frameCount >= MAX_SWF_MP3_FRAMES) {
+                failSwf(label, "has too many MP3 frames in a DefineSound tag (local limit " + MAX_SWF_MP3_FRAMES + ").");
+            }
+            frameCount++;
+            lastFrameStart = pos;
+            pos += header.frameLen;
+        }
+        if (frameCount >= 2) {
+            var emitPos = dataStart;
+            while (emitPos < lastFrameStart) {
+                var frameHeader = swfMp3HeaderAt(bytes, emitPos, dataEnd);
+                if (!frameHeader) break;
+                var first = frameHeader.mainDataStart + 1;
+                var end = emitPos + frameHeader.frameLen;
+                for (var off = first; off < end; off++) {
+                    var value = bytes[off];
+                    for (var bit = 7; bit >= 0; bit--) emit((value >>> bit) & 1);
+                }
+                emitPos = end;
+            }
+        }
+        return frameCount;
+    }
+
+    function swfWalkSelectedBits(bytes, label, callback) {
+        var n = bytes.length;
+        if (n === 0) failSwf(label, "file is empty.");
+        if (n > MAX_CARRIER_BYTES) failSwf(label, "is larger than 256 MB.");
+        if (n < 8) {
+            failSwf(label, "truncated header (" + n + " bytes, need 8-byte FWS header).");
+        }
+        if (!isSwfInput(bytes)) {
+            failSwf(label, "missing FWS signature at offset 0.");
+        }
+        var signature = String.fromCharCode(bytes[0], bytes[1], bytes[2]);
+        if (signature === "CWS" || signature === "ZWS") {
+            failSwf(label, "compressed " + signature +
+                " signature is unsupported; only uncompressed FWS is accepted (no zlib/LZMA body decode).");
+        }
+        var fileLength = readLE32(bytes, 4);
+        if (fileLength !== n) {
+            failSwf(label, "declared fileLength " + fileLength + " does not equal actual length " + n + ".");
+        }
+        if (n < 9) failSwf(label, "truncated body (no RECT/frame fields).");
+        var selectedCount = 0;
+        function emit(bit) {
+            if (callback) callback(bit);
+            selectedCount++;
+        }
+        var stage = swfReadRect(bytes, 8, n, label, "stage");
+        var frameOffset = 8 + stage.lenBytes;
+        if (frameOffset + 4 > n) {
+            failSwf(label, "truncated frame rate/frame count after stage RECT.");
+        }
+        var cursor = frameOffset + 4;
+        swfEmitRectPad(bytes, stage, emit);
+        var tagCount = 0;
+        var mp3FrameCount = 0;
+        var endFound = false;
+        while (cursor < n) {
+            if (tagCount >= MAX_SWF_TAGS) {
+                failSwf(label, "has too many tags (local limit " + MAX_SWF_TAGS + ").");
+            }
+            if (cursor + 2 > n) failSwf(label, "truncated tag header at offset " + cursor + ".");
+            var headerOffset = cursor;
+            var tagHeader = readLE16(bytes, cursor);
+            cursor += 2;
+            var code = tagHeader >>> 6;
+            var shortLen = tagHeader & 0x3f;
+            var len = shortLen;
+            if (shortLen === 0x3f) {
+                if (cursor + 4 > n) failSwf(label, "truncated long tag length at offset " + cursor + ".");
+                len = readLE32(bytes, cursor);
+                cursor += 4;
+            }
+            var payloadStart = cursor;
+            if (len > n - payloadStart) {
+                failSwf(label, "tag " + tagCount + " (code " + code + ") payload length " + len +
+                    " overruns file at offset " + headerOffset + ".");
+            }
+            var payloadEnd = payloadStart + len;
+            if (SWF_RECT_TAG_CODES.indexOf(code) >= 0) {
+                if (len < 2) {
+                    failSwf(label, "shape tag " + code + " payload too short for character ID (offset " + headerOffset + ").");
+                }
+                var shapeRect = swfReadRect(bytes, payloadStart + 2, payloadEnd, label, "shape tag " + code + " payload");
+                swfEmitRectPad(bytes, shapeRect, emit);
+            } else if (code === SWF_DEFINE_SOUND_TAG) {
+                if (len < 7) {
+                    failSwf(label, "DefineSound tag payload too short (" + len +
+                        " bytes, need 7-byte header) at offset " + headerOffset + ".");
+                }
+                var flags = bytes[payloadStart + 2];
+                var soundFormat = (flags >>> 4) & 0x0f;
+                if (soundFormat === 2 && len > 7) {
+                    mp3FrameCount += swfWalkDefineSoundMp3(bytes, payloadStart + 7, payloadEnd, label, emit);
+                }
+            }
+            tagCount++;
+            cursor = payloadEnd;
+            if (code === SWF_END_TAG) {
+                endFound = true;
+                break;
+            }
+        }
+        if (!endFound) failSwf(label, "tag walk ended without an End tag (code 0).");
+        return {
+            selectedCount: selectedCount,
+            tagCount: tagCount,
+            mp3FrameCount: mp3FrameCount,
+            signature: signature,
+            version: bytes[3],
+            fileLength: fileLength
+        };
+    }
+
+    function parseSwfCarrier(bytes, label) {
+        return swfWalkSelectedBits(bytes, label, null);
+    }
+
+    function makeSwfCarrier(label, bytes) {
+        var structure = parseSwfCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "swf",
+            signature: structure.signature,
+            version: structure.version,
+            fileLength: structure.fileLength,
+            tagCount: structure.tagCount,
+            mp3FrameCount: structure.mp3FrameCount,
+            forEachSelectedBit: function (callback) {
+                if (!callback) return structure.selectedCount;
+                return swfWalkSelectedBits(bytes, label, callback).selectedCount;
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): a zero
+    // result is the too-small warning (<16 CARRIER bytes per carrier), independent of
+    // the selected bit level. 4.01 has no reservation; 4.00 reserves 2984 bits first.
+    function swfMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkSwfMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (swfMinimumCapacityBits(selectedCount, "4.01") >= SWF_MINIMUM_ADMISSIBLE_BITS ||
+                swfMinimumCapacityBits(selectedCount, "4.00") >= SWF_MINIMUM_ADMISSIBLE_BITS) return;
+        } else if (swfMinimumCapacityBits(selectedCount, version) >= SWF_MINIMUM_ADMISSIBLE_BITS) {
+            return;
+        }
+        failSwf(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
     }
 
     /* ------------------------------------------------------------ FLV carrier decode
@@ -20778,8 +21059,10 @@ var CF_OPENPUFF = (function () {
     function isMp3Input(bytes) {
         if (!bytes) return false;
         // A ZIP header followed by stored MP3 frames is still a ZIP carrier; the
-        // ZIP row expansion path handles its entries separately.
+        // ZIP row expansion path handles its entries separately. A strong SWF header
+        // must not be swallowed by the leading-scan MP3 frame check either.
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         var n = bytes.length;
         if (n >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
         if (n >= 4 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && ((bytes[1] >>> 1) & 3) !== 0) return true;
@@ -21032,8 +21315,10 @@ var CF_OPENPUFF = (function () {
     function isMpgInput(bytes) {
         if (!bytes || bytes.length < 4) return false;
         // A ZIP header followed by stored MPG bytes is still a ZIP carrier; the ZIP
-        // row expansion path handles its entries separately (as MP3 does).
+        // row expansion path handles its entries separately (as MP3 does). A strong
+        // SWF header must not be swallowed by the bounded leading MPG start-code scan.
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1) {
             var id = bytes[3];
             if (id === 0xba || id === 0xbb || id === 0xbc || id === 0xbd || id === 0xbe ||
@@ -21448,6 +21733,9 @@ var CF_OPENPUFF = (function () {
             } else if (isPdfInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "pdf"});
+            } else if (isSwfInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "swf"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -21474,6 +21762,7 @@ var CF_OPENPUFF = (function () {
                     else if (isAuInput(entry.data)) entryKind = "au";
                     else if (isPcxInput(entry.data)) entryKind = "pcx";
                     else if (isPdfInput(entry.data)) entryKind = "pdf";
+                    else if (isSwfInput(entry.data)) entryKind = "swf";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -21485,10 +21774,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -21518,6 +21807,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pdf") {
                     carrier = makePdfCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "swf") {
+                    carrier = makeSwfCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
@@ -21539,6 +21830,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pdf") failPdf(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "swf") failSwf(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
@@ -21554,6 +21846,9 @@ var CF_OPENPUFF = (function () {
             }
             if (carrier.kind === "pdf") {
                 checkPdfMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
+            }
+            if (carrier.kind === "swf") {
+                checkSwfMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             decoded.push(carrier);
         }
@@ -26018,7 +26313,7 @@ var CF_SPECS = [
     {
         name: "OpenPuff Extract",
         group: "Steganography",
-        description: "Extracts a file hidden by OpenPuff 4.00 or 4.01. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers; supported baseline JPEG carriers (the manual's .jpg, .jpe, .jpeg and .jfif extensions are recognized by content, not by file name; 8-bit baseline DCT-JFIF Huffman, 1 to 4 planes, sampling factor h/v 1 or 2 with equal h/v for grayscale, single interleaved scan; progressive, arithmetic, lossless and malformed JPEGs fail specifically); 3GPP carriers (the manual's .3gp, .3gpp, .3g2 and .3gp2 extensions are recognized by content, not by file name; 3GPP file format up to version 10, codec independent, up to 32 tracks); progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name); or 16-bit linear uncompressed PCM AIFF carriers (mono, stereo or multi-channel; the manual's .aif and .aiff extensions are recognized by content, not by file name; IFF FORM/AIFF with a bounds-checked big-endian chunk walk, COMM size 18 before SSND, SSND size equal to 8 plus channels times sample frames times 2, and big-endian interleaved samples; even optional chunks such as CHAN are accepted and skipped, trailing bytes and ignored SSND offset/blockSize and sample rate are accepted; odd optional chunks or padding, missing, duplicate or misordered COMM/SSND, bad sizes, AIFF-C, non-16-bit PCM and truncated files fail specifically); or Bitmap (BMP/DIB) carriers (the manual's .bmp and .dib extensions are recognized by content, not by file name; a BM file header with a DIB header size of exactly 12, 40, 108 or 124, planes 1, positive bottom-up width and height, 24-bit BGR or 32-bit BGRA pixels, BI_RGB compression, and 24-bit BI_BITFIELDS with masks ignored; the 12-byte core header requires 24-bit bpp; palette, 16-bit, RLE, 32-bit mask compression, top-down, zero-capacity and malformed or truncated shapes fail specifically; pixel rows are 4-byte padded bottom-up file rows walked in B,G,R order with alpha skipped, the pixel offset must not overlap headers and all rows must fit the file, while declared file size, reserved fields, biSizeImage, gaps and trailing bytes are ignored; 24-bit grayscale Mono carriers select the B channel only and 32-bit all-black Mono carriers have no eligible bits and fail specifically), or FLV carriers (the manual's .flv, .f4v, .f4p, .f4a and .f4b extensions are picker hints; runtime recognition is by content, not extension or profile row, so real FLV content renamed .f4v decodes as FLV. The fixed 9-byte FLV header requires the exact FLV signature, version 1 or greater, any flags and an ignored 32-bit dataOffset; PreviousTagSize0 at bytes 9..12 must be zero, and a tag walk starts at offset 13: each tag has an 11-byte header with unrestricted type, timestamp and StreamID, a 24-bit DataSize payload and a PreviousTagSize equal to DataSize plus 11, ending at exact EOF. Empty tags, duplicate tags, any codec, AVC/AAC packet type, audio format, AMF0 script metadata and tag order are accepted as data; bad signatures, version 0, missing or nonzero PreviousTagSize0, truncated headers or payloads, overrunning DataSize, bad PreviousTagSize and trailing bytes fail specifically. Selected bits are every tag's 24-bit StreamID in file order, then unused MPEG1 Layer III reservoir gap bits from MP3 audio tags (format 2, first payload byte high nibble 0x20), keeping gap intervals that end at or before the second-last MP3 frame's main-data start; AAC, video and script tags contribute StreamID bits only, and any trailing selected bits beyond full 13-bit groups are ignored. Genuine ISO BMFF F4V content is not an FLV carrier: it uses the existing MP4 path if valid or fails generically), or MP3 carriers (the manual's .mp3 extension is a picker hint; runtime recognition is by content, not extension or profile row: leading ID3v2 tag bytes, an MPEG audio sync with a nonzero layer, or a bounded 256-byte leading scan for a complete unprotected Layer III frame, without misclassifying ADTS/AAC or other containers. A direct bounds-checked parser accepts optional leading ID3v2.2/2.3/2.4 tags with syncsafe sizes and v2.4 footer, then sequential MPEG1, MPEG2 or MPEG2.5 Layer III frames with protection bit 1 (CRC frames fail specifically), the MPEG1 and MPEG2/2.5 bitrate and sample-rate tables, stereo, joint-stereo, dual-channel and mono modes, fixed or variable bitrate, bitrate and sample-rate changes and mode-extension/copyright/original/emphasis values; frame version and channel side-info layout must stay fixed between frames, leading garbage within the 256-byte scan, trailing tags/bytes including ID3v1 and a truncated final frame after a complete frame are ignored, and inter-frame garbage leaves a structurally valid prefix; bad sync or headers, Layer I/II, reserved fields, free or 15 bitrate, sample-rate index 3, CRC protection, malformed or oversized ID3v2 tags, version or stereo-to-mono side-layout changes and non-MP3 content under the MP3 profile fail specifically; Xing, Info and VBRI frames are ordinary frames with ignored metadata fields. Selected bits are the merged unused MPEG main-data reservoir gap bits before the last frame's main-data start that lie wholly inside one frame or equal one whole unused frame range, skipping global bits 0..7 and reading ascending MSB-first), or MPG I/II carriers (the manual's .mpg, .mpeg, .mpa, .mpv, .mp1, .mpg1, .m1a, .m1v, .mp1a, .mp1v, .mp2, .mpg2, .m2a, .m2v, .mp2a and .mp2v extensions are picker hints; runtime recognition is by content, not extension or profile row: a leading 00 00 01 Program Stream block start code or a bounded leading scan for a valid pack header after leading garbage or a damaged first start code, excluding ZIP headers; raw MPEG elementary video/audio and transport streams are not recognized as MPG carriers and fail specifically. A direct bounds-checked walker accepts MPEG-1 and MPEG-2 Systems Program Streams (Mpg I/II (Stream) profile) with the recovered pack headers (MPEG-1 12-byte headers; MPEG-2 14-byte headers plus byte13&7 stuffing bytes), fixed 18-byte system headers, PES packets skipped by their declared 16-bit lengths with optional headers opaque, PSM/private/padding/program-end blocks and codec-independent shapes; there is no video or audio codec decoding. BF/private_stream_2, invalid stream IDs, bad pack/start-code/header/packet-length/stuffing shapes and leading/inter-packet/trailing garbage fail specifically; PES optional fields, PSM/private/padding payloads, final packets whose declared length runs past EOF, and bytes after B9 program_end_code are opaque or ignored as recovered, and a valid plain MPG reaches the generic error. Selected bits in file order MSB-first are MPEG-1 pack (6,0),(8,0),(9,7),(11,0); MPEG-2 pack (6,2),(8,2),(9,0),(12,1),(12,0),(13,7..3) then each pack stuffing byte MSB-first; system headers (6,7),(8,0),(10,5) plus byte 11 bits 7..0 (MPEG-1) or 6..0 (MPEG-2); a Medium capacity below 16 bytes fails specifically. Both versions use the same parser and bit rule and the existing S%13 trailing handling), or Next/Sun (Sun/NeXT AU/SND) carriers (the manual's .au and .snd extensions are content and filename hints only; runtime recognition is a 4-byte case-insensitive .snd magic at offset 0, and both versions share one parser and selected-bit rule: 16-bit linear uncompressed big-endian PCM samples (encoding 3), mono, stereo or multi-channel in file sample order, with dataOffset at least 24 and less than the file length (odd offsets allowed), dataSize nonzero and even or 0xffffffff with an even remainder, a declared data end within the file and 0xffffffff, sampleRate and channels never validated or used, annotation bytes between the 24-byte header and dataOffset and trailing bytes after the declared data accepted and ignored; malformed or truncated headers, dataOffset/dataSize faults, unsupported encodings other than 3 and truncated data fail specifically; a valid plain Next/Sun carrier reaches the generic error. Selected bits are each big-endian signed 16-bit sample's least-significant bit in file order when popcount((s & 0x7fff) >>> 3) is 1 to 10), or PCX carriers (the manual's .pcx extension is a picker hint only; runtime recognition is by content: a ZSoft manufacturer byte 0x0A at offset 0 routes the input to the PCX parser, and a 0x0A-prefixed malformed input fails as a specific PCX structural error, while other formats keep their own content path. Both versions share one direct parser and selected-bit rule: a fixed 128-byte header with version 0..5, encoding 0 (uncompressed) or 1 (RLE), inclusive 16-bit dimensions width = XMax - XMin + 1 and height = YMax - YMin + 1 both greater than 0, and BytesPerLine exactly (width + 1) & ~1; bitsPerPixel, header planes, DPI, the 48-byte header palette, reserved byte, PaletteInfo, screen dimensions and filler are accepted and ignored, and the body always decodes exactly height * 3 * BytesPerLine bytes as three R/G/B plane rows per image row. RLE decodes each image row independently: a control byte below 0xC0 is one literal, a control byte at least 0xC0 is a run of ctrl & 0x3F copies (count 0, a missing value byte, truncated data, an overshoot of the image row and a run crossing image-row boundaries fail specifically, while a run may cross plane rows inside one image row); bytes after the required body, including a dangling control byte, an optional 0x0C VGA EOF palette and extra trailing bytes, are accepted and ignored, and uncompressed data shorter than the fixed body fails specifically. Unsupported versions or encodings, truncated 128-byte headers, non-positive or overflowing dimensions, a BytesPerLine mismatch, a decoded image over 256 MB and a syntactically valid PCX with zero Minimum-level capacity (both versions in Auto, or the explicit version) fail specifically. Selected bits use active pixels only (x < width, y < height) top-down and left-to-right: when every active pixel has R = G = B the carrier is Mono and selects one sample per active pixel from plane 0/R; otherwise it selects pixel-interleaved R, G, B samples per pixel; an active sample is eligible iff 8 <= v <= 247 and contributes v & 1, while padding columns, ineligible values, header bytes, palette, RLE tokens, EOF palette, trailing bytes and trailing selected bits beyond full 13-bit groups are ignored. A valid plain PCX carrier with no embedded file reaches the generic error); or PDF carriers (the manual's .pdf extension is a picker hint only; runtime recognition is by content, not by extension or profile row, with strong non-PDF carrier magics excluded: %PDF- anywhere including arbitrary leading junk with no scan limit, or headerless content with a PDF indirect-object pattern and endobj or endstream; the header version is ignored; % is a delimiter and comment text is tokenized, not skipped (keyword-like words after % still reach the tokenizer, and a standalone top-level comment obj opens the object state so the next real obj opening is ignored until endobj), while literal strings with nested parentheses and escapes, hex strings, names and stream data are skipped; the syntax scanner selects the line ending immediately after top-level keyword token obj, keyword token endobj, and keyword token endstream only for the end of a validated stream, in strict file byte order across all objects, revisions, xrefs and streams, with CR as 1 and LF as 0, CRLF as one slot, space or tab not selected, and the indirect-/Length endstream EOL not selected; a direct /Length stream skips its declared bytes plus one optional EOL and must reach endstream, while an indirect /Length stream skips to endstream; object balance is tracked (a trailing obj without endobj is unclosed, and any object, endobj or endstream token after the final %%EOF is unsupported), while balanced truncation, leading junk, trailing bytes, duplicate EOF, incremental revisions, classic xref tables, xref streams, object streams, PNG and TIFF predictors, compressed streams, unknown or bogus /Filter names, /DecodeParms, /Encrypt and malformed or missing xref, trailer, startxref or EOF markers are accepted and ignored as recovered; PDF versions 1.0 through 2.0 and arbitrary or missing header versions are accepted; PDF input with zero selectable bit positions, capacity below the Minimum admission threshold, bad stream EOLs (bare CR), missing, mismatched, overflowing or over-limit /Length values, missing endstream, unclosed objects or unmatched endobj, trailing objects after %%EOF and local object, stream, selected-bit, token, nesting or string limits fail specifically as OpenPuff: Carrier N: PDF ...; there is no 4.01 or 4.00 PDF bit-rule difference; Minimum-level admission requires at least 128 bits after the 4.00 2984-bit reservation (4.01 selected positions S >= 2223, 4.00 S >= 8684); trailing selected bits beyond full 13-bit groups are ignored; a valid plain PDF carrier with no embedded file reaches the generic error); or one normal ZIP whose supported PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or PDF entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or PDF entries fails). Supported 3GPP and MP4/M4A carriers start with an ftyp box at offset 0 and use the same ISO BMFF structure: up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. Format detection is automatic; there is no carrier-format argument. The node editor sends carrier rows in a CFOP envelope, with PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or PDF carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error; a valid plain AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or PDF carrier with no hidden file also produces that generic error. Use the original PNG, JPEG, 3GPP, MP4/M4A, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX or PDF carriers that OpenPuff wrote; re-saving, recompressing, recoding, remuxing or re-encoding them, including rewriting an FLV file, re-encoding its MP3 audio, re-encoding a standalone MP3 or rewriting its ID3 tags, re-muxing or re-encoding an MPEG Program Stream, resampling, trimming or rewriting a Next/Sun AU file, or recompressing or rewriting a PCX or PDF file, can change the carrier bits.",
+        description: "Extracts a file hidden by OpenPuff 4.00 or 4.01. Extraction only. The single input is an ordered chain of carriers: 8-bit non-interlaced RGB or RGBA PNG carriers; supported baseline JPEG carriers (the manual's .jpg, .jpe, .jpeg and .jfif extensions are recognized by content, not by file name; 8-bit baseline DCT-JFIF Huffman, 1 to 4 planes, sampling factor h/v 1 or 2 with equal h/v for grayscale, single interleaved scan; progressive, arithmetic, lossless and malformed JPEGs fail specifically); 3GPP carriers (the manual's .3gp, .3gpp, .3g2 and .3gp2 extensions are recognized by content, not by file name; 3GPP file format up to version 10, codec independent, up to 32 tracks); progressive ISO BMFF MP4/M4A carriers (the manual's .mp4, .mpg4, .mpeg4, .m4a, .m4v, .mp4a and .mp4v extensions are recognized by content, not by file name); or 16-bit linear uncompressed PCM AIFF carriers (mono, stereo or multi-channel; the manual's .aif and .aiff extensions are recognized by content, not by file name; IFF FORM/AIFF with a bounds-checked big-endian chunk walk, COMM size 18 before SSND, SSND size equal to 8 plus channels times sample frames times 2, and big-endian interleaved samples; even optional chunks such as CHAN are accepted and skipped, trailing bytes and ignored SSND offset/blockSize and sample rate are accepted; odd optional chunks or padding, missing, duplicate or misordered COMM/SSND, bad sizes, AIFF-C, non-16-bit PCM and truncated files fail specifically); or Bitmap (BMP/DIB) carriers (the manual's .bmp and .dib extensions are recognized by content, not by file name; a BM file header with a DIB header size of exactly 12, 40, 108 or 124, planes 1, positive bottom-up width and height, 24-bit BGR or 32-bit BGRA pixels, BI_RGB compression, and 24-bit BI_BITFIELDS with masks ignored; the 12-byte core header requires 24-bit bpp; palette, 16-bit, RLE, 32-bit mask compression, top-down, zero-capacity and malformed or truncated shapes fail specifically; pixel rows are 4-byte padded bottom-up file rows walked in B,G,R order with alpha skipped, the pixel offset must not overlap headers and all rows must fit the file, while declared file size, reserved fields, biSizeImage, gaps and trailing bytes are ignored; 24-bit grayscale Mono carriers select the B channel only and 32-bit all-black Mono carriers have no eligible bits and fail specifically), or FLV carriers (the manual's .flv, .f4v, .f4p, .f4a and .f4b extensions are picker hints; runtime recognition is by content, not extension or profile row, so real FLV content renamed .f4v decodes as FLV. The fixed 9-byte FLV header requires the exact FLV signature, version 1 or greater, any flags and an ignored 32-bit dataOffset; PreviousTagSize0 at bytes 9..12 must be zero, and a tag walk starts at offset 13: each tag has an 11-byte header with unrestricted type, timestamp and StreamID, a 24-bit DataSize payload and a PreviousTagSize equal to DataSize plus 11, ending at exact EOF. Empty tags, duplicate tags, any codec, AVC/AAC packet type, audio format, AMF0 script metadata and tag order are accepted as data; bad signatures, version 0, missing or nonzero PreviousTagSize0, truncated headers or payloads, overrunning DataSize, bad PreviousTagSize and trailing bytes fail specifically. Selected bits are every tag's 24-bit StreamID in file order, then unused MPEG1 Layer III reservoir gap bits from MP3 audio tags (format 2, first payload byte high nibble 0x20), keeping gap intervals that end at or before the second-last MP3 frame's main-data start; AAC, video and script tags contribute StreamID bits only, and any trailing selected bits beyond full 13-bit groups are ignored. Genuine ISO BMFF F4V content is not an FLV carrier: it uses the existing MP4 path if valid or fails generically), or MP3 carriers (the manual's .mp3 extension is a picker hint; runtime recognition is by content, not extension or profile row: leading ID3v2 tag bytes, an MPEG audio sync with a nonzero layer, or a bounded 256-byte leading scan for a complete unprotected Layer III frame, without misclassifying ADTS/AAC or other containers. A direct bounds-checked parser accepts optional leading ID3v2.2/2.3/2.4 tags with syncsafe sizes and v2.4 footer, then sequential MPEG1, MPEG2 or MPEG2.5 Layer III frames with protection bit 1 (CRC frames fail specifically), the MPEG1 and MPEG2/2.5 bitrate and sample-rate tables, stereo, joint-stereo, dual-channel and mono modes, fixed or variable bitrate, bitrate and sample-rate changes and mode-extension/copyright/original/emphasis values; frame version and channel side-info layout must stay fixed between frames, leading garbage within the 256-byte scan, trailing tags/bytes including ID3v1 and a truncated final frame after a complete frame are ignored, and inter-frame garbage leaves a structurally valid prefix; bad sync or headers, Layer I/II, reserved fields, free or 15 bitrate, sample-rate index 3, CRC protection, malformed or oversized ID3v2 tags, version or stereo-to-mono side-layout changes and non-MP3 content under the MP3 profile fail specifically; Xing, Info and VBRI frames are ordinary frames with ignored metadata fields. Selected bits are the merged unused MPEG main-data reservoir gap bits before the last frame's main-data start that lie wholly inside one frame or equal one whole unused frame range, skipping global bits 0..7 and reading ascending MSB-first), or MPG I/II carriers (the manual's .mpg, .mpeg, .mpa, .mpv, .mp1, .mpg1, .m1a, .m1v, .mp1a, .mp1v, .mp2, .mpg2, .m2a, .m2v, .mp2a and .mp2v extensions are picker hints; runtime recognition is by content, not extension or profile row: a leading 00 00 01 Program Stream block start code or a bounded leading scan for a valid pack header after leading garbage or a damaged first start code, excluding ZIP headers; raw MPEG elementary video/audio and transport streams are not recognized as MPG carriers and fail specifically. A direct bounds-checked walker accepts MPEG-1 and MPEG-2 Systems Program Streams (Mpg I/II (Stream) profile) with the recovered pack headers (MPEG-1 12-byte headers; MPEG-2 14-byte headers plus byte13&7 stuffing bytes), fixed 18-byte system headers, PES packets skipped by their declared 16-bit lengths with optional headers opaque, PSM/private/padding/program-end blocks and codec-independent shapes; there is no video or audio codec decoding. BF/private_stream_2, invalid stream IDs, bad pack/start-code/header/packet-length/stuffing shapes and leading/inter-packet/trailing garbage fail specifically; PES optional fields, PSM/private/padding payloads, final packets whose declared length runs past EOF, and bytes after B9 program_end_code are opaque or ignored as recovered, and a valid plain MPG reaches the generic error. Selected bits in file order MSB-first are MPEG-1 pack (6,0),(8,0),(9,7),(11,0); MPEG-2 pack (6,2),(8,2),(9,0),(12,1),(12,0),(13,7..3) then each pack stuffing byte MSB-first; system headers (6,7),(8,0),(10,5) plus byte 11 bits 7..0 (MPEG-1) or 6..0 (MPEG-2); a Medium capacity below 16 bytes fails specifically. Both versions use the same parser and bit rule and the existing S%13 trailing handling), or Next/Sun (Sun/NeXT AU/SND) carriers (the manual's .au and .snd extensions are content and filename hints only; runtime recognition is a 4-byte case-insensitive .snd magic at offset 0, and both versions share one parser and selected-bit rule: 16-bit linear uncompressed big-endian PCM samples (encoding 3), mono, stereo or multi-channel in file sample order, with dataOffset at least 24 and less than the file length (odd offsets allowed), dataSize nonzero and even or 0xffffffff with an even remainder, a declared data end within the file and 0xffffffff, sampleRate and channels never validated or used, annotation bytes between the 24-byte header and dataOffset and trailing bytes after the declared data accepted and ignored; malformed or truncated headers, dataOffset/dataSize faults, unsupported encodings other than 3 and truncated data fail specifically; a valid plain Next/Sun carrier reaches the generic error. Selected bits are each big-endian signed 16-bit sample's least-significant bit in file order when popcount((s & 0x7fff) >>> 3) is 1 to 10), or PCX carriers (the manual's .pcx extension is a picker hint only; runtime recognition is by content: a ZSoft manufacturer byte 0x0A at offset 0 routes the input to the PCX parser, and a 0x0A-prefixed malformed input fails as a specific PCX structural error, while other formats keep their own content path. Both versions share one direct parser and selected-bit rule: a fixed 128-byte header with version 0..5, encoding 0 (uncompressed) or 1 (RLE), inclusive 16-bit dimensions width = XMax - XMin + 1 and height = YMax - YMin + 1 both greater than 0, and BytesPerLine exactly (width + 1) & ~1; bitsPerPixel, header planes, DPI, the 48-byte header palette, reserved byte, PaletteInfo, screen dimensions and filler are accepted and ignored, and the body always decodes exactly height * 3 * BytesPerLine bytes as three R/G/B plane rows per image row. RLE decodes each image row independently: a control byte below 0xC0 is one literal, a control byte at least 0xC0 is a run of ctrl & 0x3F copies (count 0, a missing value byte, truncated data, an overshoot of the image row and a run crossing image-row boundaries fail specifically, while a run may cross plane rows inside one image row); bytes after the required body, including a dangling control byte, an optional 0x0C VGA EOF palette and extra trailing bytes, are accepted and ignored, and uncompressed data shorter than the fixed body fails specifically. Unsupported versions or encodings, truncated 128-byte headers, non-positive or overflowing dimensions, a BytesPerLine mismatch, a decoded image over 256 MB and a syntactically valid PCX with zero Minimum-level capacity (both versions in Auto, or the explicit version) fail specifically. Selected bits use active pixels only (x < width, y < height) top-down and left-to-right: when every active pixel has R = G = B the carrier is Mono and selects one sample per active pixel from plane 0/R; otherwise it selects pixel-interleaved R, G, B samples per pixel; an active sample is eligible iff 8 <= v <= 247 and contributes v & 1, while padding columns, ineligible values, header bytes, palette, RLE tokens, EOF palette, trailing bytes and trailing selected bits beyond full 13-bit groups are ignored. A valid plain PCX carrier with no embedded file reaches the generic error); or PDF carriers (the manual's .pdf extension is a picker hint only; runtime recognition is by content, not by extension or profile row, with strong non-PDF carrier magics excluded: %PDF- anywhere including arbitrary leading junk with no scan limit, or headerless content with a PDF indirect-object pattern and endobj or endstream; the header version is ignored; % is a delimiter and comment text is tokenized, not skipped (keyword-like words after % still reach the tokenizer, and a standalone top-level comment obj opens the object state so the next real obj opening is ignored until endobj), while literal strings with nested parentheses and escapes, hex strings, names and stream data are skipped; the syntax scanner selects the line ending immediately after top-level keyword token obj, keyword token endobj, and keyword token endstream only for the end of a validated stream, in strict file byte order across all objects, revisions, xrefs and streams, with CR as 1 and LF as 0, CRLF as one slot, space or tab not selected, and the indirect-/Length endstream EOL not selected; a direct /Length stream skips its declared bytes plus one optional EOL and must reach endstream, while an indirect /Length stream skips to endstream; object balance is tracked (a trailing obj without endobj is unclosed, and any object, endobj or endstream token after the final %%EOF is unsupported), while balanced truncation, leading junk, trailing bytes, duplicate EOF, incremental revisions, classic xref tables, xref streams, object streams, PNG and TIFF predictors, compressed streams, unknown or bogus /Filter names, /DecodeParms, /Encrypt and malformed or missing xref, trailer, startxref or EOF markers are accepted and ignored as recovered; PDF versions 1.0 through 2.0 and arbitrary or missing header versions are accepted; PDF input with zero selectable bit positions, capacity below the Minimum admission threshold, bad stream EOLs (bare CR), missing, mismatched, overflowing or over-limit /Length values, missing endstream, unclosed objects or unmatched endobj, trailing objects after %%EOF and local object, stream, selected-bit, token, nesting or string limits fail specifically as OpenPuff: Carrier N: PDF ...; there is no 4.01 or 4.00 PDF bit-rule difference; Minimum-level admission requires at least 128 bits after the 4.00 2984-bit reservation (4.01 selected positions S >= 2223, 4.00 S >= 8684); trailing selected bits beyond full 13-bit groups are ignored; a valid plain PDF carrier with no embedded file reaches the generic error); or SWF carriers (the manual's .swf extension is a picker hint only; runtime recognition is by content at offset 0, with no leading-byte scan, for FWS, CWS or ZWS; only uncompressed FWS is accepted, while compressed CWS and ZWS fail specifically with no zlib or LZMA decode; the u32LE fileLength field at offset 4 must equal the actual file length and the 1-byte version field is ignored; the stage RECT must fit, its values are unrestricted (including negative 15-bit offsets), and its padding bits are selected first; then tags are walked in file order through the required End tag (code 0), ignoring trailing bytes after End; shape tags 2, 22, 32 and 83 require a Character ID and contribute their shape RECT padding bits, DefineSound code 14 with payload at least 7 bytes and MP3 soundFormat 2 (payload longer than 7 bytes) walks sequential MPEG Layer III frames from payload offset 7 (MPEG-1/2/2.5, protection bit 1 only, valid Layer III bitrate and sample-rate table entries, 17/32-byte MPEG-1 or 9/17-byte MPEG-2/2.5 mono/stereo side info, main data starting at 4 + side-info length; CRC frames stop the walk; bad sync, bad header or truncated frames stop the walk and leave the rest unparsed; complete frames except the last contribute every main-data byte after skipping the first main-data byte of each frame), and SoundStreamBlock code 19, tag codes and all other tag payloads are opaque; selected bits are read MSB-first in that order, only floor(S/13)*6 bits enter the shared whitening/framing layer, and trailing S%13 bits are ignored; truncated or malformed 8-byte headers, fileLength mismatch, compressed signatures, RECTs, frame fields, DefineSound payloads shorter than 7 bytes, shape payloads shorter than 2 bytes, truncated shape RECTs, tag overruns, missing End and local tag or MP3-frame limits (4,194,304 each) fail specifically as OpenPuff: Carrier N: SWF ...; both versions share the same SWF bit-selection rule; a structurally valid plain FWS carrier with zero Minimum-level capacity (using the same divisors and 4.00's 2984-bit reservation) is refused as too small at admission; a valid plain SWF carrier with no embedded file and enough capacity reaches the generic error); or one normal ZIP whose supported PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or SWF entries are used in archive order (folders and non-carrier entries are skipped; a ZIP with no PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or SWF entries fails). Supported 3GPP and MP4/M4A carriers start with an ftyp box at offset 0 and use the same ISO BMFF structure: up to 32 tracks, codec independent (audio-only, video or mixed tracks), with per-track stsz/stco/stsc sample tables (constant or per-sample sizes, interleaved chunks allowed) and all chunks inside mdat; co64, iloc, stz2 and malformed, truncated or unsupported structures fail specifically. Format detection is automatic; there is no carrier-format argument. The node editor sends carrier rows in a CFOP envelope, with PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF and ZIP rows expanded in place in top-to-bottom row order. Password A is required and each supplied password must be 8 to 32 printable ASCII characters (0x20 to 0x7E); an empty Password B or C uses Password A. There is no hide-time password dissimilarity check. Bit selection applies to the whole chain: Minimum, Very Low, Low, Medium (default), High, Very High or Maximum. Version Auto tries 4.01 first and then 4.00; an explicit version uses only that layout. Mode Auto checks the data stream then the decoy stream and returns both when both validate (data first), otherwise the one that validates; Data only and Decoy only check one stream. The chain is limited to 16 carriers after ZIP expansion, 256 MB per PNG, JPEG, 3GPP, MP4, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or SWF carrier and 256 MB per recovered file. The stored filename and exact bytes are returned. A wrong password, wrong carrier order, wrong bit level, wrong explicit version, damaged carrier or missing requested stream produces one generic validation error; a valid plain AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or SWF carrier with no hidden file also produces that generic error. Use the original PNG, JPEG, 3GPP, MP4/M4A, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or SWF carriers that OpenPuff wrote; re-saving, recompressing, recoding, remuxing or re-encoding them, including rewriting an FLV or SWF file, re-encoding its MP3 audio, re-encoding a standalone MP3 or rewriting its ID3 tags, re-muxing or re-encoding an MPEG Program Stream, resampling, trimming or rewriting a Next/Sun AU file, or recompressing or rewriting a PCX, PDF or SWF file, can change the carrier bits.",
         args: [{"name":"Password A","type":"string","value":""},{"name":"Password B","type":"string","value":""},{"name":"Password C","type":"string","value":""},{"name":"Bit selection","type":"option","value":["Minimum","Very Low","Low","Medium","High","Very High","Maximum"],"defaultIndex":3},{"name":"Version","type":"option","value":["Auto","4.01","4.00"],"defaultIndex":0},{"name":"Mode","type":"option","value":["Auto","Data only","Decoy only"],"defaultIndex":0}],
         inputType: "ArrayBuffer",
         outputType: "List<File>",

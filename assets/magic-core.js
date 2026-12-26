@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf", "swf"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6145,6 +6145,13 @@
         }
         return false;
     }
+    // SWF content recognition, matching OpenPuff's Step 2 rule: an exact FWS, CWS or ZWS
+    // signature at offset 0, with no extension or leading scan. Short or mismatched headers
+    // still route to the SWF parser; only 1-2 byte prefixes are not recognised.
+    function magicBytesAreSwf(bytes) {
+        if (!bytes || bytes.length < 3 || bytes[1] !== 0x57 || bytes[2] !== 0x53) return false;
+        return bytes[0] === 0x46 || bytes[0] === 0x43 || bytes[0] === 0x5a;
+    }
     function magicBytesArePdf(bytes) {
         const n = bytes.length;
         if (n === 0) return false;
@@ -6174,7 +6181,13 @@
      * "other" is anything Magic cannot name — which is exactly where a raw StegFS volume lands. */
     function magicCarrierKind(bytes) {
         if (!bytes || bytes.length === 0) return "text";
-        if (bytes.length < 12) return magicBytesArePdf(bytes) ? "pdf" : "text";
+        if (bytes.length < 12) {
+            if (magicBytesAreSwf(bytes)) return "swf";
+            return magicBytesArePdf(bytes) ? "pdf" : "text";
+        }
+        // SWF starts at offset 0 and is a strong carrier magic: check it before the bounded
+        // MP3/MPG leading scans so MP3 audio inside DefineSound cannot claim an SWF fixture.
+        if (magicBytesAreSwf(bytes)) return "swf";
         const at = (offset, text) => {
             for (let i = 0; i < text.length; i++) if (bytes[offset + i] !== text.charCodeAt(i)) return false;
             return true;

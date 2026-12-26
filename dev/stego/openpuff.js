@@ -11,10 +11,11 @@
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
  * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
  * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule,
- * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule, and
- * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule):
+ * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule,
+ * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule, and
+ * .buffy/work/openpuff-recon/recovered-swf.md for the SWF rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX and PDF carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and SWF carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -95,6 +96,25 @@
  *     bits: 4.01 has no reservation, 4.00 reserves 2984 bits first. Both versions use the same
  *     parser and bit rule; the trailing S % 13 selected bits are ignored. See
  *     `.buffy/work/openpuff-recon/recovered-pdf.md`;
+ *   - SWF is recognized by content only as an FWS, CWS or ZWS signature at offset 0
+ *     (never by filename extension; .swf/.SWF/.Swf are picker hints only). Only
+ *     uncompressed FWS is accepted: CWS and ZWS are structural unsupported-format
+ *     refusals with no zlib/LZMA body decode. The direct bounds-checked parser requires
+ *     the 8-byte header with u32LE fileLength equal to the input length, a bit-packed
+ *     stage RECT (5-bit nbits, four signed values, byte padding), u16LE frameRate and
+ *     frameCount (ignored), then a short/long tag walk through a required End tag
+ *     (code 0); trailing bytes after End are ignored. Unknown tags are opaque. Shape
+ *     tags 2/22/32/83 parse a RECT at payload offset 2; DefineSound tag 14 parses its
+ *     7-byte header and, for soundFormat 2 MP3, sequential MPEG1/2/2.5 Layer III
+ *     protection=1 frames (mono/stereo side-info lengths; CRC or unsupported frames stop
+ *     the frame walk). Selected bits are streamed from the input view, MSB-first: stage
+ *     RECT padding bits, then tags in file order — shape RECT padding bits, and every
+ *     complete DefineSound MP3 main-data byte after skipping the first main-data byte of
+ *     each frame except the last frame. The trailing S % 13 selected bits are ignored.
+ *     Both versions use the same parser and bit rule. Add admission rejects a
+ *     structurally valid SWF whose Minimum-selection capacity is 0 bytes with a specific
+ *     too-small error (4.01 has no reservation; 4.00 reserves 2984 bits first). See
+ *     `.buffy/work/openpuff-recon/recovered-swf.md`;
  *   - Bitmap is recognized by content as a little-endian BM file header (headerless DIB
  *     is rejected). A direct bounds-checked BMP/DIB parser accepts exactly the recovered
  *     BITMAPCOREHEADER (12), BITMAPINFOHEADER (40), BITMAPV4HEADER (108) and
@@ -272,7 +292,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -2081,6 +2101,7 @@ var CF_OPENPUFF = (function () {
         if (!bytes || bytes.length === 0) return false;
         var n = bytes.length;
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         if (n >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
             bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return false;
         if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return false;
@@ -2415,6 +2436,266 @@ var CF_OPENPUFF = (function () {
             return;
         }
         failPdf(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
+    }
+
+    /* ------------------------------------------------------------ SWF carrier decode
+     * Direct bounds-checked SWF parser and streaming selected-bit walker
+     * (recovered-swf.md). No compression, renderer or selected-bit array: selected
+     * bits are streamed from the input view during the tag walk. Both versions use
+     * the same parser and bit rule; only Minimum-capacity admission differs.
+     */
+    var SWF_RECT_TAG_CODES = [2, 22, 32, 83];
+    var SWF_DEFINE_SOUND_TAG = 14;
+    var SWF_END_TAG = 0;
+    var SWF_MINIMUM_ADMISSIBLE_BITS = 128;
+    var MAX_SWF_TAGS = 4 * 1024 * 1024;
+    var MAX_SWF_MP3_FRAMES = 4 * 1024 * 1024;
+    var SWF_MPEG1_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320];
+    var SWF_MPEG2_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+
+    function failSwf(label, detail) {
+        failFatal(label + ": SWF " + detail);
+    }
+
+    // Content recognition: exact FWS/CWS/ZWS signature at offset 0 only. Extensions
+    // (.swf/.SWF/.Swf) are picker hints and never used. All three signatures route
+    // to the SWF parser; CWS/ZWS are then refused structurally before any body parse.
+    function isSwfInput(bytes) {
+        if (!bytes || bytes.length < 3 || bytes[1] !== 0x57 || bytes[2] !== 0x53) return false;
+        var c = bytes[0];
+        return c === 0x46 || c === 0x43 || c === 0x5a;
+    }
+
+    function swfReadUnsigned(bytes, bitPos, count) {
+        var value = 0;
+        for (var i = 0; i < count; i++) {
+            var pos = bitPos + i;
+            var byte = bytes[Math.floor(pos / 8)];
+            value = value * 2 + ((byte >>> (7 - (pos % 8))) & 1);
+        }
+        return value;
+    }
+
+    function swfReadRect(bytes, rectOffset, limit, label, where) {
+        if (rectOffset >= bytes.length || rectOffset >= limit) {
+            failSwf(label, "truncated " + where + " RECT at offset " + rectOffset + ".");
+        }
+        var bitStart = rectOffset * 8;
+        if (bitStart + 5 > bytes.length * 8) {
+            failSwf(label, "truncated " + where + " RECT bit width at offset " + rectOffset + ".");
+        }
+        var nbits = swfReadUnsigned(bytes, bitStart, 5);
+        var totalBits = 5 + 4 * nbits;
+        var lenBytes = Math.ceil(totalBits / 8);
+        if (rectOffset + lenBytes > limit || rectOffset + lenBytes > bytes.length) {
+            failSwf(label, "truncated " + where + " RECT (" + lenBytes + " bytes at offset " + rectOffset + ").");
+        }
+        return {
+            offset: rectOffset,
+            nbits: nbits,
+            totalBits: totalBits,
+            lenBytes: lenBytes,
+            padStartBit: bitStart + totalBits,
+            padBits: lenBytes * 8 - totalBits
+        };
+    }
+
+    function swfEmitRectPad(bytes, rect, emit) {
+        for (var j = 0; j < rect.padBits; j++) {
+            var pos = rect.padStartBit + j;
+            emit((bytes[Math.floor(pos / 8)] >>> (7 - (pos % 8))) & 1);
+        }
+    }
+
+    function swfMp3HeaderAt(bytes, pos, dataEnd) {
+        if (pos + 4 > dataEnd) return null;
+        var b0 = bytes[pos], b1 = bytes[pos + 1], b2 = bytes[pos + 2], b3 = bytes[pos + 3];
+        if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
+        var version = (b1 >>> 3) & 3;
+        var layer = (b1 >>> 1) & 3;
+        var protection = b1 & 1;
+        if (layer !== 1 || version === 1 || protection !== 1) return null;
+        var bitrateIndex = (b2 >>> 4) & 0x0f;
+        var rateIndex = (b2 >>> 2) & 3;
+        var padding = (b2 >>> 1) & 1;
+        var bitrate = version === 3 ? SWF_MPEG1_BITRATES[bitrateIndex] : SWF_MPEG2_BITRATES[bitrateIndex];
+        var rate;
+        if (version === 3) rate = rateIndex === 0 ? 44100 : rateIndex === 1 ? 48000 : rateIndex === 2 ? 32000 : 0;
+        else if (version === 2) rate = rateIndex === 0 ? 22050 : rateIndex === 1 ? 24000 : rateIndex === 2 ? 16000 : 0;
+        else rate = rateIndex === 0 ? 11025 : rateIndex === 1 ? 12000 : rateIndex === 2 ? 8000 : 0;
+        if (!bitrate || !rate) return null;
+        var frameLen = Math.floor((version === 3 ? 144 : 72) * bitrate * 1000 / rate) + padding;
+        if (frameLen < 4 || pos + frameLen > dataEnd) return null;
+        var mode = (b3 >>> 6) & 3;
+        var mono = mode === 3;
+        var sideLen = version === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+        if (4 + sideLen > frameLen) return null;
+        return {frameLen: frameLen, mainDataStart: pos + 4 + sideLen};
+    }
+
+    function swfWalkDefineSoundMp3(bytes, dataStart, dataEnd, label, emit) {
+        var pos = dataStart;
+        var frameCount = 0;
+        var lastFrameStart = -1;
+        while (pos + 4 <= dataEnd) {
+            var header = swfMp3HeaderAt(bytes, pos, dataEnd);
+            if (!header) break;
+            if (frameCount >= MAX_SWF_MP3_FRAMES) {
+                failSwf(label, "has too many MP3 frames in a DefineSound tag (local limit " + MAX_SWF_MP3_FRAMES + ").");
+            }
+            frameCount++;
+            lastFrameStart = pos;
+            pos += header.frameLen;
+        }
+        if (frameCount >= 2) {
+            var emitPos = dataStart;
+            while (emitPos < lastFrameStart) {
+                var frameHeader = swfMp3HeaderAt(bytes, emitPos, dataEnd);
+                if (!frameHeader) break;
+                var first = frameHeader.mainDataStart + 1;
+                var end = emitPos + frameHeader.frameLen;
+                for (var off = first; off < end; off++) {
+                    var value = bytes[off];
+                    for (var bit = 7; bit >= 0; bit--) emit((value >>> bit) & 1);
+                }
+                emitPos = end;
+            }
+        }
+        return frameCount;
+    }
+
+    function swfWalkSelectedBits(bytes, label, callback) {
+        var n = bytes.length;
+        if (n === 0) failSwf(label, "file is empty.");
+        if (n > MAX_CARRIER_BYTES) failSwf(label, "is larger than 256 MB.");
+        if (n < 8) {
+            failSwf(label, "truncated header (" + n + " bytes, need 8-byte FWS header).");
+        }
+        if (!isSwfInput(bytes)) {
+            failSwf(label, "missing FWS signature at offset 0.");
+        }
+        var signature = String.fromCharCode(bytes[0], bytes[1], bytes[2]);
+        if (signature === "CWS" || signature === "ZWS") {
+            failSwf(label, "compressed " + signature +
+                " signature is unsupported; only uncompressed FWS is accepted (no zlib/LZMA body decode).");
+        }
+        var fileLength = readLE32(bytes, 4);
+        if (fileLength !== n) {
+            failSwf(label, "declared fileLength " + fileLength + " does not equal actual length " + n + ".");
+        }
+        if (n < 9) failSwf(label, "truncated body (no RECT/frame fields).");
+        var selectedCount = 0;
+        function emit(bit) {
+            if (callback) callback(bit);
+            selectedCount++;
+        }
+        var stage = swfReadRect(bytes, 8, n, label, "stage");
+        var frameOffset = 8 + stage.lenBytes;
+        if (frameOffset + 4 > n) {
+            failSwf(label, "truncated frame rate/frame count after stage RECT.");
+        }
+        var cursor = frameOffset + 4;
+        swfEmitRectPad(bytes, stage, emit);
+        var tagCount = 0;
+        var mp3FrameCount = 0;
+        var endFound = false;
+        while (cursor < n) {
+            if (tagCount >= MAX_SWF_TAGS) {
+                failSwf(label, "has too many tags (local limit " + MAX_SWF_TAGS + ").");
+            }
+            if (cursor + 2 > n) failSwf(label, "truncated tag header at offset " + cursor + ".");
+            var headerOffset = cursor;
+            var tagHeader = readLE16(bytes, cursor);
+            cursor += 2;
+            var code = tagHeader >>> 6;
+            var shortLen = tagHeader & 0x3f;
+            var len = shortLen;
+            if (shortLen === 0x3f) {
+                if (cursor + 4 > n) failSwf(label, "truncated long tag length at offset " + cursor + ".");
+                len = readLE32(bytes, cursor);
+                cursor += 4;
+            }
+            var payloadStart = cursor;
+            if (len > n - payloadStart) {
+                failSwf(label, "tag " + tagCount + " (code " + code + ") payload length " + len +
+                    " overruns file at offset " + headerOffset + ".");
+            }
+            var payloadEnd = payloadStart + len;
+            if (SWF_RECT_TAG_CODES.indexOf(code) >= 0) {
+                if (len < 2) {
+                    failSwf(label, "shape tag " + code + " payload too short for character ID (offset " + headerOffset + ").");
+                }
+                var shapeRect = swfReadRect(bytes, payloadStart + 2, payloadEnd, label, "shape tag " + code + " payload");
+                swfEmitRectPad(bytes, shapeRect, emit);
+            } else if (code === SWF_DEFINE_SOUND_TAG) {
+                if (len < 7) {
+                    failSwf(label, "DefineSound tag payload too short (" + len +
+                        " bytes, need 7-byte header) at offset " + headerOffset + ".");
+                }
+                var flags = bytes[payloadStart + 2];
+                var soundFormat = (flags >>> 4) & 0x0f;
+                if (soundFormat === 2 && len > 7) {
+                    mp3FrameCount += swfWalkDefineSoundMp3(bytes, payloadStart + 7, payloadEnd, label, emit);
+                }
+            }
+            tagCount++;
+            cursor = payloadEnd;
+            if (code === SWF_END_TAG) {
+                endFound = true;
+                break;
+            }
+        }
+        if (!endFound) failSwf(label, "tag walk ended without an End tag (code 0).");
+        return {
+            selectedCount: selectedCount,
+            tagCount: tagCount,
+            mp3FrameCount: mp3FrameCount,
+            signature: signature,
+            version: bytes[3],
+            fileLength: fileLength
+        };
+    }
+
+    function parseSwfCarrier(bytes, label) {
+        return swfWalkSelectedBits(bytes, label, null);
+    }
+
+    function makeSwfCarrier(label, bytes) {
+        var structure = parseSwfCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "swf",
+            signature: structure.signature,
+            version: structure.version,
+            fileLength: structure.fileLength,
+            tagCount: structure.tagCount,
+            mp3FrameCount: structure.mp3FrameCount,
+            forEachSelectedBit: function (callback) {
+                if (!callback) return structure.selectedCount;
+                return swfWalkSelectedBits(bytes, label, callback).selectedCount;
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): a zero
+    // result is the too-small warning (<16 CARRIER bytes per carrier), independent of
+    // the selected bit level. 4.01 has no reservation; 4.00 reserves 2984 bits first.
+    function swfMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkSwfMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (swfMinimumCapacityBits(selectedCount, "4.01") >= SWF_MINIMUM_ADMISSIBLE_BITS ||
+                swfMinimumCapacityBits(selectedCount, "4.00") >= SWF_MINIMUM_ADMISSIBLE_BITS) return;
+        } else if (swfMinimumCapacityBits(selectedCount, version) >= SWF_MINIMUM_ADMISSIBLE_BITS) {
+            return;
+        }
+        failSwf(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
     }
 
     /* ------------------------------------------------------------ FLV carrier decode
@@ -2763,8 +3044,10 @@ var CF_OPENPUFF = (function () {
     function isMp3Input(bytes) {
         if (!bytes) return false;
         // A ZIP header followed by stored MP3 frames is still a ZIP carrier; the
-        // ZIP row expansion path handles its entries separately.
+        // ZIP row expansion path handles its entries separately. A strong SWF header
+        // must not be swallowed by the leading-scan MP3 frame check either.
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         var n = bytes.length;
         if (n >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
         if (n >= 4 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && ((bytes[1] >>> 1) & 3) !== 0) return true;
@@ -3017,8 +3300,10 @@ var CF_OPENPUFF = (function () {
     function isMpgInput(bytes) {
         if (!bytes || bytes.length < 4) return false;
         // A ZIP header followed by stored MPG bytes is still a ZIP carrier; the ZIP
-        // row expansion path handles its entries separately (as MP3 does).
+        // row expansion path handles its entries separately (as MP3 does). A strong
+        // SWF header must not be swallowed by the bounded leading MPG start-code scan.
         if (CF_STEGO.isZipInput(bytes)) return false;
+        if (isSwfInput(bytes)) return false;
         if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1) {
             var id = bytes[3];
             if (id === 0xba || id === 0xbb || id === 0xbc || id === 0xbd || id === 0xbe ||
@@ -3433,6 +3718,9 @@ var CF_OPENPUFF = (function () {
             } else if (isPdfInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "pdf"});
+            } else if (isSwfInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "swf"});
             } else if (CF_STEGO.isZipInput(bytes)) {
                 var entries;
                 try {
@@ -3459,6 +3747,7 @@ var CF_OPENPUFF = (function () {
                     else if (isAuInput(entry.data)) entryKind = "au";
                     else if (isPcxInput(entry.data)) entryKind = "pcx";
                     else if (isPdfInput(entry.data)) entryKind = "pdf";
+                    else if (isSwfInput(entry.data)) entryKind = "swf";
                     if (!entryKind) continue;
                     if (entry.data.length > MAX_CARRIER_BYTES) {
                         failOpenPuff(label + " ZIP entry \"" + entry.name + "\" is larger than 256 MB.");
@@ -3470,10 +3759,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -3503,6 +3792,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pdf") {
                     carrier = makePdfCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "swf") {
+                    carrier = makeSwfCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "bmp") {
                     carrier = makeBmpCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "flv") {
@@ -3524,6 +3815,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pdf") failPdf(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "swf") failSwf(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "bmp") failBmp(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "flv") failFlv(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "mp3") failMp3(prepared[i].label, "malformed or truncated carrier.");
@@ -3539,6 +3831,9 @@ var CF_OPENPUFF = (function () {
             }
             if (carrier.kind === "pdf") {
                 checkPdfMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
+            }
+            if (carrier.kind === "swf") {
+                checkSwfMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             decoded.push(carrier);
         }

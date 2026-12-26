@@ -29,10 +29,10 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX and PDF
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and SWF
  * carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
  * failures, ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP,
- * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun and PNG/BMP/AIFF+PCX chains).
+ * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun, PNG/BMP/AIFF+PCX and SWF/PNG/JPEG/BMP/AIFF/PCX/PDF/FLV chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -40,13 +40,14 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all three hundred forty-four committed OpenPuff 4.01/4.00 vendor fixtures
+ * The `OpenPuff` block runs all four hundred eighteen committed OpenPuff 4.01/4.00 vendor fixtures
  * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
  * FLV, twenty-eight MP3, thirty-six MPG, thirty-two Next/Sun (twelve core and twenty
- * accepted shapes), seventy-eight PCX (fourteen core and sixty-four accepted shapes) and
- * eighty-six PDF (twelve core, sixty-four accepted shapes and ten mixed chains)),
+ * accepted shapes), seventy-eight PCX (fourteen core and sixty-four accepted shapes),
+ * eighty-six PDF (twelve core, sixty-four accepted shapes and ten mixed chains) and
+ * seventy-four SWF (twelve core, forty-six accepted shapes and sixteen mixed chains)),
  * including Auto/explicit version, passwords, bit levels, chain order, decoys,
- * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX/PDF structural failures, ZIP/CFOP
+ * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX/PDF/SWF structural failures, ZIP/CFOP
  * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
@@ -1315,7 +1316,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return names;
     }
 
-    check("OpenPuff has three hundred forty-four vendor fixtures", fixtures.length === 344, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has four hundred eighteen vendor fixtures", fixtures.length === 418, JSON.stringify(fixtures.map(f => f.id)));
     const pdfFixtures = fixtures.filter(f => f.id.includes("-pdf-"));
     const pdfCore = ["a", "bcd", "chain", "decoy-data", "decoy-fake", "shape"];
     const pdfShapeFixtures = pdfFixtures.filter(f => f.shape);
@@ -1334,6 +1335,24 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
     }
     check("OpenPuff PDF fixture carrier, payload and member files exist", pdfMissingFiles.length === 0, pdfMissingFiles.join("; "));
+    const swfFixtures = fixtures.filter(f => f.id.includes("-swf-"));
+    const swfCore = ["a", "bcd", "chain", "decoy-data", "decoy-fake", "shape"];
+    const swfShapeFixtures = swfFixtures.filter(f => f.shape);
+    const swfMixedFixtures = swfFixtures.filter(f => f.id.includes("-swf-mixed-"));
+    check("OpenPuff has seventy-four SWF fixtures (twelve core, forty-six accepted shapes and sixteen mixed chains)",
+        swfFixtures.length === 74 &&
+        ["401", "400"].every(prefix => swfCore.every(suffix => swfFixtures.some(f => f.id === `openpuff-${prefix}-swf-${suffix}`))) &&
+        swfShapeFixtures.length === 46 &&
+        swfShapeFixtures.every(f => typeof f.shapeDescription === "string" && f.shapeDescription.length > 0) &&
+        swfMixedFixtures.length === 16,
+        `${swfFixtures.length} SWF fixtures (${swfShapeFixtures.length} shapes)`);
+    const swfMissingFiles = [];
+    for (const fixture of swfFixtures) {
+        for (const rel of [fixture.carrier, fixture.payload, ...(fixture.members || [])]) {
+            if (!fs.existsSync(new URL(rel, fixtureDir))) swfMissingFiles.push(`${fixture.id}: ${rel}`);
+        }
+    }
+    check("OpenPuff SWF fixture carrier, payload and member files exist", swfMissingFiles.length === 0, swfMissingFiles.join("; "));
     const zipOrderProblems = [];
     for (const fixture of fixtures) {
         if (!fixture.carrier.endsWith(".zip") || !fixture.parameters || !Array.isArray(fixture.parameters.carrierOrder)) continue;
@@ -1584,6 +1603,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names PDF entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no PDF entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names SWF entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no SWF entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1591,7 +1613,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -2136,7 +2158,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2297,10 +2319,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2308,7 +2330,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2552,10 +2574,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -3064,7 +3086,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3520,7 +3542,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
             () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
         const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
-        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
             () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
@@ -3924,7 +3946,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["PES length lands inside file on non-block", Buffer.concat([mpgPack2, Buffer.from([0x00, 0x00, 0x01, 0xe0, 0, 1, 0xaa, 0xbb])]), "Carrier 1: MPG"],
             ["small VOB-like PS has too little Medium capacity", mpgPack2, "Carrier 1: MPG carrier is too small"],
             ["raw MPEG video elementary stream", Buffer.from([0x00, 0x00, 0x01, 0xb3, 1, 2, 3, 4]), "Carrier 1: MPG raw MPEG elementary video streams are not supported."],
-            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX, PDF or ZIP file"]
+            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX, PDF, SWF or ZIP file"]
         ];
         for (const [tag, carrier, fragment] of mpgStructuralCases) {
             await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported MPG (${tag}) as a specific error`,
@@ -4143,8 +4165,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         ["truncated .snd magic only", Buffer.from(".snd", "latin1"), "Carrier 1: Next/Sun truncated dataOffset word at offset 4."],
         ["truncated 12-byte header", makeOpenPuffAu().subarray(0, 12), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 12."],
         ["truncated 20-byte header", makeOpenPuffAu().subarray(0, 20), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 20."],
-        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file."],
-        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file."],
+        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file."],
+        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file."],
         ["dataOffset 16", makeOpenPuffAu({dataOffset: 16}), "Carrier 1: Next/Sun dataOffset 16 is below the 24-byte header size."],
         ["dataOffset 23", makeOpenPuffAu({dataOffset: 23}), "Carrier 1: Next/Sun dataOffset 23 is below the 24-byte header size."],
         ["dataOffset equals EOF", makeOpenPuffAu({data: Buffer.alloc(0)}), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 24."],
@@ -4445,7 +4467,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const readFixture = (name) => fs.readFileSync(new URL(name, fixtureDir));
         const pcxArgs = (version, p = {A: PCX_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
+        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
 
         function makePcxHeader(o = {}) {
             const width = o.width == null ? 2 : o.width;
@@ -4807,7 +4829,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const readFixture = name => fs.readFileSync(new URL(name, fixtureDir));
         const pdfArgs = (version, p = {A: PDF_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const pdfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF or ZIP file.";
+        const pdfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
 
         function makeSyntheticPdf({objects = 1112, eol = "\r", header, before = "", after = "", suffix} = {}) {
             const head = header === undefined ? `%PDF-1.4${eol}` : header;
@@ -5101,6 +5123,350 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                 }
             }
         }
+    }
+
+    // SWF vendor fixtures, content recognition, parser boundaries, ZIP/CFOP and mixed chains.
+    {
+        const SWF_A = "OpenPuff-Aiff-Alpha-94";
+        const SWF_B = "Amber$Falcon-58";
+        const SWF_C = "Jasper#Lantern-47";
+        const SWF_DEC = "Cobalt!Lantern-84";
+        const SWF_FAKE = "Saffron%Harbor-39";
+        const SWF_W_A = "Wrong-Swift-Alpha-99";
+        const SWF_W_B = "Wrong-Swift-Beta-99";
+        const SWF_W_C = "Wrong-Swift-Gamma-99";
+        const swfRead = name => fs.readFileSync(new URL(name, fixtureDir));
+        const swfArgs = (version, p = {A: SWF_A}, level = "Medium", mode = "Auto") =>
+            [p.A || "", p.B || "", p.C || "", level, version, mode];
+        const swfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
+        const swfBinaryInvalid = "Input must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.";
+
+        function swfOf(body) {
+            const out = Buffer.alloc(8 + body.length);
+            out.write("FWS", 0, "latin1");
+            out[3] = 10;
+            out.writeUInt32LE(out.length, 4);
+            Buffer.from(body).copy(out, 8);
+            return out;
+        }
+        function swfShortTag(code, len) {
+            const header = (code << 6) | (len & 0x3f);
+            return Buffer.from([header & 0xff, (header >> 8) & 0xff]);
+        }
+        function makeSwfPlainEnough() {
+            const shapePayload = Buffer.concat([Buffer.from([0, 0]), Buffer.from([0x78, 0, 0, 0, 0, 0, 0, 0, 0])]);
+            const shapeTag = Buffer.concat([swfShortTag(2, shapePayload.length), shapePayload]);
+            const parts = [Buffer.from([0x78, 0, 0, 0, 0, 0, 0, 0, 0]), Buffer.alloc(4)];
+            for (let i = 0; i < 1241; i++) parts.push(shapeTag);
+            parts.push(Buffer.from([0, 0]));
+            return swfOf(Buffer.concat(parts));
+        }
+        function flipSwfSelectedBits(buf) {
+            const out = Buffer.from(buf);
+            let flipped = 0;
+            function flipRectPadding(start) {
+                const nbits = out[start] >>> 3;
+                const rectBits = 5 + 4 * nbits;
+                const rectBytes = Math.ceil(rectBits / 8);
+                const pad = rectBytes * 8 - rectBits;
+                for (let bit = 0; bit < pad; bit++) {
+                    out[start + rectBytes - 1] ^= 1 << bit;
+                    flipped++;
+                }
+            }
+            flipRectPadding(8);
+            const stageBytes = Math.ceil((5 + 4 * (out[8] >>> 3)) / 8);
+            let tagPos = 8 + stageBytes + 4;
+            while (tagPos + 2 <= out.length) {
+                const header = out.readUInt16LE(tagPos);
+                const code = header >>> 6;
+                let len = header & 0x3f;
+                tagPos += 2;
+                if (len === 0x3f) {
+                    len = out.readUInt32LE(tagPos);
+                    tagPos += 4;
+                }
+                const payloadStart = tagPos;
+                const payloadEnd = payloadStart + len;
+                if (payloadEnd > out.length) break;
+                if ([2, 22, 32, 83].includes(code) && len > 2) flipRectPadding(payloadStart + 2);
+                if (code === 14 && len > 7 && ((out[payloadStart + 2] >>> 4) & 0x0f) === 2) {
+                    const frames = [];
+                    let p = payloadStart + 7;
+                    while (p + 4 <= payloadEnd) {
+                        const b0 = out[p], b1 = out[p + 1], b2 = out[p + 2], b3 = out[p + 3];
+                        if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) break;
+                        const ver = (b1 >>> 3) & 3, layer = (b1 >>> 1) & 3, protection = b1 & 1;
+                        if (layer !== 1 || ver === 1 || protection !== 1) break;
+                        const bitrateIndex = (b2 >>> 4) & 0x0f, rateIndex = (b2 >>> 2) & 3, pad = (b2 >>> 1) & 1;
+                        const table = ver === 3 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+                            : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+                        const rates = ver === 3 ? [44100, 48000, 32000] : ver === 2 ? [22050, 24000, 16000] : [11025, 12000, 8000];
+                        const bitrate = table[bitrateIndex], rate = rateIndex < 3 ? rates[rateIndex] : 0;
+                        if (!bitrate || !rate) break;
+                        const frameLen = Math.floor((ver === 3 ? 144 : 72) * bitrate * 1000 / rate) + pad;
+                        if (frameLen < 4 || p + frameLen > payloadEnd) break;
+                        const mono = (b3 >>> 6) === 3;
+                        const sideLen = ver === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+                        if (4 + sideLen > frameLen) break;
+                        frames.push({start: p, frameLen, mainStart: p + 4 + sideLen});
+                        p += frameLen;
+                    }
+                    for (let fi = 0; fi < frames.length - 1 && flipped < 512; fi++) {
+                        const frame = frames[fi];
+                        for (let off = frame.mainStart + 1; off < frame.start + frame.frameLen && flipped < 512; off++) {
+                            const take = Math.min(8, 512 - flipped);
+                            out[off] ^= (1 << take) - 1;
+                            flipped += take;
+                        }
+                    }
+                }
+                if (code === 0) break;
+                tagPos = payloadEnd;
+            }
+            return {bytes: out, flipped};
+        }
+
+        for (const fixture of fixtures.filter(f => f.id.includes("-swf-") && f.shape)) {
+            const wrong = fixture.values[4] === "4.01" ? "4.00" : "4.01";
+            const wrongValues = fixture.values.slice();
+            wrongValues[4] = wrong;
+            await expectOpenPuffThrow(`OpenPuff rejects ${fixture.id} with explicit wrong Version ${wrong}`,
+                () => runOpFile(fixture.operation, swfRead(fixture.carrier), wrongValues), "generic");
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const a = swfRead(`openpuff-${prefix}-swf-a.swf`);
+            const aPayload = swfRead(`openpuff-${prefix}-swf-a.payload.txt`);
+            const bcd = swfRead(`openpuff-${prefix}-swf-bcd.swf`);
+            const bcdPayload = swfRead(`openpuff-${prefix}-swf-bcd.payload.bin`);
+            const chain1 = swfRead(`openpuff-${prefix}-swf-chain-1.swf`);
+            const chain2 = swfRead(`openpuff-${prefix}-swf-chain-2.swf`);
+            const chainZip = swfRead(`openpuff-${prefix}-swf-chain.zip`);
+            const chainPayload = swfRead(`openpuff-${prefix}-swf-chain.payload.txt`);
+            const decoy = swfRead(`openpuff-${prefix}-swf-decoy.swf`);
+            const decoyRealPayload = swfRead(`openpuff-${prefix}-swf-decoy-real.payload.txt`);
+            const decoyFakePayload = swfRead(`openpuff-${prefix}-swf-decoy-fake.payload.txt`);
+            const shape = swfRead(`openpuff-${prefix}-swf-shape.swf`);
+
+            const aData = await runOpFile("OpenPuff Extract", a, swfArgs(version, {A: SWF_A}, "Medium", "Data only"));
+            bytes(`OpenPuff ${version} SWF A Data only`, aData.bytes, aPayload);
+            check(`OpenPuff ${version} SWF A Data only stored file name`, aData.name === "openpuff-swf-note.txt", `got ${aData.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} SWF A carrier`,
+                () => runOpFile("OpenPuff Extract", a, swfArgs(version, {A: SWF_A}, "Medium", "Decoy only")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} SWF A carrier`,
+                () => runOpFile("OpenPuff Extract", a, swfArgs(version, {A: SWF_W_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} SWF Medium carrier`,
+                () => runOpFile("OpenPuff Extract", a, swfArgs(version, {A: SWF_A}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", a, swfArgs(other, {A: SWF_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF shape with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", shape, swfArgs(other)), "generic");
+
+            const bcdGot = await runOpFile("OpenPuff Extract", bcd, swfArgs(version, {A: SWF_A, B: SWF_B, C: SWF_C}, "Maximum"));
+            bytes(`OpenPuff ${version} SWF BCD Maximum`, bcdGot.bytes, bcdPayload);
+            check(`OpenPuff ${version} SWF BCD stored file name`, bcdGot.name === "openpuff-swf-data.bin", `got ${bcdGot.name}`);
+            for (const [tag, pw, level, selectedVersion] of [
+                ["missing B/C", {A: SWF_A}, "Maximum", version],
+                ["missing C", {A: SWF_A, B: SWF_B}, "Maximum", version],
+                ["wrong A", {A: SWF_W_A, B: SWF_B, C: SWF_C}, "Maximum", version],
+                ["wrong B", {A: SWF_A, B: SWF_W_B, C: SWF_C}, "Maximum", version],
+                ["wrong C", {A: SWF_A, B: SWF_B, C: SWF_W_C}, "Maximum", version],
+                ["wrong level", {A: SWF_A, B: SWF_B, C: SWF_C}, "Medium", version],
+                ["wrong explicit version", {A: SWF_A, B: SWF_B, C: SWF_C}, "Maximum", other]
+            ]) {
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} SWF BCD ${tag}`,
+                    () => runOpFile("OpenPuff Extract", bcd, swfArgs(selectedVersion, pw, level)), "generic");
+            }
+            for (const selected of [version, "Auto"]) {
+                const cfopBcd = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([bcd]),
+                    swfArgs(selected, {A: SWF_A, B: SWF_B, C: SWF_C}, "Maximum"));
+                bytes(`OpenPuff ${version} SWF BCD CFOP (${selected})`, cfopBcd.bytes, bcdPayload);
+                check(`OpenPuff ${version} SWF BCD CFOP stored file name (${selected})`,
+                    cfopBcd.name === "openpuff-swf-data.bin", `got ${cfopBcd.name}`);
+            }
+
+            for (const selected of [version, "Auto"]) {
+                const chainGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), swfArgs(selected));
+                bytes(`OpenPuff ${version} SWF chain CFOP (${selected})`, chainGot.bytes, chainPayload);
+                check(`OpenPuff ${version} SWF chain CFOP stored file name (${selected})`,
+                    chainGot.name === "openpuff-swf-chain.txt", `got ${chainGot.name}`);
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects the reversed ${version} SWF chain`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain2, chain1]), swfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF chain carrier 1 alone`,
+                () => runOpFile("OpenPuff Extract", chain1, swfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF chain carrier 2 alone`,
+                () => runOpFile("OpenPuff Extract", chain2, swfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF chain with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, swfArgs(other)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects an extra different carrier in the middle of the ${version} SWF chain`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, a, chain2]), swfArgs(version)), "generic");
+            const extraEnd = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2, a]), swfArgs(version));
+            bytes(`OpenPuff ${version} SWF chain ignores an extra trailing carrier as recovered`, extraEnd.bytes, chainPayload);
+            check(`OpenPuff ${version} SWF chain extra trailing carrier stored file name`,
+                extraEnd.name === "openpuff-swf-chain.txt", `got ${extraEnd.name}`);
+
+            const swfZipJunk = makeOpenPuffZip([
+                {name: "junk-before.txt", data: Buffer.from("ignore me")},
+                {name: "chain-1.swf", data: chain1},
+                {name: "readme.bin", data: Buffer.from([1, 2, 3, 4])},
+                {name: "chain-2.swf", data: chain2},
+                {name: "junk-after.txt", data: Buffer.from("ignore me too")}
+            ]);
+            const swfZipDeflated = makeOpenPuffZip([
+                {name: "chain-1.swf", data: chain1, method: 8},
+                {name: "chain-2.swf", data: chain2, method: 8}
+            ]);
+            const swfZipReversed = makeOpenPuffZip([
+                {name: "chain-2.swf", data: chain2},
+                {name: "chain-1.swf", data: chain1}
+            ]);
+            for (const selected of [version, "Auto"]) {
+                const junkZipGot = await runOpFile("OpenPuff Extract", swfZipJunk, swfArgs(selected));
+                bytes(`OpenPuff ${version} SWF ZIP skips junk and keeps entry order (${selected})`, junkZipGot.bytes, chainPayload);
+                check(`OpenPuff ${version} SWF ZIP junk skipped stored file name (${selected})`,
+                    junkZipGot.name === "openpuff-swf-chain.txt", `got ${junkZipGot.name}`);
+            }
+            const deflatedZipGot = await runOpFile("OpenPuff Extract", swfZipDeflated, swfArgs(version));
+            bytes(`OpenPuff ${version} SWF ZIP deflated entries`, deflatedZipGot.bytes, chainPayload);
+            check(`OpenPuff ${version} SWF ZIP deflated stored file name`,
+                deflatedZipGot.name === "openpuff-swf-chain.txt", `got ${deflatedZipGot.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects reversed SWF chain entries in a ${version} ZIP`,
+                () => runOpFile("OpenPuff Extract", swfZipReversed, swfArgs(version)), "generic");
+            const singleZip = makeOpenPuffZip([{name: "a.swf", data: a}]);
+            const singleZipGot = await runOpFile("OpenPuff Extract", singleZip, swfArgs(version));
+            bytes(`OpenPuff ${version} single SWF A in ZIP`, singleZipGot.bytes, aPayload);
+            check(`OpenPuff ${version} single SWF A in ZIP stored file name`,
+                singleZipGot.name === "openpuff-swf-note.txt", `got ${singleZipGot.name}`);
+            for (const selected of [version, "Auto"]) {
+                const cfopRowGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([swfZipJunk]), swfArgs(selected));
+                bytes(`OpenPuff ${version} SWF CFOP row containing ZIP expands in place (${selected})`,
+                    cfopRowGot.bytes, chainPayload);
+                check(`OpenPuff ${version} SWF CFOP ZIP row stored file name (${selected})`,
+                    cfopRowGot.name === "openpuff-swf-chain.txt", `got ${cfopRowGot.name}`);
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} SWF carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.swf", data: a, flags: 1}]), swfArgs(version)),
+                "specific", "secret.swf");
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} SWF carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.swf", data: a, method: 12}]), swfArgs(version)),
+                "specific", "weird.swf");
+            const seventeenSwf = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.swf`, data: a}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} SWF carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenSwf), swfArgs(version)),
+                "specific", "too many carriers");
+            await expectOpenPuffThrow(`OpenPuff ${version} ZIP with only a plain-text .swf entry names no SWF entries`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "notes.swf", data: Buffer.from("plain text, not SWF")}]), swfArgs(version)),
+                "specific", "no SWF entries");
+
+            for (const [tag, p, payload, stored, modes] of [
+                ["decoy data", {A: SWF_DEC}, decoyRealPayload, "openpuff-swf-real.txt", ["Auto", "Data only"]],
+                ["decoy fake", {A: SWF_FAKE}, decoyFakePayload, "openpuff-swf-fake.txt", ["Auto", "Decoy only"]]
+            ]) {
+                for (const mode of modes) {
+                    const got = await runOpFile("OpenPuff Extract", decoy, swfArgs(version, p, "Medium", mode));
+                    bytes(`OpenPuff ${version} SWF ${tag} ${mode}`, got.bytes, payload);
+                    check(`OpenPuff ${version} SWF ${tag} ${mode} stored file name`, got.name === stored, `got ${got.name}`);
+                }
+                const wrongMode = tag === "decoy data" ? "Decoy only" : "Data only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} SWF ${tag} in ${wrongMode} mode`,
+                    () => runOpFile("OpenPuff Extract", decoy, swfArgs(version, p, "Medium", wrongMode)), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} SWF ${tag} with a wrong password`,
+                    () => runOpFile("OpenPuff Extract", decoy, swfArgs(version, {A: SWF_W_A}, "Medium", "Auto")), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} SWF ${tag} with a wrong bit level`,
+                    () => runOpFile("OpenPuff Extract", decoy, swfArgs(version, p, "High", "Auto")), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} SWF ${tag} with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", decoy, swfArgs(other, p, "Medium", "Auto")), "generic");
+            }
+
+            const damaged = flipSwfSelectedBits(a);
+            check(`OpenPuff ${version} SWF damaged-carrier test flips 512 selected bits`,
+                damaged.flipped === 512, String(damaged.flipped));
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF carrier with flipped selected bits`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, swfArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} SWF carrier with flipped selected bits in Auto`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, swfArgs("Auto")), "generic");
+
+            for (const mixed of [
+                {kind: "png", ext1: "swf", ext2: "png", tag: "SWF/PNG"},
+                {kind: "pngrev", ext1: "png", ext2: "swf", tag: "PNG/SWF"},
+                {kind: "jpeg", ext1: "swf", ext2: "jpg", tag: "SWF/JPEG"},
+                {kind: "bmp", ext1: "swf", ext2: "bmp", tag: "SWF/BMP"},
+                {kind: "aiff", ext1: "swf", ext2: "aif", tag: "SWF/AIFF"},
+                {kind: "pcx", ext1: "swf", ext2: "pcx", tag: "SWF/PCX"},
+                {kind: "pdf", ext1: "swf", ext2: "pdf", tag: "SWF/PDF"},
+                {kind: "flv", ext1: "swf", ext2: "flv", tag: "SWF/FLV"}
+            ]) {
+                const first = swfRead(`openpuff-${prefix}-swf-mixed-${mixed.kind}-1.${mixed.ext1}`);
+                const second = swfRead(`openpuff-${prefix}-swf-mixed-${mixed.kind}-2.${mixed.ext2}`);
+                const expected = swfRead(`openpuff-${prefix}-swf-mixed-${mixed.kind}.payload.txt`);
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), swfArgs(selected));
+                    bytes(`OpenPuff mixed ${mixed.tag} CFOP chain (${version}, ${selected})`, got.bytes, expected);
+                    check(`OpenPuff mixed ${mixed.tag} CFOP chain stored file name (${version}, ${selected})`,
+                        got.name === "openpuff-mixed-swf.txt", `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${mixed.tag} CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), swfArgs(version)), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), swfArgs(other)), "generic");
+            }
+        }
+
+        const plainSwf = makeSwfPlainEnough();
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid synthetic SWF (${selected})`,
+                () => runOpFile("OpenPuff Extract", plainSwf, swfArgs(selected)), "generic");
+        }
+        const minimalSwf = swfOf(Buffer.from([0x00, 0, 0, 0, 0, 0, 0]));
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff synthetic SWF with zero Minimum capacity is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", minimalSwf, swfArgs(selected)), "specific", "SWF carrier capacity at Minimum");
+        }
+        const swfBase = swfRead("openpuff-401-swf-a.swf");
+        const swfLenLong = Buffer.from(swfBase); swfLenLong.writeUInt32LE(swfBase.length + 1, 4);
+        const swfLenShort = Buffer.from(swfBase); swfLenShort.writeUInt32LE(swfBase.length - 1, 4);
+        const swfLenZero = Buffer.from(swfBase); swfLenZero.writeUInt32LE(0, 4);
+        const swfCws = Buffer.from(swfBase); swfCws.write("CWS", 0, "latin1");
+        const swfZws = Buffer.from(swfBase); swfZws.write("ZWS", 0, "latin1");
+        const swfBadSig = Buffer.from(swfBase); swfBadSig.write("XWS", 0, "latin1");
+        const swfHeader5 = Buffer.from([0x00, 0, 0, 0, 0]);
+        const swfMalformed = [
+            ["3-byte FWS header", Buffer.from("FWS", "latin1"), "Carrier 1: SWF truncated header"],
+            ["3-byte CWS header", Buffer.from("CWS", "latin1"), "Carrier 1: SWF truncated header"],
+            ["3-byte ZWS header", Buffer.from("ZWS", "latin1"), "Carrier 1: SWF truncated header"],
+            ["fileLength too long", swfLenLong, "SWF declared fileLength"],
+            ["fileLength too short", swfLenShort, "SWF declared fileLength"],
+            ["fileLength zero", swfLenZero, "SWF declared fileLength"],
+            ["truncated tail", swfBase.subarray(0, swfBase.length - 1), "SWF declared fileLength"],
+            ["compressed CWS", swfCws, "compressed CWS signature is unsupported"],
+            ["compressed ZWS", swfZws, "compressed ZWS signature is unsupported"],
+            ["truncated stage RECT", swfOf(Buffer.from([0x78])), "SWF truncated stage RECT"],
+            ["truncated frame fields", swfOf(Buffer.from([0x00])), "truncated frame rate/frame count"],
+            ["missing End tag", swfOf(swfHeader5), "without an End tag"],
+            ["truncated short tag header", swfOf(Buffer.from([0x00, 0, 0, 0, 0, 0x00])), "truncated tag header"],
+            ["truncated long tag length", swfOf(Buffer.concat([swfHeader5, swfShortTag(0, 0x3f), Buffer.from([1, 2])])), "truncated long tag length"],
+            ["tag overrun", swfOf(Buffer.concat([swfHeader5, swfShortTag(1, 3)])), "overruns file"],
+            ["shape payload too short", swfOf(Buffer.concat([swfHeader5, swfShortTag(2, 1), Buffer.from([0])])), "shape tag 2 payload too short"],
+            ["shape RECT truncated", swfOf(Buffer.concat([swfHeader5, swfShortTag(2, 3), Buffer.from([0, 0, 0x78])])), "truncated shape tag 2 payload RECT"],
+            ["DefineSound payload too short", swfOf(Buffer.concat([swfHeader5, swfShortTag(14, 6), Buffer.alloc(6)])), "DefineSound tag payload too short"]
+        ];
+        for (const [tag, buf, fragment] of swfMalformed) {
+            for (const selected of ["Auto", "4.01", "4.00"]) {
+                await expectOpenPuffThrow(`OpenPuff rejects malformed SWF (${tag}, ${selected}) specifically`,
+                    () => runOpFile("OpenPuff Extract", buf, swfArgs(selected)), "specific", fragment);
+            }
+        }
+        await expectOpenPuffThrow("OpenPuff rejects a non-SWF signature XWS as an invalid carrier",
+            () => runOpFile("OpenPuff Extract", swfBadSig, swfArgs("Auto")), "specific", swfInvalid);
+        await expectOpenPuffThrow("OpenPuff rejects a 1-byte F input as a non-carrier, not SWF",
+            () => runOpFile("OpenPuff Extract", Buffer.from("F", "latin1"), swfArgs("Auto")), "specific", swfInvalid);
+        await expectOpenPuffThrow("OpenPuff rejects a 2-byte FW input as a non-carrier, not SWF",
+            () => runOpFile("OpenPuff Extract", Buffer.from("FW", "latin1"), swfArgs("Auto")), "specific", swfInvalid);
+        await expectOpenPuffThrow("OpenPuff rejects a non-binary SWF-stream input with the binary stream message",
+            () => T.openpuff.extractInput("not a binary stream", {passwordA: SWF_A, passwordB: "", passwordC: "", bitLevel: "Medium", version: "Auto", mode: "Auto"}),
+            "specific", swfBinaryInvalid);
     }
 }
 

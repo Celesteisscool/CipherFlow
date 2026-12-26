@@ -8,6 +8,7 @@
  * .buffy/work/openpuff-recon/recovered-aiff.md for the AIFF rule,
  * .buffy/work/openpuff-recon/recovered-bmp.md for the Bitmap (BMP/DIB) rule,
  * .buffy/work/openpuff-recon/recovered-flv.md for the FLV rule,
+ * .buffy/work/openpuff-recon/recovered-tga.md for the TGA rule,
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
  * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
  * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule,
@@ -15,7 +16,7 @@
  * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule, and
  * .buffy/work/openpuff-recon/recovered-swf.md for the SWF rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and SWF carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, TGA, MP3, MPG, Next/Sun, PCX, PDF and SWF carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -137,10 +138,42 @@
  *     StreamIDs in file order (MSB-first), then unused MP3 reservoir gap bits from MP3
  *     audio tags (type 8, high nibble 0x20): concatenate payloads after the FLV audio
  *     header, parse MPEG1 Layer III frames/side info, merge used intervals
- *     [R*8 - main_data_begin*8, + sum(part2_3_length)), take the complement, and keep
- *     only gap intervals ending at or before the second-last frame's main-data start
- *     (drop crossing gaps whole), read MSB-first. S seeds whitening and trailing S % 13
- *     bits are ignored; both versions use the same parser and bit rule;
+ *     [R*8 - main_data_begin*8, + sum(part2_3_length)), take the complement (zero-length
+ *     used intervals still split gaps at their position), keep only gaps wholly inside
+ *     one frame and ending at or before the last frame's main-data start, drop a gap
+ *     ending on a frame boundary unless the used interval ending at its start belongs to
+ *     the frame containing the gap (the leading bit-0 gap is kept), and start any gap
+ *     that begins on a frame boundary 8 bits later; read MSB-first. S seeds whitening
+ *     and trailing S % 13 bits are ignored; both versions use the same parser and bit
+ *     rule;
+ *   - TGA is recognized by content only (never by filename extension; .tga/.TGA/.Tga
+ *     and .vda/.icb/.vst are picker hints only) as an 18+ byte input whose image type
+ *     byte 2 is 2/3/10/11 with a compatible pixel depth byte 16: 24 or 32 for
+ *     true-color types 2/10, 8 for grayscale types 3/11. Color-map fields, origins,
+ *     descriptor, image ID and body/trailing bytes are not part of the predicate. The
+ *     TGA check runs after the strong PNG/JPEG/3GPP/MP4/AIFF/Bitmap/FLV magics and
+ *     before the MPG/MP3/Next/Sun/PCX/PDF/SWF/ZIP checks (so an image ID length 0x0A
+ *     or embedded MP3/MPG/PDF markers stay TGA). A direct bounds-checked parser reads
+ *     the 18-byte little-endian header, starts the body at 18 + image ID length, and
+ *     ignores colorMapType/all color-map fields (palette bytes become pixel bytes),
+ *     xOrigin/yOrigin and descriptor bits. Only image types 2/3 (uncompressed) and
+ *     10/11 (RLE) at depths 24/32 (true-color) or 8 (grayscale) are accepted;
+ *     uncompressed bodies need width*height*bytesPerPixel bytes; RLE is a flat pixel
+ *     stream (packets 1..128 pixels, may cross scanlines or overshoot the last pixel;
+ *     overshoot is validated and ignored, consumed packets stop at width*height pixels,
+ *     remaining bytes are trailing). No footer validation: trailing/footer/extension
+ *     bytes are preserved and ignored. File and decoded pixel sizes are capped at
+ *     256 MB; width or height 0 parses with S=0 and fails Minimum admission. Selected
+ *     bits are decoded pixels in file order (descriptor/origin never flip/reorder),
+ *     channels B,G,R for 24-bit and B,G,R skipping alpha for 32-bit (no Mono collapse),
+ *     one sample per pixel for 8-bit; eligible samples are 8 <= v <= 247 and the bit
+ *     is v & 1. S seeds whitening and the trailing S % 13 bits are ignored. Both
+ *     versions use the same parser and bit rule. Add admission requires Minimum
+ *     capacity (divisor 8) >= 128 bits (16 CARRIER bytes): 4.01 has no reservation,
+ *     4.00 requires unwh >= 2984 and reserves 2984 bits first; Auto admits if either
+ *     version admits. Structural faults are specific fatal `OpenPuff: Carrier N: TGA
+ *     ...` errors; a valid plain carrier reaches the generic error. See
+ *     `.buffy/work/openpuff-recon/recovered-tga.md`;
  *   - MP3 is recognized by content: leading ID3v2 tag bytes, an MPEG audio sync with a
  *     nonzero layer, or a bounded leading scan for a complete unprotected Layer III frame.
  *     A direct bounds-checked parser accepts optional leading ID3v2.2/2.3/2.4 tags
@@ -292,7 +325,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -2703,9 +2736,11 @@ var CF_OPENPUFF = (function () {
      * (recovered-flv.md). No media/video decoder and no selected-bit array: selected
      * bits are each tag's 24 StreamID bits in file order, followed by the kept unused
      * MP3 reservoir gap bits. MP3 frames are analyzed from the concatenated FLV MP3
-     * audio payloads (type 8, high nibble 0x20); gap intervals that end after the
-     * second-last MP3 frame's main-data start are omitted whole. Both versions use the
-     * same parser and bit rule.
+     * audio payloads (type 8, high nibble 0x20); zero-length used intervals split raw
+     * gaps, only gaps inside one frame and ending at or before the last frame's main-data
+     * start are kept, boundary-ending gaps require their ending used interval's owner to
+     * match the gap's frame, and gaps starting on a frame boundary skip 8 bits. Both
+     * versions use the same parser and bit rule.
      */
     var MAX_FLV_TAGS = 4 * 1024 * 1024;
     var MAX_FLV_MP3_FRAMES = 1024 * 1024;
@@ -2875,10 +2910,62 @@ var CF_OPENPUFF = (function () {
         }
         var totalBits = R * 8;
         var used = [];
-        for (var i = 0; i < frameCount; i++) {
-            var a = frameUsedStart[i] < 0 ? 0 : frameUsedStart[i];
-            var b = frameUsedEnd[i] > totalBits ? totalBits : frameUsedEnd[i];
-            if (b > a) used.push([a, b]);
+        var endOwners = Object.create(null);
+        var splitPoints = [];
+        function addEndOwner(bit, owner) {
+            var existing = endOwners[bit];
+            if (existing === undefined) endOwners[bit] = owner;
+            else if (typeof existing === "number") {
+                if (existing !== owner) endOwners[bit] = [existing, owner];
+            } else if (existing.indexOf(owner) < 0) {
+                existing.push(owner);
+            }
+        }
+        function hasEndOwner(bit, owner) {
+            var existing = endOwners[bit];
+            if (existing === undefined) return false;
+            if (typeof existing === "number") return existing === owner;
+            for (var q = 0; q < existing.length; q++) {
+                if (existing[q] === owner) return true;
+            }
+            return false;
+        }
+        function frameOfBit(g) {
+            var lo = 0, hi = frameCount - 1;
+            while (lo < hi) {
+                var mid = (lo + hi + 1) >> 1;
+                if (frameR[mid] * 8 <= g) lo = mid;
+                else hi = mid - 1;
+            }
+            return lo;
+        }
+        function isBoundaryBit(g) {
+            if ((g & 7) !== 0) return false;
+            var byte = g >>> 3;
+            if (byte === R) return true;
+            var lo = 0, hi = frameCount - 1;
+            while (lo <= hi) {
+                var mid = (lo + hi) >> 1;
+                var r = frameR[mid];
+                if (r === byte) return true;
+                if (r < byte) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            return false;
+        }
+        var i;
+        for (i = 0; i < frameCount; i++) {
+            var a0 = frameUsedStart[i];
+            var a = a0 < 0 ? 0 : a0;
+            var e0 = frameUsedEnd[i];
+            var b = e0 > totalBits ? totalBits : e0;
+            if (b > a) {
+                used.push([a, b]);
+                addEndOwner(b, i);
+            } else if (a > 0 && a < totalBits) {
+                // Zero-length used intervals still split raw gaps at their position.
+                splitPoints.push(a);
+            }
         }
         used.sort(function (x, y) { return x[0] - y[0]; });
         var merged = [];
@@ -2891,25 +2978,42 @@ var CF_OPENPUFF = (function () {
                 merged[merged.length - 1][1] = b;
             }
         }
-        var cutoff = frameCount >= 2 ? frameR[frameCount - 2] * 8 : 0;
+        var rawGaps = [];
+        var cur = 0;
+        for (i = 0; i < merged.length; i++) {
+            a = merged[i][0];
+            b = merged[i][1];
+            if (a > cur) rawGaps.push([cur, a]);
+            if (b > cur) cur = b;
+        }
+        if (cur < totalBits) rawGaps.push([cur, totalBits]);
+        for (i = 0; i < splitPoints.length; i++) {
+            var x = splitPoints[i];
+            var next = [];
+            for (var j = 0; j < rawGaps.length; j++) {
+                var ga = rawGaps[j][0];
+                var gb = rawGaps[j][1];
+                if (x > ga && x < gb) next.push([ga, x], [x, gb]);
+                else next.push([ga, gb]);
+            }
+            rawGaps = next;
+        }
+        var cutoff = frameCount >= 1 ? frameR[frameCount - 1] * 8 : 0;
         var gaps = [];
         var gapBitCount = 0;
-        var cur = 0;
-        function maybeAddGap(ga, gb) {
-            // Keep only gap intervals ending at or before the second-last frame's
-            // main-data start; a gap crossing that cutoff is dropped whole.
-            if (gb > ga && gb <= cutoff) {
+        for (i = 0; i < rawGaps.length; i++) {
+            ga = rawGaps[i][0];
+            gb = rawGaps[i][1];
+            if (!(gb > ga) || gb > cutoff) continue;
+            var gapFrame = frameOfBit(ga);
+            if (gapFrame !== frameOfBit(gb - 1)) continue;
+            if (ga !== 0 && gb !== totalBits && isBoundaryBit(gb) && !hasEndOwner(ga, gapFrame)) continue;
+            if (isBoundaryBit(ga)) ga += 8;
+            if (gb > ga) {
                 gaps.push([ga, gb]);
                 gapBitCount += gb - ga;
             }
         }
-        for (i = 0; i < merged.length; i++) {
-            a = merged[i][0];
-            b = merged[i][1];
-            if (a > cur) maybeAddGap(cur, a);
-            if (b > cur) cur = b;
-        }
-        if (cur < totalBits) maybeAddGap(cur, totalBits);
         return {
             frameCount: frameCount, frameR: frameR, frameL: frameL,
             frameMainStart: frameMainStart, gaps: gaps, gapBitCount: gapBitCount
@@ -2973,6 +3077,238 @@ var CF_OPENPUFF = (function () {
         };
     }
 
+
+    /* ------------------------------------------------------------ TGA carrier decode
+     * Direct bounds-checked TGA parser and streaming selected-bit walker
+     * (recovered-tga.md). No image decoder, library, selected-bit array or full decoded
+     * image: validation walks one reusable pixel view, counting/extraction re-walk the
+     * input view pixel by pixel. Content recognition is the header-only predicate:
+     * length >= 18, imageType in 2/3/10/11 and depth 24/32 (true-color) or 8
+     * (grayscale); color-map fields, origins, descriptor, image ID and body/trailing
+     * bytes are ignored by recognition. Extensions are picker hints only. Both versions
+     * use the same parser and bit rule; only Minimum-capacity admission differs.
+     */
+    var TGA_HEADER_BYTES = 18;
+    var MAX_TGA_DECODED_BYTES = 256 * 1024 * 1024;
+    var TGA_MINIMUM_ADMISSIBLE_BITS = 128;
+    var TGA_FOOTER_SIGNATURE = "TRUEVISION-XFILE.\u0000";
+
+    function failTga(label, detail) {
+        failFatal(label + ": TGA " + detail);
+    }
+
+    // Content recognition: 18+ bytes, image type 2/3/10/11 and compatible depth
+    // (24/32 for types 2/10, 8 for types 3/11). Header-only with no filename use;
+    // a matching malformed input routes to the TGA parser for a specific error.
+    function isTgaInput(bytes) {
+        if (!bytes || bytes.length < TGA_HEADER_BYTES) return false;
+        var imageType = bytes[2];
+        var depth = bytes[16];
+        if (imageType === 2 || imageType === 10) return depth === 24 || depth === 32;
+        if (imageType === 3 || imageType === 11) return depth === 8;
+        return false;
+    }
+
+    function tgaFooterPresent(bytes) {
+        var n = bytes.length;
+        if (n < 26) return false;
+        var start = n - TGA_FOOTER_SIGNATURE.length;
+        for (var i = 0; i < TGA_FOOTER_SIGNATURE.length; i++) {
+            if (bytes[start + i] !== TGA_FOOTER_SIGNATURE.charCodeAt(i)) return false;
+        }
+        return true;
+    }
+
+    // Walk decoded pixel bytes in file order without retaining the full image. Each
+    // callback gets the input view and pixel offset so uncompressed and RLE bodies share
+    // one bounds-checked stream. RLE is a flat pixel stream (packets 1..128 pixels may
+    // cross scanlines and the final packet may overshoot; overshoot pixels are validated
+    // and ignored after width*height pixels). Returns the offset after consumed pixel
+    // bytes.
+    function tgaWalkPixels(bytes, structure, label, onPixel) {
+        var n = bytes.length;
+        var bpp = structure.bytesPerPixel;
+        var pixelCount = structure.pixelCount;
+        var pos = structure.bodyStart;
+        var p, ctrl, count, i;
+        if (!structure.rle) {
+            for (p = 0; p < pixelCount; p++) {
+                onPixel(bytes, pos);
+                pos += bpp;
+            }
+            return pos;
+        }
+        var pixelsDone = 0;
+        while (pixelsDone < pixelCount) {
+            if (pos >= n) {
+                failTga(label, "truncated RLE data: EOF before packet header at decoded pixel " +
+                    Math.min(pixelsDone, pixelCount) + "/" + pixelCount + ".");
+            }
+            ctrl = bytes[pos++];
+            count = (ctrl & 0x7f) + 1;
+            if (ctrl & 0x80) {
+                if (pos + bpp > n) {
+                    failTga(label, "truncated RLE run pixel at decoded pixel " +
+                        Math.min(pixelsDone, pixelCount) + "/" + pixelCount +
+                        " (need " + bpp + " bytes).");
+                }
+                var runStart = pos;
+                pos += bpp;
+                var runCount = Math.min(count, pixelCount - pixelsDone);
+                for (i = 0; i < runCount; i++) onPixel(bytes, runStart);
+                pixelsDone += runCount;
+            } else {
+                var need = count * bpp;
+                if (pos + need > n) {
+                    failTga(label, "truncated RLE raw packet at decoded pixel " +
+                        Math.min(pixelsDone, pixelCount) + "/" + pixelCount +
+                        " (need " + need + " bytes, have " + (n - pos) + ").");
+                }
+                var rawStart = pos;
+                var rawCount = Math.min(count, pixelCount - pixelsDone);
+                for (i = 0; i < rawCount; i++) onPixel(bytes, rawStart + i * bpp);
+                pos += need;
+                pixelsDone += rawCount;
+            }
+        }
+        return pos;
+    }
+
+    function parseTgaCarrier(bytes, label) {
+        var n = bytes ? bytes.length : 0;
+        if (!bytes || n < TGA_HEADER_BYTES) {
+            failTga(label, "truncated 18-byte TGA header (" + n + " bytes).");
+        }
+        var idLength = bytes[0];
+        var colorMapType = bytes[1];
+        var imageType = bytes[2];
+        var width = readLE16(bytes, 12);
+        var height = readLE16(bytes, 14);
+        var pixelDepth = bytes[16];
+        var descriptor = bytes[17];
+        if (imageType !== 2 && imageType !== 3 && imageType !== 10 && imageType !== 11) {
+            failTga(label, "unsupported image type " + imageType +
+                " (only 2/3/10/11 true-color/grayscale uncompressed/RLE are accepted).");
+        }
+        var trueColor = imageType === 2 || imageType === 10;
+        if (trueColor && pixelDepth !== 24 && pixelDepth !== 32) {
+            failTga(label, "unsupported pixel depth " + pixelDepth +
+                " for true-color image type " + imageType + " (only 24 or 32).");
+        }
+        if (!trueColor && pixelDepth !== 8) {
+            failTga(label, "unsupported pixel depth " + pixelDepth +
+                " for grayscale image type " + imageType + " (only 8).");
+        }
+        if (n > MAX_CARRIER_BYTES) {
+            failTga(label, "file size " + n + " exceeds the 256 MB limit.");
+        }
+        var rle = imageType === 10 || imageType === 11;
+        var bytesPerPixel = pixelDepth / 8;
+        var pixelCount = width * height;
+        var expectedPixelBytes = pixelCount * bytesPerPixel;
+        if (expectedPixelBytes > MAX_TGA_DECODED_BYTES) {
+            failTga(label, "decoded pixel size " + expectedPixelBytes +
+                " exceeds the 256 MB limit (" + width + "x" + height + "x" + pixelDepth + ").");
+        }
+        var bodyStart = TGA_HEADER_BYTES + idLength;
+        if (bodyStart > n) {
+            failTga(label, "image ID length " + idLength +
+                " runs past the end of the input (" + n + " bytes).");
+        }
+        if (!rle) {
+            var available = n - bodyStart;
+            if (available < expectedPixelBytes) {
+                failTga(label, "truncated pixel data (" + available +
+                    " bytes after header/ID, need " + expectedPixelBytes +
+                    " for " + width + "x" + height + "x" + pixelDepth + ").");
+            }
+        }
+        var structure = {
+            label: label,
+            idLength: idLength,
+            colorMapType: colorMapType,
+            imageType: imageType,
+            rle: rle,
+            width: width,
+            height: height,
+            pixelDepth: pixelDepth,
+            descriptor: descriptor,
+            bytesPerPixel: bytesPerPixel,
+            pixelCount: pixelCount,
+            expectedPixelBytes: expectedPixelBytes,
+            bodyStart: bodyStart
+        };
+        var dataEnd = tgaWalkPixels(bytes, structure, label, function () {});
+        structure.dataEnd = dataEnd;
+        structure.trailingBytes = n - dataEnd;
+        structure.footerPresent = tgaFooterPresent(bytes);
+        return structure;
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit: decoded
+    // pixels in file order, channels B,G,R for 24-bit and B,G,R skipping alpha for
+    // 32-bit, one sample for 8-bit (no Mono collapse for 24/32-bit). Descriptor/origin
+    // never reorder pixels. Eligible samples are 8 <= v <= 247 and bit is v & 1.
+    function tgaForEachSelectedBit(bytes, structure, callback) {
+        var bpp = structure.bytesPerPixel;
+        var channels = bpp === 1 ? 1 : 3;
+        var count = 0;
+        tgaWalkPixels(bytes, structure, structure.label, function (buf, pixelPos) {
+            for (var c = 0; c < channels; c++) {
+                var v = buf[pixelPos + c];
+                if (v < 8 || v > 247) continue;
+                if (callback) callback(v & 1);
+                count++;
+            }
+        });
+        return count;
+    }
+
+    function makeTgaCarrier(label, bytes) {
+        var structure = parseTgaCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "tga",
+            idLength: structure.idLength,
+            colorMapType: structure.colorMapType,
+            imageType: structure.imageType,
+            rle: structure.rle,
+            width: structure.width,
+            height: structure.height,
+            pixelDepth: structure.pixelDepth,
+            descriptor: structure.descriptor,
+            bytesPerPixel: structure.bytesPerPixel,
+            pixelCount: structure.pixelCount,
+            expectedPixelBytes: structure.expectedPixelBytes,
+            trailingBytes: structure.trailingBytes,
+            footerPresent: structure.footerPresent,
+            forEachSelectedBit: function (callback) {
+                return tgaForEachSelectedBit(bytes, structure, callback);
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): >= 128 bits
+    // (16 CARRIER bytes), independent of the selected level. 4.01 has no reservation;
+    // 4.00 requires unwh >= 2984 and reserves 2984 bits first. Auto admits if either
+    // version admits.
+    function tgaMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkTgaMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (tgaMinimumCapacityBits(selectedCount, "4.01") >= TGA_MINIMUM_ADMISSIBLE_BITS ||
+                tgaMinimumCapacityBits(selectedCount, "4.00") >= TGA_MINIMUM_ADMISSIBLE_BITS) return;
+        } else if (tgaMinimumCapacityBits(selectedCount, version) >= TGA_MINIMUM_ADMISSIBLE_BITS) {
+            return;
+        }
+        failTga(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
+    }
 
     /* ------------------------------------------------------------ MP3 carrier decode
      * Direct bounds-checked standalone MP3 parser and streaming selected-bit walker
@@ -3701,6 +4037,9 @@ var CF_OPENPUFF = (function () {
             } else if (isFlvInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "flv"});
+            } else if (isTgaInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "tga"});
             } else if (isMpgInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "mpg"});
@@ -3741,6 +4080,7 @@ var CF_OPENPUFF = (function () {
                     else if (isAiffFamilyInput(entry.data)) entryKind = "aiff";
                     else if (isBmpInput(entry.data)) entryKind = "bmp";
                     else if (isFlvInput(entry.data)) entryKind = "flv";
+                    else if (isTgaInput(entry.data)) entryKind = "tga";
                     else if (isMpgInput(entry.data)) entryKind = "mpg";
                     else if (isMpegVideoElementaryInput(entry.data)) continue;
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
@@ -3759,10 +4099,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries. It also contains no TGA entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -3788,6 +4128,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeAiffCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "au") {
                     carrier = makeAuCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "tga") {
+                    carrier = makeTgaCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pcx") {
                     carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pdf") {
@@ -3813,6 +4155,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "jpeg") failJpeg(prepared[i].label, "malformed or truncated JPEG.");
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "tga") failTga(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pdf") failPdf(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "swf") failSwf(prepared[i].label, "malformed or truncated carrier.");
@@ -3825,6 +4168,9 @@ var CF_OPENPUFF = (function () {
             carrier.selectedCount = countCarrierBits(carrier);
             if (carrier.kind === "bmp" && carrier.selectedCount === 0) {
                 failBmp(prepared[i].label, "no eligible pixel values (zero-capacity bitmap).");
+            }
+            if (carrier.kind === "tga") {
+                checkTgaMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             if (carrier.kind === "pcx") {
                 checkPcxMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);

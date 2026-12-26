@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf", "swf"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf", "swf", "tga"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6152,6 +6152,18 @@
         if (!bytes || bytes.length < 3 || bytes[1] !== 0x57 || bytes[2] !== 0x53) return false;
         return bytes[0] === 0x46 || bytes[0] === 0x43 || bytes[0] === 0x5a;
     }
+    // TGA content recognition, matching OpenPuff's Step 2 header-only rule: 18+ bytes,
+    // image type 2/3/10/11 and compatible depth (24/32 for types 2/10, 8 for types 3/11).
+    // Color-map fields, origins, dimensions, descriptor, image ID and body/trailing
+    // bytes are not part of the predicate; extensions are never used.
+    function magicBytesAreTga(bytes) {
+        if (!bytes || bytes.length < 18) return false;
+        const imageType = bytes[2];
+        const depth = bytes[16];
+        if (imageType === 2 || imageType === 10) return depth === 24 || depth === 32;
+        if (imageType === 3 || imageType === 11) return depth === 8;
+        return false;
+    }
     function magicBytesArePdf(bytes) {
         const n = bytes.length;
         if (n === 0) return false;
@@ -6225,6 +6237,11 @@
         if (bytes[0] === 0x50 && bytes[1] === 0x4b && (bytes[2] === 3 || bytes[2] === 5 || bytes[2] === 7)) return "zip";
         if (at(0, "FLV")) return "flv";
         if (at(4, "ftyp")) return "mp4";
+        // TGA is recognized by its 18-byte header only and has no fixed signature; it runs
+        // after the strong magics above and before the bounded MPG/MP3/PDF scans, so a TGA
+        // with image ID length 0x0A is not shadowed by PCX and embedded MPEG/MP3/PDF markers
+        // do not claim it.
+        if (magicBytesAreTga(bytes)) return "tga";
         // MPEG-1/2 Program Stream signature: a leading Program Stream block start code,
         // or a valid pack header after a bounded leading scan (matching OpenPuff's MPG
         // content recognition). Raw video, transport streams and audio frames do not match.

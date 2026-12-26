@@ -1892,7 +1892,7 @@ select.control { padding-right: 4px; }
 .openpuff-file-icon svg { width: 11px; height: 11px; stroke: currentColor; }
 .openpuff-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 .openpuff-file .bytes { flex: 0 0 auto; color: var(--faint); }
-.openpuff-file-hint { color: var(--faint); font-size: 7px; letter-spacing: -0.6px; white-space: nowrap; }
+.openpuff-file-hint { color: var(--faint); font-size: 6.5px; letter-spacing: -0.6px; white-space: nowrap; }
 .openpuff-wire-used {
     flex: 0 0 auto;
     padding: 1px 5px;

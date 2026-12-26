@@ -29,10 +29,11 @@
  * carriers, over BMP, PNG, GIF and JPEG carriers made by a headless harness
  * built from StegoSuite 0.9.4's source, over MPEG-1 Layer III carriers
  * written by the official MP3Stego 1.1.19 encoder, and over OpenPuff 4.01 and
- * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF and SWF
- * carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
+ * 4.00 vendor PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF and
+ * TGA carriers and ZIP archives (A-only, password-triple, chain, decoy, carrier structural
  * failures, ZIP/CFOP expansion and failure cases, including mixed PNG/JPEG/AIFF+BMP,
- * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun, PNG/BMP/AIFF+PCX and SWF/PNG/JPEG/BMP/AIFF/PCX/PDF/FLV chains).
+ * PNG/3GPP, PNG/BMP+FLV, MPG, Next/Sun, PNG/BMP/AIFF+PCX, SWF/PNG/JPEG/BMP/AIFF/PCX/PDF/FLV and
+ * TGA/PNG, PNG/TGA, TGA/JPEG/BMP/AIFF/PCX/PDF/SWF chains).
  *
  * The OpenStego fixtures are embedded with an independent writer that follows the
  * Java classes, and the encryption branch is produced with Node's OpenSSL 3DES in
@@ -40,14 +41,15 @@
  * pngjs package the CyberChef build already depends on, and JPEG decoding uses
  * jpeg-js from the same dependency tree.
  *
- * The `OpenPuff` block runs all four hundred eighteen committed OpenPuff 4.01/4.00 vendor fixtures
+ * The `OpenPuff` block runs all five hundred seventy committed OpenPuff 4.01/4.00 vendor fixtures
  * (ten PNG, ten 3GPP, fourteen JPEG, ten MP4/M4A, twelve AIFF, twelve Bitmap, sixteen
  * FLV, twenty-eight MP3, thirty-six MPG, thirty-two Next/Sun (twelve core and twenty
  * accepted shapes), seventy-eight PCX (fourteen core and sixty-four accepted shapes),
- * eighty-six PDF (twelve core, sixty-four accepted shapes and ten mixed chains) and
- * seventy-four SWF (twelve core, forty-six accepted shapes and sixteen mixed chains)),
+ * eighty-six PDF (twelve core, sixty-four accepted shapes and ten mixed chains),
+ * seventy-four SWF (twelve core, forty-six accepted shapes and sixteen mixed chains) and
+ * one hundred fifty-two TGA (ten core, one hundred twenty-six accepted shapes and sixteen mixed chains)),
  * including Auto/explicit version, passwords, bit levels, chain order, decoys,
- * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX/PDF/SWF structural failures, ZIP/CFOP
+ * PNG/JPEG/MP4/3GPP/AIFF/Bitmap/FLV/MP3/MPG/Next/Sun/PCX/PDF/SWF/TGA structural failures, ZIP/CFOP
  * envelope handling, mixed chains and the exported size/limit helpers. The `OpenPuff
  * crypto` block exercises the generated libObfuscate WebAssembly bridge: Multi,
  * Scramble and CSPRNG known vectors, 2 MB round-trips, fresh-engine determinism,
@@ -1316,7 +1318,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         return names;
     }
 
-    check("OpenPuff has four hundred eighteen vendor fixtures", fixtures.length === 418, JSON.stringify(fixtures.map(f => f.id)));
+    check("OpenPuff has five hundred seventy vendor fixtures", fixtures.length === 570, JSON.stringify(fixtures.map(f => f.id)));
     const pdfFixtures = fixtures.filter(f => f.id.includes("-pdf-"));
     const pdfCore = ["a", "bcd", "chain", "decoy-data", "decoy-fake", "shape"];
     const pdfShapeFixtures = pdfFixtures.filter(f => f.shape);
@@ -1353,6 +1355,42 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
     }
     check("OpenPuff SWF fixture carrier, payload and member files exist", swfMissingFiles.length === 0, swfMissingFiles.join("; "));
+    const tgaFixtures = fixtures.filter(f => f.id.includes("-tga-"));
+    const tgaCore = ["a", "bcd", "chain", "decoy-data", "decoy-fake"];
+    const tgaShapeFixtures = tgaFixtures.filter(f => f.shape);
+    const tgaMixedFixtures = tgaFixtures.filter(f => f.id.includes("-tga-mixed-"));
+    check("OpenPuff has one hundred fifty-two TGA fixtures (ten core, one hundred twenty-six accepted shapes and sixteen mixed chains)",
+        tgaFixtures.length === 152 &&
+        ["401", "400"].every(prefix => tgaCore.every(suffix => tgaFixtures.some(f => f.id === `openpuff-${prefix}-tga-${suffix}`))) &&
+        tgaShapeFixtures.length === 126 &&
+        tgaShapeFixtures.every(f => typeof f.shapeDescription === "string" && f.shapeDescription.length > 0) &&
+        tgaMixedFixtures.length === 16,
+        `${tgaFixtures.length} TGA fixtures (${tgaShapeFixtures.length} shapes)`);
+    const tgaShapeNames = [
+        "all-equal-rgb24", "all-equal-rgba32", "alphabits-0", "alphabits-1", "alphabits-10",
+        "alphabits-11", "alphabits-12", "alphabits-13", "alphabits-14", "alphabits-15", "alphabits-2",
+        "alphabits-3", "alphabits-4", "alphabits-5", "alphabits-6", "alphabits-7", "alphabits-8",
+        "alphabits-9", "colormap-type2", "colormap-type3", "colormap-zero-length", "footer-badsig",
+        "footer-both", "footer-developer", "footer-extension", "footer-only", "grayscale-rgb24",
+        "height-odd", "id-1", "id-10", "id-255", "large-512", "mono8-rle", "mono8-uncompressed",
+        "nonzero-origin", "origin-br", "origin-high", "origin-tl", "origin-tr", "reserved-0x40",
+        "reserved-0x80", "reserved-0xC0", "rgb24-rle", "rgb24-uncompressed", "rgba32-alpha-max",
+        "rgba32-alpha-mid", "rgba32-alpha-zero", "rgba32-alphabits-0", "rgba32-alphabits-8-topleft",
+        "rgba32-rle", "rgba32-uncompressed", "rle-extra-packet", "rle-raw-count-1", "rle-raw-count-128",
+        "rle-raw-count-64", "rle-raw-count-65", "rle-run-count-1", "rle-run-count-128", "rle-run-count-64",
+        "rle-run-count-65", "trailing-16", "uncompressed-extra-pixels", "width-odd"
+    ];
+    check("OpenPuff TGA has all sixty-three accepted shapes in both versions",
+        tgaShapeNames.length === 63 && ["401", "400"].every(prefix =>
+            tgaShapeNames.every(shape => tgaFixtures.some(f => f.id === `openpuff-${prefix}-tga-${shape}` && f.shape === shape))),
+        JSON.stringify(tgaShapeNames));
+    const tgaMissingFiles = [];
+    for (const fixture of tgaFixtures) {
+        for (const rel of [fixture.carrier, fixture.payload, ...(fixture.members || [])]) {
+            if (!fs.existsSync(new URL(rel, fixtureDir))) tgaMissingFiles.push(`${fixture.id}: ${rel}`);
+        }
+    }
+    check("OpenPuff TGA fixture carrier, payload and member files exist", tgaMissingFiles.length === 0, tgaMissingFiles.join("; "));
     const zipOrderProblems = [];
     for (const fixture of fixtures) {
         if (!fixture.carrier.endsWith(".zip") || !fixture.parameters || !Array.isArray(fixture.parameters.carrierOrder)) continue;
@@ -1606,6 +1644,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     await expectOpenPuffThrow("OpenPuff ZIP no-entry error names SWF entries",
         () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
         "specific", "no SWF entries");
+    await expectOpenPuffThrow("OpenPuff ZIP no-entry error names TGA entries",
+        () => runOpFile("OpenPuff Extract", noCarrierZip, chainValues),
+        "specific", "no TGA entries");
     let noCarrierMsg = "";
     try {
         await runOpFile("OpenPuff Extract", noCarrierZip, chainValues);
@@ -1613,7 +1654,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         noCarrierMsg = String(e && e.message ? e.message : e);
     }
     check("OpenPuff ZIP no-entry error full message",
-        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries.",
+        noCarrierMsg === "OpenPuff: Carrier 1 ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries. It also contains no TGA entries.",
         noCarrierMsg);
     const tinyPng = fs.readFileSync(new URL("stegify.png", fixtureDir));
     await expectOpenPuffThrow("OpenPuff rejects an encrypted ZIP entry",
@@ -2158,7 +2199,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const noFtyp = setOpenPuffBoxType(aCarrier, "ftyp", "free");
         await expectOpenPuffThrow(`OpenPuff rejects the ${version} 3GPP fixture with its ftyp removed as a specific invalid carrier`,
             () => runOpFile("OpenPuff Extract", noFtyp, [G3_A, "", "", "Medium", version, "Auto"]),
-            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file");
+            "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file");
 
         await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid 3GPP (${version})`,
             () => runOpFile("OpenPuff Extract", plain3gpp, [G3_A, "", "", "Medium", version, "Auto"]), "generic");
@@ -2319,10 +2360,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     }
     await expectOpenPuffThrow("OpenPuff rejects a non-carrier binary input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", Buffer.from("not a carrier"), plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a non-binary carrier and names AIFF and Bitmap in its stream error",
         () => T.openpuff.extractCarriers(["not a binary stream"], {passwordA: AIFF_A, bitLevel: "Medium", version: "Auto", mode: "Auto"}),
-        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.");
+        "specific", "must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP stream.");
     const plainWav = Buffer.concat([
         Buffer.from("RIFF"), Buffer.from([0x28, 0, 0, 0]), Buffer.from("WAVEfmt "),
         Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0]),
@@ -2330,7 +2371,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     ]);
     await expectOpenPuffThrow("OpenPuff classifies a WAV as an invalid carrier, not AIFF",
         () => runOpFile("OpenPuff Extract", plainWav, plainAiffValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
     const wavInAifZip = makeOpenPuffZip([
         {name: "notes.txt", data: Buffer.from("hello")},
         {name: "mismatch.aif", data: plainWav},
@@ -2574,10 +2615,10 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     noBm[1] = 0x58;
     await expectOpenPuffThrow("OpenPuff rejects a non-BM BMP-prefixed input as a specific invalid carrier",
         () => runOpFile("OpenPuff Extract", noBm, plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
     await expectOpenPuffThrow("OpenPuff rejects a headerless DIB as a specific invalid carrier, not Bitmap",
         () => runOpFile("OpenPuff Extract", plainBmp.subarray(14), plainBmpValues),
-        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+        "specific", "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
     await expectOpenPuffThrow("OpenPuff zero-capacity Mono error names Bitmap",
         () => runOpFile("OpenPuff Extract", makeOpenPuffBmp({bpp: 32, pixels: "black"}), plainBmpValues),
         "specific", "Bitmap no eligible pixel values (zero-capacity bitmap).");
@@ -2911,26 +2952,83 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
                 pos += frameLen;
             }
             const totalBits = R * 8;
-            const used = frames
-                .map(f => [Math.max(0, f.usedStart), Math.min(totalBits, f.usedEnd)])
-                .filter(([a, b]) => b > a)
-                .sort((a, b) => a[0] - b[0]);
+            const endOwners = new Map();
+            const splitPoints = [];
+            const used = [];
+            frames.forEach((f, owner) => {
+                const a = Math.max(0, f.usedStart);
+                const b = Math.min(totalBits, f.usedEnd);
+                if (b > a) {
+                    used.push([a, b]);
+                    const existing = endOwners.get(b);
+                    if (existing === undefined) endOwners.set(b, owner);
+                    else if (Array.isArray(existing)) {
+                        if (!existing.includes(owner)) existing.push(owner);
+                    } else if (existing !== owner) endOwners.set(b, [existing, owner]);
+                } else if (a > 0 && a < totalBits) {
+                    splitPoints.push(a);
+                }
+            });
+            const frameOfBit = g => {
+                let lo = 0, hi = frames.length - 1;
+                while (lo < hi) {
+                    const mid = (lo + hi + 1) >> 1;
+                    if (frames[mid].R * 8 <= g) lo = mid;
+                    else hi = mid - 1;
+                }
+                return lo;
+            };
+            const isBoundaryBit = g => {
+                if (g % 8 !== 0) return false;
+                const byte = g / 8;
+                if (byte === R) return true;
+                let lo = 0, hi = frames.length - 1;
+                while (lo <= hi) {
+                    const mid = (lo + hi) >> 1;
+                    const r = frames[mid].R;
+                    if (r === byte) return true;
+                    if (r < byte) lo = mid + 1;
+                    else hi = mid - 1;
+                }
+                return false;
+            };
+            const hasEndOwner = (bit, owner) => {
+                const existing = endOwners.get(bit);
+                if (existing === undefined) return false;
+                return Array.isArray(existing) ? existing.includes(owner) : existing === owner;
+            };
+            used.sort((a, b) => a[0] - b[0]);
             const merged = [];
             for (const [a, b] of used) {
                 if (!merged.length || a > merged[merged.length - 1][1]) merged.push([a, b]);
                 else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], b);
             }
-            const cutoff = frames.length >= 2 ? frames[frames.length - 2].R * 8 : 0;
-            const gaps = [];
-            const addGap = (a, b) => {
-                if (a < b && b <= cutoff) gaps.push([a, b]);
-            };
+            let rawGaps = [];
             let cur = 0;
             for (const [a, b] of merged) {
-                if (a > cur) addGap(cur, a);
+                if (a > cur) rawGaps.push([cur, a]);
                 if (b > cur) cur = b;
             }
-            if (cur < totalBits) addGap(cur, totalBits);
+            if (cur < totalBits) rawGaps.push([cur, totalBits]);
+            for (const x of splitPoints) {
+                const next = [];
+                for (const [ga, gb] of rawGaps) {
+                    if (x > ga && x < gb) next.push([ga, x], [x, gb]);
+                    else next.push([ga, gb]);
+                }
+                rawGaps = next;
+            }
+            const cutoff = frames.length >= 1 ? frames[frames.length - 1].R * 8 : 0;
+            const gaps = [];
+            for (const [ga0, gb] of rawGaps) {
+                let ga = ga0;
+                if (!(gb > ga) || gb > cutoff) continue;
+                const gapFrame = frameOfBit(ga);
+                if (gapFrame !== frameOfBit(gb - 1)) continue;
+                if (ga !== 0 && gb !== totalBits && isBoundaryBit(gb) && !hasEndOwner(ga, gapFrame)) continue;
+                if (isBoundaryBit(ga)) ga += 8;
+                if (gb > ga) gaps.push([ga, gb]);
+            }
             let frameIndex = 0;
             for (const [ga, gb] of gaps) {
                 for (let g = ga; g < gb; g++) {
@@ -3086,7 +3184,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         }
         await expectOpenPuffThrow("OpenPuff classifies a non-FLV signature as an invalid carrier, not FLV",
             () => runOpFile("OpenPuff Extract", Buffer.from([0x46, 0x4c, 0x58, 1, 5, 0, 0, 0, 9, 0, 0, 0, 0]), flvAValues("Auto")),
-            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.");
+            "specific", "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
 
         for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
             const aCarrier = fs.readFileSync(new URL(`openpuff-${prefix}-flv-a.flv`, fixtureDir));
@@ -3542,7 +3640,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a protection-bit-0 CRC MP3 frame as a specific MP3 error",
             () => runOpFile("OpenPuff Extract", crcOnly, mp3AValues("Auto")), "specific", "Carrier 1: MP3 ");
         const adts = Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x02, 0x1f, 0xfc, 0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c]);
-        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
+        const invalidCarrierMsg = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.";
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes as a non-carrier, not MP3",
             () => runOpFile("OpenPuff Extract", adts, mp3AValues("Auto")), "specific", invalidCarrierMsg);
         await expectOpenPuffThrow("OpenPuff classifies ADTS/AAC bytes named .mp3 in a ZIP as non-carrier content",
@@ -3946,7 +4044,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
             ["PES length lands inside file on non-block", Buffer.concat([mpgPack2, Buffer.from([0x00, 0x00, 0x01, 0xe0, 0, 1, 0xaa, 0xbb])]), "Carrier 1: MPG"],
             ["small VOB-like PS has too little Medium capacity", mpgPack2, "Carrier 1: MPG carrier is too small"],
             ["raw MPEG video elementary stream", Buffer.from([0x00, 0x00, 0x01, 0xb3, 1, 2, 3, 4]), "Carrier 1: MPG raw MPEG elementary video streams are not supported."],
-            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX, PDF, SWF or ZIP file"]
+            ["MPEG transport stream bytes", Buffer.alloc(188, 0x47), "MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file"]
         ];
         for (const [tag, carrier, fragment] of mpgStructuralCases) {
             await expectOpenPuffThrow(`OpenPuff rejects malformed/unsupported MPG (${tag}) as a specific error`,
@@ -4165,8 +4263,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         ["truncated .snd magic only", Buffer.from(".snd", "latin1"), "Carrier 1: Next/Sun truncated dataOffset word at offset 4."],
         ["truncated 12-byte header", makeOpenPuffAu().subarray(0, 12), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 12."],
         ["truncated 20-byte header", makeOpenPuffAu().subarray(0, 20), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 20."],
-        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file."],
-        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file."],
+        ["wrong magic .sdn", makeOpenPuffAu({magic: ".sdn"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file."],
+        ["wrong magic .au NUL", makeOpenPuffAu({magic: ".au\u0000"}), "must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file."],
         ["dataOffset 16", makeOpenPuffAu({dataOffset: 16}), "Carrier 1: Next/Sun dataOffset 16 is below the 24-byte header size."],
         ["dataOffset 23", makeOpenPuffAu({dataOffset: 23}), "Carrier 1: Next/Sun dataOffset 23 is below the 24-byte header size."],
         ["dataOffset equals EOF", makeOpenPuffAu({data: Buffer.alloc(0)}), "Carrier 1: Next/Sun dataOffset 24 must be less than file length 24."],
@@ -4467,7 +4565,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const readFixture = (name) => fs.readFileSync(new URL(name, fixtureDir));
         const pcxArgs = (version, p = {A: PCX_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
+        const pcxInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.";
 
         function makePcxHeader(o = {}) {
             const width = o.width == null ? 2 : o.width;
@@ -4829,7 +4927,7 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const readFixture = name => fs.readFileSync(new URL(name, fixtureDir));
         const pdfArgs = (version, p = {A: PDF_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const pdfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
+        const pdfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.";
 
         function makeSyntheticPdf({objects = 1112, eol = "\r", header, before = "", after = "", suffix} = {}) {
             const head = header === undefined ? `%PDF-1.4${eol}` : header;
@@ -5138,8 +5236,8 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         const swfRead = name => fs.readFileSync(new URL(name, fixtureDir));
         const swfArgs = (version, p = {A: SWF_A}, level = "Medium", mode = "Auto") =>
             [p.A || "", p.B || "", p.C || "", level, version, mode];
-        const swfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP file.";
-        const swfBinaryInvalid = "Input must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF or ZIP stream.";
+        const swfInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.";
+        const swfBinaryInvalid = "Input must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP stream.";
 
         function swfOf(body) {
             const out = Buffer.alloc(8 + body.length);
@@ -5467,6 +5565,494 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         await expectOpenPuffThrow("OpenPuff rejects a non-binary SWF-stream input with the binary stream message",
             () => T.openpuff.extractInput("not a binary stream", {passwordA: SWF_A, passwordB: "", passwordC: "", bitLevel: "Medium", version: "Auto", mode: "Auto"}),
             "specific", swfBinaryInvalid);
+    }
+
+    // TGA vendor fixtures, content recognition, parser boundaries, ZIP/CFOP and mixed chains.
+    {
+        const TGA_A = "OpenPuff-Aiff-Alpha-94";
+        const TGA_B = "Amber$Falcon-58";
+        const TGA_C = "Jasper#Lantern-47";
+        const TGA_DEC = "Cobalt!Lantern-84";
+        const TGA_FAKE = "Saffron%Harbor-39";
+        const TGA_W_A = "OpenPuff-Aiff-Alpha-95";
+        const TGA_W_B = "Amber$Falcon-59";
+        const TGA_W_C = "Jasper#Lantern-48";
+        const TGA_W_DEC = "Cobalt!Lantern-85";
+        const TGA_W_FAKE = "Saffron%Harbor-38";
+        const tgaRead = name => fs.readFileSync(new URL(name, fixtureDir));
+        const tgaArgs = (version, p = {A: TGA_A}, level = "Medium", mode = "Auto") =>
+            [p.A || "", p.B || "", p.C || "", level, version, mode];
+        const tgaInvalid = "Carrier 1 must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.";
+        const tgaBinaryInvalid = "Input must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP stream.";
+
+        function makeTgaHeader(o = {}) {
+            const h = Buffer.alloc(18);
+            h[0] = o.idLength == null ? 0 : o.idLength;
+            h[1] = o.colorMapType == null ? 0 : o.colorMapType;
+            h[2] = o.imageType == null ? 2 : o.imageType;
+            h.writeUInt16LE(o.colorMapFirstEntry == null ? 0 : o.colorMapFirstEntry, 3);
+            h.writeUInt16LE(o.colorMapLength == null ? 0 : o.colorMapLength, 5);
+            h[7] = o.colorMapEntrySize == null ? 0 : o.colorMapEntrySize;
+            h.writeUInt16LE(o.xOrigin == null ? 0 : o.xOrigin, 8);
+            h.writeUInt16LE(o.yOrigin == null ? 0 : o.yOrigin, 10);
+            h.writeUInt16LE(o.width == null ? 64 : o.width, 12);
+            h.writeUInt16LE(o.height == null ? 64 : o.height, 14);
+            h[16] = o.pixelDepth == null ? 24 : o.pixelDepth;
+            h[17] = o.descriptor == null ? 0 : o.descriptor;
+            return h;
+        }
+        function makePlainTga(o = {}) {
+            const width = o.width == null ? 64 : o.width;
+            const height = o.height == null ? 64 : o.height;
+            const imageType = o.imageType == null ? 2 : o.imageType;
+            const pixelDepth = o.pixelDepth == null ? 24 : o.pixelDepth;
+            const bpp = pixelDepth / 8;
+            const h = makeTgaHeader({
+                width, height, imageType, pixelDepth, idLength: o.idLength,
+                colorMapType: o.colorMapType, colorMapFirstEntry: o.colorMapFirstEntry,
+                colorMapLength: o.colorMapLength, colorMapEntrySize: o.colorMapEntrySize,
+                xOrigin: o.xOrigin, yOrigin: o.yOrigin, descriptor: o.descriptor
+            });
+            const id = o.id || Buffer.alloc(o.idLength || 0, 0x11);
+            const body = Buffer.alloc(width * height * bpp, o.fill == null ? 0x20 : o.fill);
+            if (o.bodyMutate) o.bodyMutate(body);
+            return Buffer.concat([h, id, body, o.trailing || Buffer.alloc(0)]);
+        }
+        function tgaSelectedPositions(buf) {
+            const positions = [];
+            if (!buf || buf.length < 18) return positions;
+            const imageType = buf[2], depth = buf[16];
+            if (imageType !== 2 && imageType !== 3) return positions;
+            if (!((imageType === 2 && (depth === 24 || depth === 32)) || (imageType === 3 && depth === 8))) return positions;
+            const idLength = buf[0], width = buf.readUInt16LE(12), height = buf.readUInt16LE(14);
+            const bpp = depth / 8, channels = bpp === 1 ? 1 : 3, start = 18 + idLength;
+            if (start + width * height * bpp > buf.length) return positions;
+            for (let p = 0; p < width * height; p++) {
+                for (let c = 0; c < channels; c++) {
+                    const offset = start + p * bpp + c;
+                    const v = buf[offset];
+                    if (v >= 8 && v <= 247) positions.push(offset);
+                }
+            }
+            return positions;
+        }
+        function flipTgaSelectedBits(buf, count = 512) {
+            const out = Buffer.from(buf);
+            const selected = tgaSelectedPositions(out);
+            // Flip one bit in each successive 13-bit group, then the first bits of
+            // the next groups; both extractions treat this as damaged data.
+            const flips = selected.filter((_, i) => i % 13 === 0).slice(0, count);
+            for (const offset of flips) out[offset] ^= 1;
+            return {bytes: out, flipped: flips.length, selected: selected.length};
+        }
+
+        for (const fixture of tgaShapeFixtures) {
+            const wrong = fixture.values[4] === "4.01" ? "4.00" : "4.01";
+            const wrongValues = fixture.values.slice();
+            wrongValues[4] = wrong;
+            await expectOpenPuffThrow(`OpenPuff rejects ${fixture.id} with explicit wrong Version ${wrong}`,
+                () => runOpFile(fixture.operation, tgaRead(fixture.carrier), wrongValues), "generic");
+        }
+
+        for (const shapeName of ["rgb24-uncompressed", "rgb24-rle", "rgba32-uncompressed", "rgba32-rle", "mono8-uncompressed", "mono8-rle"]) {
+            for (const [version, prefix] of [["4.01", "401"], ["4.00", "400"]]) {
+                const carrier = tgaRead(`openpuff-${prefix}-tga-${shapeName}.tga`);
+                const payload = tgaRead(`openpuff-${prefix}-tga-shape.payload.txt`);
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", carrier, tgaArgs(selected));
+                    bytes(`OpenPuff ${version} TGA ${shapeName} (${selected})`, got.bytes, payload);
+                    check(`OpenPuff ${version} TGA ${shapeName} stored file name (${selected})`,
+                        got.name === "openpuff-tga-shape.txt", `got ${got.name}`);
+                }
+            }
+        }
+
+        for (const [version, prefix, other] of [["4.01", "401", "4.00"], ["4.00", "400", "4.01"]]) {
+            const a = tgaRead(`openpuff-${prefix}-tga-a.tga`);
+            const aPayload = tgaRead(`openpuff-${prefix}-tga-a.payload.txt`);
+            const bcd = tgaRead(`openpuff-${prefix}-tga-bcd.tga`);
+            const bcdPayload = tgaRead(`openpuff-${prefix}-tga-bcd.payload.bin`);
+            const chain1 = tgaRead(`openpuff-${prefix}-tga-chain-1.tga`);
+            const chain2 = tgaRead(`openpuff-${prefix}-tga-chain-2.tga`);
+            const chainZip = tgaRead(`openpuff-${prefix}-tga-chain.zip`);
+            const chainPayload = tgaRead(`openpuff-${prefix}-tga-chain.payload.txt`);
+            const decoy = tgaRead(`openpuff-${prefix}-tga-decoy.tga`);
+            const decoyRealPayload = tgaRead(`openpuff-${prefix}-tga-decoy-real.payload.txt`);
+            const decoyFakePayload = tgaRead(`openpuff-${prefix}-tga-decoy-fake.payload.txt`);
+
+            const aData = await runOpFile("OpenPuff Extract", a, tgaArgs(version, {A: TGA_A}, "Medium", "Data only"));
+            bytes(`OpenPuff ${version} TGA A Data only`, aData.bytes, aPayload);
+            check(`OpenPuff ${version} TGA A Data only stored file name`, aData.name === "openpuff-tga-note.txt", `got ${aData.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects Decoy only on the ${version} TGA A carrier`,
+                () => runOpFile("OpenPuff Extract", a, tgaArgs(version, {A: TGA_A}, "Medium", "Decoy only")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong A password on the ${version} TGA A carrier`,
+                () => runOpFile("OpenPuff Extract", a, tgaArgs(version, {A: TGA_W_A})), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects a wrong bit level on the ${version} TGA Medium carrier`,
+                () => runOpFile("OpenPuff Extract", a, tgaArgs(version, {A: TGA_A}, "Maximum")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA A carrier with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", a, tgaArgs(other, {A: TGA_A})), "generic");
+
+            const bcdGot = await runOpFile("OpenPuff Extract", bcd, tgaArgs(version, {A: TGA_A, B: TGA_B, C: TGA_C}, "Maximum"));
+            bytes(`OpenPuff ${version} TGA BCD Maximum`, bcdGot.bytes, bcdPayload);
+            check(`OpenPuff ${version} TGA BCD stored file name`, bcdGot.name === "openpuff-tga-data.bin", `got ${bcdGot.name}`);
+            for (const [tag, pw, level, selectedVersion] of [
+                ["missing B/C", {A: TGA_A}, "Maximum", version],
+                ["missing C", {A: TGA_A, B: TGA_B}, "Maximum", version],
+                ["wrong A", {A: TGA_W_A, B: TGA_B, C: TGA_C}, "Maximum", version],
+                ["wrong B", {A: TGA_A, B: TGA_W_B, C: TGA_C}, "Maximum", version],
+                ["wrong C", {A: TGA_A, B: TGA_B, C: TGA_W_C}, "Maximum", version],
+                ["wrong level", {A: TGA_A, B: TGA_B, C: TGA_C}, "Medium", version],
+                ["wrong explicit version", {A: TGA_A, B: TGA_B, C: TGA_C}, "Maximum", other]
+            ]) {
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA BCD ${tag}`,
+                    () => runOpFile("OpenPuff Extract", bcd, tgaArgs(selectedVersion, pw, level)), "generic");
+            }
+            for (const selected of [version, "Auto"]) {
+                const cfopBcd = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([bcd]),
+                    tgaArgs(selected, {A: TGA_A, B: TGA_B, C: TGA_C}, "Maximum"));
+                bytes(`OpenPuff ${version} TGA BCD CFOP (${selected})`, cfopBcd.bytes, bcdPayload);
+                check(`OpenPuff ${version} TGA BCD CFOP stored file name (${selected})`,
+                    cfopBcd.name === "openpuff-tga-data.bin", `got ${cfopBcd.name}`);
+            }
+
+            for (const selected of [version, "Auto"]) {
+                const chainGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2]), tgaArgs(selected));
+                bytes(`OpenPuff ${version} TGA chain CFOP (${selected})`, chainGot.bytes, chainPayload);
+                check(`OpenPuff ${version} TGA chain CFOP stored file name (${selected})`,
+                    chainGot.name === "openpuff-tga-chain.txt", `got ${chainGot.name}`);
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects the reversed ${version} TGA chain`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain2, chain1]), tgaArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA chain carrier 1 alone`,
+                () => runOpFile("OpenPuff Extract", chain1, tgaArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA chain carrier 2 alone`,
+                () => runOpFile("OpenPuff Extract", chain2, tgaArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA chain ZIP with explicit wrong Version ${other}`,
+                () => runOpFile("OpenPuff Extract", chainZip, tgaArgs(other)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects an extra different carrier in the middle of the ${version} TGA chain`,
+                () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, a, chain2]), tgaArgs(version)), "generic");
+            const extraEnd = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([chain1, chain2, a]), tgaArgs(version));
+            bytes(`OpenPuff ${version} TGA chain ignores an extra trailing carrier as recovered`, extraEnd.bytes, chainPayload);
+            check(`OpenPuff ${version} TGA chain extra trailing carrier stored file name`,
+                extraEnd.name === "openpuff-tga-chain.txt", `got ${extraEnd.name}`);
+
+            const tgaZipJunk = makeOpenPuffZip([
+                {name: "junk-before.txt", data: Buffer.from("ignore me")},
+                {name: "dir/", data: Buffer.alloc(0)},
+                {name: "chain-1.tga", data: chain1},
+                {name: "sub/", data: Buffer.alloc(0)},
+                {name: "readme.bin", data: Buffer.from([1, 2, 3, 4])},
+                {name: "chain-2.tga", data: chain2},
+                {name: "junk-after.txt", data: Buffer.from("ignore me too")}
+            ]);
+            const tgaZipDeflated = makeOpenPuffZip([
+                {name: "chain-1.tga", data: chain1, method: 8},
+                {name: "chain-2.tga", data: chain2, method: 8}
+            ]);
+            const tgaZipReversed = makeOpenPuffZip([
+                {name: "chain-2.tga", data: chain2},
+                {name: "chain-1.tga", data: chain1}
+            ]);
+            for (const selected of [version, "Auto"]) {
+                const junkZipGot = await runOpFile("OpenPuff Extract", tgaZipJunk, tgaArgs(selected));
+                bytes(`OpenPuff ${version} TGA ZIP skips junk and folders and keeps entry order (${selected})`, junkZipGot.bytes, chainPayload);
+                check(`OpenPuff ${version} TGA ZIP junk skipped stored file name (${selected})`,
+                    junkZipGot.name === "openpuff-tga-chain.txt", `got ${junkZipGot.name}`);
+            }
+            const deflatedZipGot = await runOpFile("OpenPuff Extract", tgaZipDeflated, tgaArgs(version));
+            bytes(`OpenPuff ${version} TGA ZIP deflated entries`, deflatedZipGot.bytes, chainPayload);
+            check(`OpenPuff ${version} TGA ZIP deflated stored file name`,
+                deflatedZipGot.name === "openpuff-tga-chain.txt", `got ${deflatedZipGot.name}`);
+            await expectOpenPuffThrow(`OpenPuff rejects reversed TGA chain entries in a ${version} ZIP`,
+                () => runOpFile("OpenPuff Extract", tgaZipReversed, tgaArgs(version)), "generic");
+            const singleZip = makeOpenPuffZip([{name: "a.tga", data: a}]);
+            const singleZipGot = await runOpFile("OpenPuff Extract", singleZip, tgaArgs(version));
+            bytes(`OpenPuff ${version} single TGA A in ZIP`, singleZipGot.bytes, aPayload);
+            check(`OpenPuff ${version} single TGA A in ZIP stored file name`,
+                singleZipGot.name === "openpuff-tga-note.txt", `got ${singleZipGot.name}`);
+            for (const selected of [version, "Auto"]) {
+                const cfopRowGot = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([tgaZipJunk]), tgaArgs(selected));
+                bytes(`OpenPuff ${version} TGA CFOP row containing ZIP expands in place (${selected})`,
+                    cfopRowGot.bytes, chainPayload);
+                check(`OpenPuff ${version} TGA CFOP ZIP row stored file name (${selected})`,
+                    cfopRowGot.name === "openpuff-tga-chain.txt", `got ${cfopRowGot.name}`);
+            }
+            const plainTgaInside = makePlainTga({width: 64, height: 64});
+            await expectOpenPuffThrow(`OpenPuff reaches generic for a ZIP holding only a plain valid TGA (${version})`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "plain.tga", data: plainTgaInside}, {name: "note.txt", data: Buffer.from("ignored")}]), tgaArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects an encrypted ZIP entry containing a ${version} TGA carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "secret.tga", data: a, flags: 1}]), tgaArgs(version)),
+                "specific", "secret.tga");
+            await expectOpenPuffThrow(`OpenPuff rejects an unsupported ZIP compression method for a ${version} TGA carrier`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "weird.tga", data: a, method: 12}]), tgaArgs(version)),
+                "specific", "weird.tga");
+            const seventeenTga = Array.from({length: 17}, (_, i) => ({name: `carrier-${i + 1}.tga`, data: a}));
+            await expectOpenPuffThrow(`OpenPuff rejects a ZIP expanding past 16 ${version} TGA carriers`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip(seventeenTga), tgaArgs(version)),
+                "specific", "too many carriers");
+            await expectOpenPuffThrow(`OpenPuff ${version} ZIP with only a plain-text .tga entry names no TGA entries`,
+                () => runOpFile("OpenPuff Extract", makeOpenPuffZip([{name: "notes.tga", data: Buffer.from("plain text, not TGA")}]), tgaArgs(version)),
+                "specific", "no TGA entries");
+
+            for (const ext of ["tga", "TGA", "Tga", "vda", "icb", "vst", "bin", "txt", "png", "zip"]) {
+                const renamedZip = makeOpenPuffZip([{name: `renamed.${ext}`, data: a}]);
+                const renamedGot = await runOpFile("OpenPuff Extract", renamedZip, tgaArgs(version));
+                bytes(`OpenPuff ${version} TGA content is recognized regardless of .${ext} entry name`, renamedGot.bytes, aPayload);
+                check(`OpenPuff ${version} TGA .${ext} entry stored file name`,
+                    renamedGot.name === "openpuff-tga-note.txt", `got ${renamedGot.name}`);
+            }
+
+            for (const [tag, p, payload, stored, modes] of [
+                ["decoy data", {A: TGA_DEC}, decoyRealPayload, "openpuff-tga-real.txt", ["Auto", "Data only"]],
+                ["decoy fake", {A: TGA_FAKE}, decoyFakePayload, "openpuff-tga-fake.txt", ["Auto", "Decoy only"]]
+            ]) {
+                for (const mode of modes) {
+                    const got = await runOpFile("OpenPuff Extract", decoy, tgaArgs(version, p, "Medium", mode));
+                    bytes(`OpenPuff ${version} TGA ${tag} ${mode}`, got.bytes, payload);
+                    check(`OpenPuff ${version} TGA ${tag} ${mode} stored file name`, got.name === stored, `got ${got.name}`);
+                }
+                const wrongMode = tag === "decoy data" ? "Decoy only" : "Data only";
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA ${tag} in ${wrongMode} mode`,
+                    () => runOpFile("OpenPuff Extract", decoy, tgaArgs(version, p, "Medium", wrongMode)), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA ${tag} with a wrong password`,
+                    () => runOpFile("OpenPuff Extract", decoy, tgaArgs(version, {A: TGA_W_A}, "Medium", "Auto")), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA ${tag} with a wrong bit level`,
+                    () => runOpFile("OpenPuff Extract", decoy, tgaArgs(version, p, "High", "Auto")), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA ${tag} with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", decoy, tgaArgs(other, p, "Medium", "Auto")), "generic");
+            }
+            await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA decoy data with the fake password in Data only`,
+                () => runOpFile("OpenPuff Extract", decoy, tgaArgs(version, {A: TGA_FAKE}, "Medium", "Data only")), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects ${version} TGA decoy fake with the real password in Decoy only`,
+                () => runOpFile("OpenPuff Extract", decoy, tgaArgs(version, {A: TGA_DEC}, "Medium", "Decoy only")), "generic");
+
+            const damaged = flipTgaSelectedBits(a);
+            check(`OpenPuff ${version} TGA damaged-carrier test maps ${damaged.selected} selected bits and flips ${damaged.flipped}`,
+                damaged.selected === 184392 && damaged.flipped === 512, `${damaged.selected}/${damaged.flipped}`);
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA carrier with flipped selected bits`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, tgaArgs(version)), "generic");
+            await expectOpenPuffThrow(`OpenPuff rejects the ${version} TGA carrier with flipped selected bits in Auto`,
+                () => runOpFile("OpenPuff Extract", damaged.bytes, tgaArgs("Auto")), "generic");
+
+            for (const mixed of [
+                {kind: "png", ext1: "tga", ext2: "png", tag: "TGA/PNG"},
+                {kind: "pngrev", ext1: "png", ext2: "tga", tag: "PNG/TGA"},
+                {kind: "jpeg", ext1: "tga", ext2: "jpg", tag: "TGA/JPEG"},
+                {kind: "bmp", ext1: "tga", ext2: "bmp", tag: "TGA/BMP"},
+                {kind: "pcx", ext1: "tga", ext2: "pcx", tag: "TGA/PCX"},
+                {kind: "pdf", ext1: "tga", ext2: "pdf", tag: "TGA/PDF"},
+                {kind: "swf", ext1: "tga", ext2: "swf", tag: "TGA/SWF"},
+                {kind: "aiff", ext1: "tga", ext2: "aif", tag: "TGA/AIFF"}
+            ]) {
+                const first = tgaRead(`openpuff-${prefix}-tga-mixed-${mixed.kind}-1.${mixed.ext1}`);
+                const second = tgaRead(`openpuff-${prefix}-tga-mixed-${mixed.kind}-2.${mixed.ext2}`);
+                const expected = tgaRead(`openpuff-${prefix}-tga-mixed-${mixed.kind}.payload.txt`);
+                for (const selected of [version, "Auto"]) {
+                    const got = await runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), tgaArgs(selected));
+                    bytes(`OpenPuff mixed ${mixed.tag} CFOP chain (${version}, ${selected})`, got.bytes, expected);
+                    check(`OpenPuff mixed ${mixed.tag} CFOP chain stored file name (${version}, ${selected})`,
+                        got.name === "openpuff-mixed-tga.txt", `got ${got.name}`);
+                }
+                await expectOpenPuffThrow(`OpenPuff rejects a reversed mixed ${mixed.tag} CFOP chain (${version})`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([second, first]), tgaArgs(version)), "generic");
+                await expectOpenPuffThrow(`OpenPuff rejects the ${version} mixed ${mixed.tag} chain with explicit wrong Version ${other}`,
+                    () => runOpFile("OpenPuff Extract", T.openpuff.packCarriers([first, second]), tgaArgs(other)), "generic");
+            }
+        }
+
+        const plainTga64 = makePlainTga({width: 64, height: 64});
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff reaches the generic error for a plain valid synthetic 64x64 24-bit TGA (${selected})`,
+                () => runOpFile("OpenPuff Extract", plainTga64, tgaArgs(selected)), "generic");
+        }
+
+        for (const id of ["openpuff-401-a-rgba", "openpuff-401-jpeg-a", "openpuff-401-bmp-a", "openpuff-401-pcx-a", "openpuff-401-mp3-a", "openpuff-401-mpg-a", "openpuff-401-au-a", "openpuff-401-pdf-a", "openpuff-401-swf-a"]) {
+            const fixture = fixtures.find(f => f.id === id);
+            if (!fixture) {
+                report(`OpenPuff TGA content-vs-extension fixture ${id}`, "missing fixture");
+                continue;
+            }
+            const carrier = tgaRead(fixture.carrier);
+            const expected = tgaRead(fixture.payload);
+            const zip = makeOpenPuffZip([{name: `looks-like-${fixture.id}.tga`, data: carrier}]);
+            const got = await runOpFile("OpenPuff Extract", zip, fixture.values);
+            bytes(`OpenPuff ${fixture.id} content named .tga stays on its own carrier path`, got.bytes, expected);
+            check(`OpenPuff ${fixture.id} content named .tga stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+        }
+        for (const id of ["openpuff-401-chain", "openpuff-401-swf-chain"]) {
+            const fixture = fixtures.find(f => f.id === id);
+            if (!fixture) {
+                report(`OpenPuff TGA ZIP-path fixture ${id}`, "missing fixture");
+                continue;
+            }
+            const got = await runOpFile("OpenPuff Extract", tgaRead(fixture.carrier), fixture.values);
+            bytes(`OpenPuff ${id} ZIP input stays on the ZIP path, not TGA`, got.bytes, tgaRead(fixture.payload));
+            check(`OpenPuff ${id} ZIP input stored file name`, got.name === fixture.storedName, `got ${got.name}`);
+        }
+
+        const a401 = tgaRead("openpuff-401-tga-a.tga");
+        const a401Payload = tgaRead("openpuff-401-tga-a.payload.txt");
+        for (const [tag, mutate] of [
+            ["colorMapType 1", b => { b[1] = 1; }],
+            ["colorMapType 2", b => { b[1] = 2; }],
+            ["colorMapType 255", b => { b[1] = 255; }],
+            ["color-map fields", b => { b.writeUInt16LE(7, 3); b.writeUInt16LE(16, 5); b[7] = 24; }],
+            ["xOrigin/yOrigin", b => { b.writeUInt16LE(1234, 8); b.writeUInt16LE(4321, 10); }],
+            ["descriptor 0x10", b => { b[17] = 0x10; }],
+            ["descriptor 0x20", b => { b[17] = 0x20; }],
+            ["descriptor 0x30", b => { b[17] = 0x30; }],
+            ["descriptor 0x40", b => { b[17] = 0x40; }],
+            ["descriptor 0x80", b => { b[17] = 0x80; }],
+            ["descriptor 0xC0", b => { b[17] = 0xC0; }],
+            ["descriptor 0xFF", b => { b[17] = 0xFF; }]
+        ]) {
+            const copy = Buffer.from(a401);
+            mutate(copy);
+            for (const selected of ["4.01", "Auto"]) {
+                const got = await runOpFile("OpenPuff Extract", copy, tgaArgs(selected));
+                bytes(`OpenPuff 4.01 TGA ignores ${tag} (${selected})`, got.bytes, a401Payload);
+            }
+        }
+        for (const [tag, extra] of [
+            ["wrong footer", Buffer.alloc(26, 0x11)],
+            ["TGA 2.0 footer signature", Buffer.from("TRUEVISION-XFILE.\u0000", "latin1")],
+            ["arbitrary trailing bytes", Buffer.from("junk trailing bytes")]
+        ]) {
+            const got = await runOpFile("OpenPuff Extract", Buffer.concat([a401, extra]), tgaArgs("4.01"));
+            bytes(`OpenPuff 4.01 TGA preserves and ignores trailing ${tag}`, got.bytes, a401Payload);
+        }
+
+        const mono64 = makePlainTga({width: 64, height: 64, imageType: 3, pixelDepth: 8});
+        await expectOpenPuffThrow("OpenPuff mono8 64x64 all eligible reaches generic in Auto",
+            () => runOpFile("OpenPuff Extract", mono64, tgaArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff mono8 64x64 all eligible reaches generic in 4.01",
+            () => runOpFile("OpenPuff Extract", mono64, tgaArgs("4.01")), "generic");
+        await expectOpenPuffThrow("OpenPuff mono8 64x64 all eligible is too small in 4.00",
+            () => runOpFile("OpenPuff Extract", mono64, tgaArgs("4.00")), "specific", "TGA carrier capacity at Minimum");
+
+        const dim32 = makePlainTga({width: 32, height: 32});
+        await expectOpenPuffThrow("OpenPuff 32x32 24-bit all eligible reaches generic in Auto",
+            () => runOpFile("OpenPuff Extract", dim32, tgaArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff 32x32 24-bit all eligible reaches generic in 4.01",
+            () => runOpFile("OpenPuff Extract", dim32, tgaArgs("4.01")), "generic");
+        await expectOpenPuffThrow("OpenPuff 32x32 24-bit all eligible is too small in 4.00",
+            () => runOpFile("OpenPuff Extract", dim32, tgaArgs("4.00")), "specific", "TGA carrier capacity at Minimum");
+
+        const alphaOnly = Buffer.concat([
+            makeTgaHeader({width: 8, height: 8, pixelDepth: 32}),
+            Buffer.from(Array.from({length: 8 * 8}, () => [0, 0, 0, 0x20]).flat())
+        ]);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff RGBA32 alpha-only RGB0 is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", alphaOnly, tgaArgs(selected)), "specific", "TGA carrier capacity at Minimum");
+        }
+        const rgba64 = makePlainTga({width: 64, height: 64, pixelDepth: 32, fill: 0x20});
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff RGBA32 64x64 alpha skipped reaches generic (${selected})`,
+                () => runOpFile("OpenPuff Extract", rgba64, tgaArgs(selected)), "generic");
+        }
+
+        const rlePacket = Buffer.from([0xff, 0x20, 0x20, 0x20]);
+        const rle64 = Buffer.concat([
+            makeTgaHeader({width: 64, height: 64, imageType: 10}),
+            Buffer.concat(Array.from({length: 32}, () => rlePacket))
+        ]);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff RLE 64x64 runs crossing rows reaches generic (${selected})`,
+                () => runOpFile("OpenPuff Extract", rle64, tgaArgs(selected)), "generic");
+        }
+        const tinyTga = Buffer.concat([makeTgaHeader({width: 1, height: 1}), Buffer.from([0x20, 0x20, 0x20])]);
+        const tinyRle = Buffer.concat([makeTgaHeader({imageType: 10, width: 1, height: 1}), Buffer.from([0x85, 0x20, 0x20, 0x20])]);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff synthetic 1x1 TGA is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", tinyTga, tgaArgs(selected)), "specific", "TGA carrier capacity at Minimum");
+            await expectOpenPuffThrow(`OpenPuff synthetic 1x1 RLE overshoot TGA is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", tinyRle, tgaArgs(selected)), "specific", "TGA carrier capacity at Minimum");
+            await expectOpenPuffThrow(`OpenPuff synthetic zero-width TGA is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", makePlainTga({width: 0, height: 64}), tgaArgs(selected)), "specific", "TGA carrier capacity at Minimum");
+            await expectOpenPuffThrow(`OpenPuff synthetic zero-height TGA is too small (${selected})`,
+                () => runOpFile("OpenPuff Extract", makePlainTga({width: 64, height: 0}), tgaArgs(selected)), "specific", "TGA carrier capacity at Minimum");
+        }
+
+        const cmDeclared = Buffer.concat([
+            makeTgaHeader({width: 64, height: 64, colorMapType: 1, colorMapLength: 16, colorMapEntrySize: 24, xOrigin: 1234, yOrigin: 4321, descriptor: 0xff}),
+            Buffer.alloc(64 * 64 * 3, 0x20)
+        ]);
+        const trailingPlain = Buffer.concat([
+            makePlainTga({width: 64, height: 64}),
+            Buffer.from("junk trailing bytes"),
+            Buffer.from("TRUEVISION-XFILE.\u0000", "latin1")
+        ]);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff synthetic ignored colorMap/origin/descriptor plain reaches generic (${selected})`,
+                () => runOpFile("OpenPuff Extract", cmDeclared, tgaArgs(selected)), "generic");
+            await expectOpenPuffThrow(`OpenPuff synthetic trailing/footer bytes ignored reaches generic (${selected})`,
+                () => runOpFile("OpenPuff Extract", trailingPlain, tgaArgs(selected)), "generic");
+        }
+
+        const tgaMalformed = [
+            ["17-byte short header", Buffer.alloc(17, 0x20), tgaInvalid],
+            ["4-byte short input", Buffer.from("abcd"), tgaInvalid],
+            ["image type 0", makeTgaHeader({imageType: 0}), tgaInvalid],
+            ["image type 1", makeTgaHeader({imageType: 1}), tgaInvalid],
+            ["image type 4", makeTgaHeader({imageType: 4}), tgaInvalid],
+            ["image type 9", makeTgaHeader({imageType: 9}), tgaInvalid],
+            ["image type 12", makeTgaHeader({imageType: 12}), tgaInvalid],
+            ["image type 255", makeTgaHeader({imageType: 255}), tgaInvalid],
+            ["true-color depth 8", makeTgaHeader({imageType: 2, pixelDepth: 8}), tgaInvalid],
+            ["true-color depth 16", makeTgaHeader({imageType: 2, pixelDepth: 16}), tgaInvalid],
+            ["true-color RLE depth 8", makeTgaHeader({imageType: 10, pixelDepth: 8}), tgaInvalid],
+            ["true-color RLE depth 16", makeTgaHeader({imageType: 10, pixelDepth: 16}), tgaInvalid],
+            ["grayscale depth 16", makeTgaHeader({imageType: 3, pixelDepth: 16}), tgaInvalid],
+            ["grayscale depth 24", makeTgaHeader({imageType: 3, pixelDepth: 24}), tgaInvalid],
+            ["grayscale RLE depth 24", makeTgaHeader({imageType: 11, pixelDepth: 24}), tgaInvalid],
+            ["header-only type 2 depth 24", makeTgaHeader(), "truncated pixel data"],
+            ["uncompressed short 64x64", Buffer.concat([makeTgaHeader({width: 64, height: 64}), Buffer.alloc(5, 0x20)]), "truncated pixel data"],
+            ["image ID 10 past EOF", makeTgaHeader({idLength: 10}), "image ID length 10 runs past"],
+            ["image ID 255 past EOF", makeTgaHeader({idLength: 255}), "image ID length 255 runs past"],
+            ["RLE EOF before packet header", makeTgaHeader({imageType: 10, width: 4, height: 4}), "truncated RLE data: EOF before packet header"],
+            ["RLE run pixel truncated", Buffer.concat([makeTgaHeader({imageType: 10, width: 4, height: 4}), Buffer.from([0x80, 0x11, 0x22])]), "truncated RLE run pixel"],
+            ["RLE raw packet truncated", Buffer.concat([makeTgaHeader({imageType: 10, width: 4, height: 4}), Buffer.from([0x00, 0x11, 0x22])]), "truncated RLE raw packet"],
+            ["RLE overshoot raw still validates full packet", Buffer.concat([makeTgaHeader({imageType: 10, width: 1, height: 1}), Buffer.from([0x05, 0x11, 0x22, 0x33])]), "truncated RLE raw packet"],
+            ["RLE missing pixels", Buffer.concat([makeTgaHeader({imageType: 10, width: 2, height: 2}), Buffer.from([0x00, 0x11, 0x22, 0x33])]), "truncated RLE data: EOF before packet header"],
+            ["RLE short final", Buffer.concat([makeTgaHeader({imageType: 10, width: 2, height: 2}), Buffer.from([0x02, 1, 2, 3, 4, 5, 6, 7, 8, 9])]), "truncated RLE data: EOF before packet header"],
+            ["decoded dimensions over 256 MB", makeTgaHeader({width: 65535, height: 65535}), "exceeds the 256 MB limit"]
+        ];
+        for (const [tag, buf, fragment] of tgaMalformed) {
+            for (const selected of ["Auto", "4.01", "4.00"]) {
+                await expectOpenPuffThrow(`OpenPuff rejects malformed TGA (${tag}, ${selected}) specifically`,
+                    () => runOpFile("OpenPuff Extract", buf, tgaArgs(selected)), "specific", fragment);
+            }
+        }
+        await expectOpenPuffThrow("OpenPuff rejects a non-binary TGA-stream input with the binary stream message",
+            () => T.openpuff.extractInput("not a binary stream", {passwordA: TGA_A, passwordB: "", passwordC: "", bitLevel: "Medium", version: "Auto", mode: "Auto"}),
+            "specific", tgaBinaryInvalid);
+
+        const collision = Buffer.concat([
+            makeTgaHeader({idLength: 10, width: 64, height: 64}),
+            Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]),
+            Buffer.alloc(64 * 64 * 3, 0x20),
+            Buffer.from("\n%PDF-1.4\n1 0 obj\n")
+        ]);
+        for (const selected of ["Auto", "4.01", "4.00"]) {
+            await expectOpenPuffThrow(`OpenPuff TGA idLength 0x0A with MP3/PDF markers stays TGA generic (${selected})`,
+                () => runOpFile("OpenPuff Extract", collision, tgaArgs(selected)), "generic");
+        }
+        await expectOpenPuffThrow("OpenPuff TGA idLength 0x0A malformed routes to TGA not PCX",
+            () => runOpFile("OpenPuff Extract", makeTgaHeader({idLength: 10, width: 64, height: 64}), tgaArgs("Auto")),
+            "specific", "TGA image ID length 10 runs past");
+        const mpgMarkerTga = makePlainTga({
+            width: 64, height: 64,
+            bodyMutate: body => { body[0] = 0x00; body[1] = 0x00; body[2] = 0x01; body[3] = 0xba; body[4] = 0x44; }
+        });
+        const mp3MarkerTga = makePlainTga({
+            width: 64, height: 64,
+            bodyMutate: body => { body[0] = 0xff; body[1] = 0xfb; body[2] = 0x90; body[3] = 0x64; }
+        });
+        await expectOpenPuffThrow("OpenPuff TGA body with MPEG pack marker stays TGA generic",
+            () => runOpFile("OpenPuff Extract", mpgMarkerTga, tgaArgs("Auto")), "generic");
+        await expectOpenPuffThrow("OpenPuff TGA body with MP3 sync stays TGA generic",
+            () => runOpFile("OpenPuff Extract", mp3MarkerTga, tgaArgs("Auto")), "generic");
     }
 }
 

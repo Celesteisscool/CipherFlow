@@ -753,6 +753,7 @@ const simpleHtml = `<!doctype html>
                 <button type="button" class="on" data-direction="decode" aria-pressed="true">Decode</button>
                 <button type="button" data-direction="encode" aria-pressed="false">Encode</button>
             </div>
+            <button class="icon-button" id="simpleChangelogBtn" type="button" title="Changelog" aria-label="Changelog" aria-haspopup="dialog" aria-expanded="false" aria-controls="simpleChangelog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/><circle cx="19" cy="19" r="1.4" fill="currentColor" stroke="none"/></svg></button>
             <button class="icon-button" id="simpleTheme" type="button" title="Switch to dark mode" aria-label="Switch to dark mode"></button>
             <div class="simple-settings-wrap">
                 <button class="icon-button" id="simpleSettingsBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="simpleSettings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
@@ -864,6 +865,7 @@ const simpleHtml = `<!doctype html>
                 <div class="simple-actions">
                     <button class="btn-primary" id="runSelectedBtn" type="button" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Run selected</button>
                     <button class="btn-secondary" id="runAllFilesBtn" type="button" disabled>Run all (0)</button>
+                    <button class="btn-secondary" id="fileToolsBtn" type="button" title="List the file tools CipherFlow supports and the formats each one reads" aria-haspopup="dialog" aria-expanded="false" aria-controls="simpleFileTools">Tools &amp; formats</button>
                 </div>
             </div>
             <p class="library-status" id="libraryStatus" role="status">Loading the library…</p>
@@ -926,6 +928,40 @@ const simpleHtml = `<!doctype html>
     <button class="back-to-top" id="backToTop" type="button" title="Back to top" aria-label="Back to top" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
     </button>
+</div>
+<div class="modal" id="simpleChangelog" hidden>
+    <div class="settings-card simple-changelog-card" role="dialog" aria-modal="true" aria-labelledby="simpleChangelogTitle">
+        <div class="help-head">
+            <div>
+                <div class="lab-kicker">CipherFlow</div>
+                <h2 class="lab-title" id="simpleChangelogTitle">Changelog</h2>
+                <p class="lab-sub">Every change in each release, grouped by feature release (w.x.y). Updated when a new y release starts.</p>
+            </div>
+            <button class="icon-button lab-close" id="simpleChangelogClose" type="button" title="Close changelog" aria-label="Close changelog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="settings-body simple-changelog-body" id="simpleChangelogBody"></div>
+        <div class="settings-foot">
+            <span class="settings-version" title="CipherFlow version ${APP_VERSION}">CipherFlow v${APP_VERSION}</span>
+            <button class="btn-primary" id="simpleChangelogDone" type="button">Done</button>
+        </div>
+    </div>
+</div>
+<div class="modal" id="simpleFileTools" hidden>
+    <div class="settings-card simple-file-tools-card" role="dialog" aria-modal="true" aria-labelledby="simpleFileToolsTitle">
+        <div class="help-head">
+            <div>
+                <div class="lab-kicker">CipherFlow</div>
+                <h2 class="lab-title" id="simpleFileToolsTitle">File tools &amp; formats</h2>
+                <p class="lab-sub">Every file tool CipherFlow runs on an uploaded file, and the carrier formats each one reads. Magic picks the matching tools automatically for the file's detected format.</p>
+            </div>
+            <button class="icon-button lab-close" id="simpleFileToolsClose" type="button" title="Close tools list" aria-label="Close tools list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+        <div class="settings-body simple-file-tools-body" id="simpleFileToolsBody"></div>
+        <div class="settings-foot">
+            <span class="settings-version" title="CipherFlow version ${APP_VERSION}">CipherFlow v${APP_VERSION}</span>
+            <button class="btn-primary" id="simpleFileToolsDone" type="button">Done</button>
+        </div>
+    </div>
 </div>
 <script src="assets/magic-identify.js"></script>
 <script src="assets/magic-core.js"></script>

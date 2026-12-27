@@ -2400,6 +2400,109 @@ main > .simple-card {
     animation: pop-in 170ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
 }
 
+/* Changelog: the settings card with a wider frame for version-tagged bullets. */
+.simple-changelog-card {
+    width: min(600px, 96vw);
+}
+.simple-changelog-body {
+    padding: 4px 19px 10px;
+}
+.changelog-release {
+    padding: 12px 0 4px;
+}
+.changelog-release + .changelog-release {
+    border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.changelog-release-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 9px;
+}
+.changelog-release-head h3 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 680;
+    letter-spacing: -0.01em;
+}
+.changelog-release-date {
+    color: var(--faint);
+    font-size: 10px;
+}
+.changelog-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.changelog-list li {
+    display: grid;
+    grid-template-columns: 62px minmax(0, 1fr);
+    gap: 9px;
+    align-items: baseline;
+}
+.changelog-ver {
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.changelog-text {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/* File tools reference: one row per tool with its accepted formats beside it. */
+.simple-file-tools-card {
+    width: min(620px, 96vw);
+}
+.simple-file-tools-body {
+    padding: 4px 19px 10px;
+}
+.file-tools-section {
+    padding: 12px 0 4px;
+}
+.file-tools-section + .file-tools-section {
+    border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.file-tools-section h3 {
+    margin: 0 0 9px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 680;
+    letter-spacing: -0.01em;
+}
+.file-tools-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.file-tools-list li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+}
+.file-tools-name {
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 600;
+}
+.file-tools-formats {
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
 .file-inspector:not([hidden]) {
     animation: fade-in 160ms ease backwards;
 }

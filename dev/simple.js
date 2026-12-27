@@ -47,6 +47,53 @@ const PALETTES = [
     {id: "honey", name: "Honey", note: "Straw and gold"}
 ];
 let paletteId = document.documentElement.dataset.palette || "default";
+// The changelog is grouped by y release (w.x.y.z). Add a new group only when a new y release
+// starts (a w.x.y.0 commit), never on a z bump: the z commits inside a release are already
+// listed below it. Each bullet is one z commit, newest first inside its release.
+const CHANGELOG = [
+    {
+        version: "1.1.0",
+        date: "December 2026",
+        items: [
+            ["1.1.0.35", "Added the Simple changelog button and modal, plus a Tools & formats list of every file tool and the carrier formats each one reads in the Files tab."],
+            ["1.1.0.34", "OpenPuff WAVE and VOB carrier extraction, with vendor 4.00/4.01 fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.33", "OpenPuff TGA carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.32", "OpenPuff SWF carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.31", "OpenPuff PDF carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.30", "OpenPuff PCX carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.29", "OpenPuff Next/Sun carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.28", "OpenPuff MPG I/II carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.27", "OpenPuff MP3 carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.26", "OpenPuff FLV carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.25", "OpenPuff Bitmap carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.24", "OpenPuff AIFF carrier extraction, with vendor fixtures, self-tests, node UI, Magic, lab and Help updates."],
+            ["1.1.0.23", "OpenPuff 3GPP carrier extraction; removed the OpenPuff gallery example; Magic stego tier order and Simple Stop tweaks."],
+            ["1.1.0.22", "Genuine OpenPuff JPEG carrier extraction, with vendor fixtures, self-tests, picker and node UI support."],
+            ["1.1.0.21", "Raised the editor, Magic and Simple file limit to 64 MB, and wired OpenPuff Extract bridge results into a carrier row."],
+            ["1.1.0.20", "OpenPuff MP4/M4A carrier extraction, plus the Simple file-key box and Magic pool warm-up."],
+            ["1.1.0.19", "Added the OpenPuff Extract node (PNG/ZIP carriers, libObfuscate WASM bridge, fixtures, self-tests, Magic and lab wiring); leet-scoring tweaks."],
+            ["1.1.0.18", "Build-generated sitemap.xml and robots.txt pointer; the dev server serves XML and text with their real types."],
+            ["1.1.0.17", "Added the Outguess Rebirth (OGR Web) Extract node with reference carriers, self-tests, lab and Magic wiring."],
+            ["1.1.0.16", "EXIF and audio/video tags in the Simple inspector; fixed Files list rows shrinking; Binwalk carves and downloads embedded files."],
+            ["1.1.0.15", "Removed the Pages deploy workflow so only the built-in branch deploy runs on each push."],
+            ["1.1.0.14", "Shortened the Advanced help panel and added an autosave dot to the File button; the large-file toast shows once."],
+            ["1.1.0.13", "QR code and barcode reading in the Simple image inspector, with a fullscreen drawn-box scan area (vendored zxing-wasm)."],
+            ["1.1.0.12", "Inspect image viewer for Simple output previews; hex and text previews for binary answers; Magic scoring for file-signature payloads; editor link labelled Advanced."],
+            ["1.1.0.11", "Image viewer, file inspector and paste capture in Simple; flashing viewer hint; robots.txt."],
+            ["1.1.0.10", "Encoder argument settings button on each Encode row, with manual encode results kept beside the catalogue."],
+            ["1.1.0.9", "Hid Magic rows that only repeat tool errors; remove buttons for every Magic key; bidirectional key-value checks in the lab; dictionary tiling for short decodes."],
+            ["1.1.0.8", "Magic tiles short unspaced decodes completely into dictionary words; comments no longer quote puzzle plaintexts; tracked the lab benchmark and agent skills; split the Pages workflow into build and deploy."],
+            ["1.1.0.7", "Simple back-to-top fades out to match its fade-in; Strings prior lowered so Morse leads for SOS-shaped input; docs and SCOWL credit refreshed."],
+            ["1.1.0.6", "Magic fingerprints three-symbol group ciphers; Simple gets a searchable decoder list with per-cipher settings, a quiet motion pass and a settings popover above the column."],
+            ["1.1.0.5", "Magic breaks score ties by cipher commonness and demotes Book Cipher Decode to a ×0.75 prior."],
+            ["1.1.0.4", "Magic ranks strictly by score, scales negative priors, skips DNS over HTTPS and drops empty results; Pick takes a wired index."],
+            ["1.1.0.3", "Magic sweeps every operation by default with targeted exclusions; lower weights for ROT47, Affine and encoders; Magic removal list and signature-shape hints."],
+            ["1.1.0.2", "Signature-backed Base64 and Morse hints, with the MLP kept as a silent ranking prior; removed opt-in GoatCounter counts and the consent banner."],
+            ["1.1.0.1", "Added the GitHub Pages deploy workflow and CNAME, and rebuilt the pages with the new version."],
+            ["1.1.0.0", "Simple CipherFlow became the default page and the node editor moved to /Advanced/; share links forward, /Simple/ redirects, and Simple gained a settings menu for the shared color themes."]
+        ]
+    }
+];
 const STORAGE_KEY = "cipherflow.simple.v1";
 const BRIDGE_DB = "cipherflow.simple.v1";
 const BRIDGE_STORE = "carriers";
@@ -232,6 +279,121 @@ function setSettingsOpen(open) {
     panel.hidden = !open;
     button.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) ($("#simplePaletteList .palette-choice") || panel).focus();
+}
+
+function renderChangelog() {
+    const body = $("#simpleChangelogBody");
+    if (!body || body.childElementCount) return;
+    for (const release of CHANGELOG) {
+        const section = document.createElement("section");
+        section.className = "changelog-release";
+        const head = document.createElement("div");
+        head.className = "changelog-release-head";
+        const title = document.createElement("h3");
+        title.textContent = `v${release.version}`;
+        const date = document.createElement("span");
+        date.className = "changelog-release-date";
+        date.textContent = release.date;
+        head.append(title, date);
+        const list = document.createElement("ul");
+        list.className = "changelog-list";
+        for (const [version, text] of release.items) {
+            const item = document.createElement("li");
+            const tag = document.createElement("span");
+            tag.className = "changelog-ver";
+            tag.textContent = version;
+            const desc = document.createElement("span");
+            desc.className = "changelog-text";
+            desc.textContent = text;
+            item.append(tag, desc);
+            list.append(item);
+        }
+        section.append(head, list);
+        body.append(section);
+    }
+}
+
+function setChangelogOpen(open) {
+    const modal = $("#simpleChangelog");
+    const button = $("#simpleChangelogBtn");
+    if (!modal || !button) return;
+    modal.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) return;
+    renderChangelog();
+    const body = $("#simpleChangelogBody");
+    const close = $("#simpleChangelogClose");
+    (close || body).focus();
+}
+
+// The file tool reference: every stego extractor Magic can run, paired with the carriers it
+// reads from MAGIC_STEG_CARRIERS, plus the general file tools the inspector and Files tab use.
+const FILE_FORMAT_NAMES = {
+    png: "PNG", jpeg: "JPEG", gif: "GIF", bmp: "BMP", webp: "WebP", tiff: "TIFF",
+    wav: "WAV", flac: "FLAC", ape: "APE", mp3: "MP3", mp4: "MP4", aiff: "AIFF",
+    flv: "FLV", mpg: "MPG", au: "AU", pcx: "PCX", pdf: "PDF", swf: "SWF", tga: "TGA",
+    avi: "AVI", voc: "VOC", pgm: "PGM", zip: "ZIP", text: "Text"
+};
+const GENERAL_FILE_TOOLS = [
+    ["Magic sweep", "Any file format — detects the type and tries every matching tool"],
+    ["Scan for Embedded Files (Binwalk)", "Any file; carves embedded files it recognises"],
+    ["Detect File Type", "Any file"],
+    ["Image viewer & image operations", "PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, TGA"],
+    ["Convert Image Format", "Input: JPEG, PNG, BMP, TIFF, GIF · output: JPEG, PNG, BMP, TIFF"],
+    ["EXIF metadata", "JPEG, TIFF, PNG, WebP"],
+    ["Audio & video tags", "MP3, AAC, WAV, AVI, FLAC, Ogg, Opus, MP4, M4A, MOV, 3GPP, Matroska, WebM"],
+    ["QR codes & barcodes", "PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, TGA"],
+    ["PNG Palette Index Reveal", "PNG (indexed 1, 2, 4 or 8-bit)"]
+];
+
+function renderFileTools() {
+    const body = $("#simpleFileToolsBody");
+    if (!body || body.childElementCount) return;
+    const addSection = (title, rows) => {
+        const section = document.createElement("section");
+        section.className = "file-tools-section";
+        const head = document.createElement("h3");
+        head.textContent = title;
+        const list = document.createElement("ul");
+        list.className = "file-tools-list";
+        for (const [tool, formats] of rows) {
+            const item = document.createElement("li");
+            const name = document.createElement("span");
+            name.className = "file-tools-name";
+            name.textContent = tool;
+            const fmt = document.createElement("span");
+            fmt.className = "file-tools-formats";
+            fmt.textContent = formats;
+            item.append(name, fmt);
+            list.append(item);
+        }
+        section.append(head, list);
+        body.append(section);
+    };
+    const carriers = CipherFlowMagic.MAGIC_STEG_CARRIERS;
+    const stegoRows = [];
+    if (carriers && typeof carriers[Symbol.iterator] === "function") {
+        for (const [tool, kinds] of carriers) {
+            const list = Array.isArray(kinds) && kinds.length
+                ? kinds.map(k => FILE_FORMAT_NAMES[k] || String(k).toUpperCase()).join(", ")
+                : "Any file (raw volume)";
+            stegoRows.push([tool, list]);
+        }
+    }
+    addSection("Steganography extractors", stegoRows);
+    addSection("File analysis & conversion", GENERAL_FILE_TOOLS);
+}
+
+function setFileToolsOpen(open) {
+    const modal = $("#simpleFileTools");
+    const button = $("#fileToolsBtn");
+    if (!modal || !button) return;
+    modal.hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open) return;
+    renderFileTools();
+    const close = $("#simpleFileToolsClose");
+    (close || $("#simpleFileToolsBody")).focus();
 }
 
 function updateTextMeta() {
@@ -5394,6 +5556,30 @@ function init() {
         setSettingsOpen(false);
         $("#simpleSettingsBtn").focus();
     });
+    $("#simpleChangelogBtn").addEventListener("click", () => setChangelogOpen($("#simpleChangelog").hidden));
+    $("#simpleChangelogClose").addEventListener("click", () => {
+        setChangelogOpen(false);
+        $("#simpleChangelogBtn").focus();
+    });
+    $("#simpleChangelogDone").addEventListener("click", () => {
+        setChangelogOpen(false);
+        $("#simpleChangelogBtn").focus();
+    });
+    $("#simpleChangelog").addEventListener("pointerdown", ev => {
+        if (ev.target === ev.currentTarget) setChangelogOpen(false);
+    });
+    $("#fileToolsBtn").addEventListener("click", () => setFileToolsOpen($("#simpleFileTools").hidden));
+    $("#simpleFileToolsClose").addEventListener("click", () => {
+        setFileToolsOpen(false);
+        $("#fileToolsBtn").focus();
+    });
+    $("#simpleFileToolsDone").addEventListener("click", () => {
+        setFileToolsOpen(false);
+        $("#fileToolsBtn").focus();
+    });
+    $("#simpleFileTools").addEventListener("pointerdown", ev => {
+        if (ev.target === ev.currentTarget) setFileToolsOpen(false);
+    });
     $("#simplePaletteList").addEventListener("click", ev => {
         const choice = ev.target.closest(".palette-choice");
         if (choice) setPalette(choice.dataset.palette);
@@ -5414,6 +5600,16 @@ function init() {
     });
     document.addEventListener("keydown", ev => {
         if (ev.key !== "Escape") return;
+        if (!$("#simpleFileTools").hidden) {
+            setFileToolsOpen(false);
+            $("#fileToolsBtn").focus();
+            return;
+        }
+        if (!$("#simpleChangelog").hidden) {
+            setChangelogOpen(false);
+            $("#simpleChangelogBtn").focus();
+            return;
+        }
         const expanded = [...viewerStates.values()].find(s => s.fullscreen);
         if (expanded) {
             ev.preventDefault();

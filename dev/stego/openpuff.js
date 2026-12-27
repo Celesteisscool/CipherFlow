@@ -11,12 +11,14 @@
  * .buffy/work/openpuff-recon/recovered-tga.md for the TGA rule,
  * .buffy/work/openpuff-recon/recovered-mp3.md for the MP3 rule,
  * .buffy/work/openpuff-recon/recovered-mpg.md for the MPG I/II rule,
+ * .buffy/work/openpuff-recon/recovered-vob.md for the VOB rule (shared with MPG),
  * .buffy/work/openpuff-recon/recovered-au.md for the Next/Sun (Sun/NeXT AU) rule,
  * .buffy/work/openpuff-recon/recovered-pcx.md for the PCX rule,
- * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule, and
- * .buffy/work/openpuff-recon/recovered-swf.md for the SWF rule):
+ * .buffy/work/openpuff-recon/recovered-pdf.md for the PDF rule,
+ * .buffy/work/openpuff-recon/recovered-swf.md for the SWF rule, and
+ * .buffy/work/openpuff-recon/recovered-wav.md for the WAVE rule):
  *
- *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, TGA, MP3, MPG, Next/Sun, PCX, PDF and SWF carriers use a shared decoded-carrier
+ *   - PNG, JPEG, MP4/M4A, 3GPP, AIFF, Bitmap, FLV, TGA, MP3, MPG, VOB, Next/Sun, PCX, PDF, SWF and WAVE carriers use a shared decoded-carrier
  *     interface: label, kind, selectedCount and forEachSelectedBit(callback). PNG is 8-bit non-interlaced
  *     RGB/RGBA (alpha is ignored); walk rows, pixels, channels R,G,B, select samples
  *     with 8 <= v <= 247 and read v & 1;
@@ -187,23 +189,47 @@
  *     that lie wholly inside one frame or equal one whole unused frame range, skipping
  *     global bits 0..7 and reading ascending MSB-first. S seeds whitening and trailing
  *     S % 13 bits are ignored; both versions use the same parser and bit rule;
- *   - MPG I/II is recognized by content as an MPEG-1/MPEG-2 Program Stream: a leading
- *     00 00 01 start code with a recovered Program Stream block id (pack start BA and the
- *     other accepted block ids; raw MPEG elementary video/audio and transport streams are
- *     not recognized). The direct bounds-checked walker requires pack blocks (MPEG-1 top
- *     nibble 0010, 12-byte header; MPEG-2 top bits 01, 14-byte header plus byte13&7 stuffing
- *     bytes), fixed 18-byte system headers (header length field ignored), packet headers
- *     with ids BC, BD, BE, C0..EF or FF advanced by 6+declared 16-bit length without an EOF
- *     fit check (final packets may run past EOF), rejects BF/private_stream_2 and invalid
- *     ids, and stops at B9 program_end_code ignoring trailing bytes. PES headers, optional
- *     fields, payloads, PSM/private/padding blocks and end/trailing bytes are never parsed
- *     or selected. Leading/inter-packet/trailing garbage and bad framing are specific fatal
- *     MPG errors; a structurally valid plain carrier reaches the generic error. Selected
- *     bits are in file block order, MSB-first: MPEG-1 pack (6,0),(8,0),(9,7),(11,0);
- *     MPEG-2 pack (6,2),(8,2),(9,0),(12,1),(12,0),(13,7..3), then every bit (MSB-first) of
- *     each pack stuffing byte; system header (using the preceding pack format) (6,7),(8,0),
- *     (10,5) plus byte 11 bits 7..0 (MPEG-1) or bits 6..0 (MPEG-2). Both versions use the
- *     same parser and bit rule; the existing S % 13 trailing handling applies;
+ *   - MPG I/II and VOB are recognized by content as an MPEG-1/MPEG-2 Program Stream:
+ *     a leading 00 00 01 start code with a recovered Program Stream block id (pack start BA
+ *     and the other accepted block ids, including BF private_stream_2/DVD navigation; raw
+ *     MPEG elementary video/audio and transport streams are not recognized). VOB and MPG
+ *     are byte-indistinguishable profile/extension presets over this same parser and bit
+ *     rule (recovered-vob.md; .vob is a picker hint only), so VOB bytes use the shared MPG
+ *     Program Stream path with no separate vob kind. The direct bounds-checked walker
+ *     requires pack blocks (MPEG-1 top nibble 0010, 12-byte header; MPEG-2 top bits 01,
+ *     14-byte header plus byte13&7 stuffing bytes), fixed 18-byte system headers (header
+ *     length field ignored), packet headers with ids BC, BD, BE, BF, C0..EF or FF advanced
+ *     by 6+declared 16-bit length without an EOF fit check (final packets may run past EOF),
+ *     rejects invalid ids, and stops at B9 program_end_code ignoring trailing bytes. PES
+ *     headers, optional fields, payloads, PSM/private/padding/private_stream_2 navigation
+ *     blocks and end/trailing bytes are never parsed or selected. Leading/inter-packet/
+ *     trailing garbage and bad framing are specific fatal MPG errors; a structurally valid
+ *     plain carrier reaches the generic error. Selected bits are in file block order,
+ *     MSB-first: MPEG-1 pack (6,0),(8,0),(9,7),(11,0); MPEG-2 pack
+ *     (6,2),(8,2),(9,0),(12,1),(12,0),(13,7..3), then every bit (MSB-first) of each pack
+ *     stuffing byte; system header (using the preceding pack format) (6,7),(8,0),(10,5)
+ *     plus byte 11 bits 7..0 (MPEG-1) or bits 6..0 (MPEG-2). Both versions use the same
+ *     parser and bit rule; the existing S % 13 trailing handling applies;
+ *   - WAVE is recognized by content as case-insensitive RIFF (bytes 0..3) + WAVE
+ *     (bytes 8..11), never by filename extension; a short RIFF prefix (<12 bytes) routes
+ *     to the WAV parser for a specific truncated-header error, while RIFF/AVI,
+ *     RIFF/WEBP and other forms are not WAVE content. A direct bounds-checked
+ *     little-endian parser validates u32LE riffSize bounds (high bit clear, >= 4,
+ *     8 + riffSize <= file length) and walks chunks case-insensitively from offset 12 to
+ *     the declared end with u32LE sizes and no word padding; fmt must appear once before
+ *     one data chunk, unknown chunks are allowed before/between/after, and the walk must
+ *     end exactly at the declared end. fmt size is even and >= 14; format tag must be 1
+ *     (uncompressed PCM); channels >= 1; blockAlign must equal channels * 2;
+ *     sampleRate, byteRate and bitsPerSample are ignored (fmt size 14 has no bits field
+ *     and a bits-8 mutation still decodes). Data size must be nonzero; samples are
+ *     floor(dataSize / 2) little-endian interleaved 16-bit words in file order, sharing
+ *     the WAV predicate popcount(((s & 0x7fff) >>> 3)) in 1..10 and reading s & 1; bytes
+ *     after the declared RIFF end are ignored. Both versions use the same parser and bit
+ *     rule. Add admission requires Minimum capacity (divisor 8) >= 128 bits (16 CARRIER
+ *     bytes): 4.01 has no reservation, 4.00 reserves 2984 bits first and Auto admits if
+ *     either version admits. Structural faults are specific fatal WAVE errors; a valid
+ *     plain carrier reaches the generic error. The trailing S % 13 selected bits are
+ *     ignored. See `.buffy/work/openpuff-recon/recovered-wav.md`;
  *   - SKEIN512-whitened 13-to-6-bit table sharing the custom CRC polynomial
  *     0x02608EDB; data bits on residue 0, decoy bits on residue 1, filler elsewhere;
  *   - 4.01 has no IV prefix and a raw deterministic per-carrier IV; 4.00 reserves
@@ -325,7 +351,7 @@ var CF_OPENPUFF = (function () {
         if (value && value.buffer instanceof ArrayBuffer) {
             return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || value.buffer.byteLength);
         }
-        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP stream.");
+        failOpenPuff(label + " must be a binary PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, VOB, Next/Sun, PCX, PDF, SWF, TGA, WAVE or ZIP stream.");
     }
 
     function concatBytes(parts) {
@@ -3078,6 +3104,183 @@ var CF_OPENPUFF = (function () {
     }
 
 
+    /* ------------------------------------------------------------ WAVE carrier decode
+     * Direct little-endian RIFF/WAVE parser and streaming selected-bit walker
+     * (recovered-wav.md). No audio decoder, library or selected-bit array: one shared
+     * predicate/walker streams selected bits directly from the input view.
+     */
+    var WAV_MINIMUM_ADMISSIBLE_BITS = 128;
+
+    function failWav(label, detail) {
+        failFatal(label + ": WAVE " + detail);
+    }
+
+    // Content recognition: case-insensitive RIFF at 0 plus WAVE at 8. A short RIFF
+    // prefix (<12 bytes) routes to the WAV parser so it fails with a specific
+    // truncated-header error. RIFF/AVI and RIFF/WEBP (length >= 12, other form types)
+    // are never WAVE content.
+    function isWavInput(bytes) {
+        if (!bytes || bytes.length < 4) return false;
+        if (asciiUpper(bytes, 0, 4) !== "RIFF") return false;
+        if (bytes.length < 12) return true;
+        return asciiUpper(bytes, 8, 4) === "WAVE";
+    }
+
+    function isWavContent(bytes) {
+        return !!bytes && bytes.length >= 12 &&
+            asciiUpper(bytes, 0, 4) === "RIFF" &&
+            asciiUpper(bytes, 8, 4) === "WAVE";
+    }
+
+    function parseWavCarrier(bytes, label) {
+        if (!bytes || bytes.length < 12) {
+            failWav(label, "truncated header (" + (bytes ? bytes.length : 0) + " bytes, need 12-byte RIFF/WAVE header).");
+        }
+        if (asciiUpper(bytes, 0, 4) !== "RIFF") {
+            failWav(label, "missing RIFF magic at offset 0.");
+        }
+        var riffSize = readLE32(bytes, 4);
+        if (riffSize & 0x80000000) {
+            failWav(label, "RIFF size " + riffSize + " has the high bit set.");
+        }
+        if (riffSize < 4) {
+            failWav(label, "RIFF size " + riffSize + " is smaller than 4.");
+        }
+        var declaredEnd = 8 + riffSize;
+        if (!Number.isSafeInteger(declaredEnd) || declaredEnd > bytes.length) {
+            failWav(label, "RIFF size " + riffSize + " exceeds file length " + bytes.length + ".");
+        }
+        if (asciiUpper(bytes, 8, 4) !== "WAVE") {
+            failWav(label, "form type at offset 8 is not WAVE.");
+        }
+        var pos = 12;
+        var fmt = null;
+        var data = null;
+        var fmtCount = 0;
+        var dataCount = 0;
+        while (pos < declaredEnd) {
+            if (declaredEnd - pos < 8) {
+                failWav(label, "truncated chunk header at offset " + pos + " before RIFF end " + declaredEnd + ".");
+            }
+            var id = asciiUpper(bytes, pos, 4);
+            var size = readLE32(bytes, pos + 4);
+            var dataStart = pos + 8;
+            var dataEnd = dataStart + size;
+            if (!Number.isSafeInteger(dataEnd) || dataEnd > declaredEnd) {
+                failWav(label, "chunk at offset " + pos + " with size " + size + " extends past RIFF end " + declaredEnd + ".");
+            }
+            if (id === "FMT ") {
+                fmtCount++;
+                if (fmtCount > 1) failWav(label, "duplicate fmt chunk at offset " + pos + ".");
+                if ((size & 1) !== 0 || size < 14) {
+                    failWav(label, "fmt chunk size " + size + " at offset " + pos + " is not even and >= 14.");
+                }
+                var formatTag = readLE16(bytes, dataStart);
+                var channels = readLE16(bytes, dataStart + 2);
+                var sampleRate = readLE32(bytes, dataStart + 4);
+                var byteRate = readLE32(bytes, dataStart + 8);
+                var blockAlign = readLE16(bytes, dataStart + 12);
+                var bitsPerSample = size >= 16 ? readLE16(bytes, dataStart + 14) : null;
+                if (formatTag !== 1) {
+                    failWav(label, "fmt format tag " + formatTag + " is not 1 (uncompressed PCM).");
+                }
+                if (channels < 1) {
+                    failWav(label, "fmt channels is 0.");
+                }
+                if (blockAlign !== channels * 2) {
+                    failWav(label, "fmt blockAlign " + blockAlign + " does not equal channels*2 (" + (channels * 2) + ").");
+                }
+                fmt = {
+                    offset: pos, size: size, formatTag: formatTag, channels: channels,
+                    sampleRate: sampleRate, byteRate: byteRate, blockAlign: blockAlign,
+                    bitsPerSample: bitsPerSample
+                };
+            } else if (id === "DATA") {
+                dataCount++;
+                if (dataCount > 1) failWav(label, "duplicate data chunk at offset " + pos + ".");
+                if (fmt === null) failWav(label, "data chunk appears before fmt chunk at offset " + pos + ".");
+                data = {offset: pos, size: size, dataStart: dataStart, dataEnd: dataEnd};
+            }
+            pos = dataEnd;
+        }
+        if (pos !== declaredEnd) {
+            failWav(label, "chunk walk ended at " + pos + ", declared RIFF end " + declaredEnd + ".");
+        }
+        if (fmt === null) failWav(label, "missing fmt chunk.");
+        if (data === null) failWav(label, "missing data chunk.");
+        if (data.size === 0) failWav(label, "data chunk is empty.");
+        return {
+            riffSize: riffSize,
+            declaredEnd: declaredEnd,
+            fmt: fmt,
+            data: data,
+            dataStart: data.dataStart,
+            dataSize: data.size,
+            dataEnd: data.dataEnd,
+            trailingBytes: bytes.length - declaredEnd,
+            sampleCount: Math.floor(data.size / 2)
+        };
+    }
+
+    // One shared predicate/walker for selectedCount and forEachSelectedBit. Samples
+    // are little-endian signed 16-bit in file order with no channel split:
+    // v = (s & 0x7fff) >>> 3; select s & 1 when popcount(v) is 1..10.
+    function wavForEachSelectedBit(bytes, structure, callback) {
+        var count = 0;
+        var end = structure.dataStart + structure.dataSize;
+        for (var at = structure.dataStart; at + 1 < end; at += 2) {
+            var sample = bytes[at] | (bytes[at + 1] << 8);
+            var v = (sample & 0x7fff) >>> 3;
+            var ones = 0;
+            var x = v;
+            while (x) { x &= x - 1; ones++; }
+            if (ones >= 1 && ones <= 10) {
+                if (callback) callback(sample & 1);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    function makeWavCarrier(label, bytes) {
+        var structure = parseWavCarrier(bytes, label);
+        return {
+            label: label,
+            kind: "wav",
+            riffSize: structure.riffSize,
+            declaredEnd: structure.declaredEnd,
+            fmt: structure.fmt,
+            dataSize: structure.dataSize,
+            trailingBytes: structure.trailingBytes,
+            sampleCount: structure.sampleCount,
+            forEachSelectedBit: function (callback) {
+                return wavForEachSelectedBit(bytes, structure, callback);
+            }
+        };
+    }
+
+    // OpenPuff Add checks capacity at the Minimum bit selection (divisor 8): >= 128 bits
+    // (16 CARRIER bytes), independent of the selected level. 4.01 has no reservation;
+    // 4.00 requires unwh >= 2984 and reserves 2984 bits first. Auto admits if either
+    // version admits.
+    function wavMinimumCapacityBits(selectedCount, version) {
+        var unwh = Math.floor(selectedCount / 13) * 6;
+        var div = DIVISORS.Minimum;
+        if (version === "4.01") return Math.floor(unwh / div) & ~0x7f;
+        if (unwh < 2984) return 0;
+        return Math.floor((unwh - 2984) / div) & ~0x7f;
+    }
+
+    function checkWavMinimumCapacity(label, selectedCount, version) {
+        if (version === "Auto") {
+            if (wavMinimumCapacityBits(selectedCount, "4.01") >= WAV_MINIMUM_ADMISSIBLE_BITS ||
+                wavMinimumCapacityBits(selectedCount, "4.00") >= WAV_MINIMUM_ADMISSIBLE_BITS) return;
+        } else if (wavMinimumCapacityBits(selectedCount, version) >= WAV_MINIMUM_ADMISSIBLE_BITS) {
+            return;
+        }
+        failWav(label, "carrier capacity at Minimum bit selection is 0 bytes (<16 CARRIER bytes per carrier; too small).");
+    }
+
     /* ------------------------------------------------------------ TGA carrier decode
      * Direct bounds-checked TGA parser and streaming selected-bit walker
      * (recovered-tga.md). No image decoder, library, selected-bit array or full decoded
@@ -3612,11 +3815,15 @@ var CF_OPENPUFF = (function () {
         };
     }
 
-    /* ------------------------------------------------------------ MPG I/II carrier decode
+    /* ---------------------------------------------------- MPG I/II / VOB carrier decode
      * Direct bounds-checked MPEG-1/MPEG-2 Program Stream parser and streaming
-     * selected-bit walker (recovered-mpg.md). No codec, media or payload copy is
-     * used: packet headers are skipped by their declared 16-bit lengths and the
-     * selected bits are streamed directly from the input view.
+     * selected-bit walker (recovered-mpg.md, recovered-vob.md). VOB and MPG are
+     * profile/extension presets over this same rule: the runtime receives bytes
+     * only, so VOB content takes this shared Program Stream path (kind "mpg")
+     * with no separate content predicate. Well-framed 0xBF private_stream_2 /
+     * DVD navigation packets are accepted opaque and emit no selected bits.
+     * No codec, media or payload copy is used: packet headers are skipped by
+     * their declared 16-bit lengths and selected bits stream from the input view.
      */
     var MAX_MPG_BLOCKS = 16 * 1024 * 1024;
     var MPG_PACK1_POS = [[6, 0], [8, 0], [9, 7], [11, 0]];
@@ -3643,7 +3850,7 @@ var CF_OPENPUFF = (function () {
         if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1) {
             var id = bytes[3];
             if (id === 0xba || id === 0xbb || id === 0xbc || id === 0xbd || id === 0xbe ||
-                (id >= 0xc0 && id <= 0xef) || id === 0xff) return true;
+                id === 0xbf || (id >= 0xc0 && id <= 0xef) || id === 0xff) return true;
         }
         var limit = Math.min(bytes.length - 5, 128);
         for (var i = 1; i <= limit; i++) {
@@ -3727,10 +3934,8 @@ var CF_OPENPUFF = (function () {
             } else if (id === 0xb9) {
                 pos += 4;
                 break;
-            } else if (id === 0xbf) {
-                failMpg(label, "private_stream_2 (0xBF) is not supported at offset " + pos + ".");
             } else {
-                var allowed = id === 0xbc || id === 0xbd || id === 0xbe ||
+                var allowed = id === 0xbc || id === 0xbd || id === 0xbe || id === 0xbf ||
                     (id >= 0xc0 && id <= 0xef) || id === 0xff;
                 if (!allowed) {
                     failMpg(label, "unsupported stream_id 0x" + (id < 16 ? "0" : "") + id.toString(16) + " at offset " + pos + ".");
@@ -4040,8 +4245,12 @@ var CF_OPENPUFF = (function () {
             } else if (isTgaInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
                 list.push({label: label, bytes: bytes, kind: "tga"});
+            } else if (isWavInput(bytes)) {
+                if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                list.push({label: label, bytes: bytes, kind: "wav"});
             } else if (isMpgInput(bytes)) {
                 if (bytes.length > MAX_CARRIER_BYTES) failOpenPuff(label + " is larger than 256 MB.");
+                // VOB-profile carriers are the same Program Stream bytes; VOB is a preset/alias.
                 list.push({label: label, bytes: bytes, kind: "mpg"});
             } else if (isMpegVideoElementaryInput(bytes)) {
                 failMpg(label, "raw MPEG elementary video streams are not supported.");
@@ -4081,7 +4290,8 @@ var CF_OPENPUFF = (function () {
                     else if (isBmpInput(entry.data)) entryKind = "bmp";
                     else if (isFlvInput(entry.data)) entryKind = "flv";
                     else if (isTgaInput(entry.data)) entryKind = "tga";
-                    else if (isMpgInput(entry.data)) entryKind = "mpg";
+                    else if (isWavInput(entry.data)) entryKind = "wav";
+                    else if (isMpgInput(entry.data)) entryKind = "mpg"; // includes VOB-content entries
                     else if (isMpegVideoElementaryInput(entry.data)) continue;
                     else if (isMp3Input(entry.data)) entryKind = "mp3";
                     else if (isAuInput(entry.data)) entryKind = "au";
@@ -4099,10 +4309,10 @@ var CF_OPENPUFF = (function () {
                     supportedCount++;
                 }
                 if (!supportedCount) {
-                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries. It also contains no TGA entries.");
+                    failOpenPuff(label + " ZIP contains no PNG entries and no MP4 entries, and no JPEG entries. It also contains no 3GPP entries. It also contains no AIFF entries. It also contains no Bitmap entries. It also contains no FLV entries. It also contains no MP3 entries. It also contains no MPG entries. It also contains no Next/Sun entries. It also contains no PCX entries. It also contains no PDF entries. It also contains no SWF entries. It also contains no TGA entries. It also contains no VOB entries. It also contains no WAVE entries.");
                 }
             } else {
-                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, Next/Sun, PCX, PDF, SWF, TGA or ZIP file.");
+                failOpenPuff(label + " must be a PNG, JPEG, MP4, 3GPP, AIFF, Bitmap, FLV, MP3, MPG, VOB, Next/Sun, PCX, PDF, SWF, TGA, WAVE or ZIP file.");
             }
             if (list.length > MAX_CARRIERS) {
                 failOpenPuff("too many carriers; the limit is " + MAX_CARRIERS + ".");
@@ -4130,6 +4340,8 @@ var CF_OPENPUFF = (function () {
                     carrier = makeAuCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "tga") {
                     carrier = makeTgaCarrier(prepared[i].label, prepared[i].bytes);
+                } else if (prepared[i].kind === "wav") {
+                    carrier = makeWavCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pcx") {
                     carrier = makePcxCarrier(prepared[i].label, prepared[i].bytes);
                 } else if (prepared[i].kind === "pdf") {
@@ -4156,6 +4368,7 @@ var CF_OPENPUFF = (function () {
                 if (prepared[i].kind === "aiff") failAiff(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "au") failAu(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "tga") failTga(prepared[i].label, "malformed or truncated carrier.");
+                if (prepared[i].kind === "wav") failWav(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pcx") failPcx(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "pdf") failPdf(prepared[i].label, "malformed or truncated carrier.");
                 if (prepared[i].kind === "swf") failSwf(prepared[i].label, "malformed or truncated carrier.");
@@ -4171,6 +4384,9 @@ var CF_OPENPUFF = (function () {
             }
             if (carrier.kind === "tga") {
                 checkTgaMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
+            }
+            if (carrier.kind === "wav") {
+                checkWavMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);
             }
             if (carrier.kind === "pcx") {
                 checkPcxMinimumCapacity(prepared[i].label, carrier.selectedCount, pwd.version);

@@ -6039,7 +6039,7 @@
         // S tier
         ["DeepSound Extract", ["wav", "flac", "ape"]],
         ["JPHide / JPSeek Extract", ["jpeg"]],
-        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf", "swf", "tga"]],
+        ["OpenPuff Extract", ["png", "zip", "jpeg", "mp4", "aiff", "bmp", "flv", "mp3", "mpg", "au", "pcx", "pdf", "swf", "tga", "wav"]],
         ["OpenStego Extract", ["png", "jpeg", "gif", "bmp"]],
         ["OutGuess Extract", ["jpeg"]],
         ["Outguess Rebirth Extract", ["jpeg"]],
@@ -6220,8 +6220,17 @@
         }
         if (at(0, "II*\0") || at(0, "MM\0*")) return "tiff";
         if (at(0, "P5") || at(0, "P2")) return "pgm";
+        const atUpper = (offset, text) => {
+            for (let i = 0; i < text.length; i++) {
+                const code = bytes[offset + i];
+                if (code == null) return false;
+                const upper = code >= 0x61 && code <= 0x7a ? code - 0x20 : code;
+                if (upper !== text.charCodeAt(i)) return false;
+            }
+            return true;
+        };
+        if (atUpper(0, "RIFF") && atUpper(8, "WAVE")) return "wav";
         if (at(0, "RIFF")) {
-            if (at(8, "WAVE")) return "wav";
             if (at(8, "AVI ")) return "avi";
             if (at(8, "WEBP")) return "webp";
         }

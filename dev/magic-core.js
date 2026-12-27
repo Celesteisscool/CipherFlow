@@ -6067,6 +6067,7 @@
         ["DIIT Extract", ["png"]],
         ["HiddenWave Extract", ["wav"]],
         ["Hide In Picture Extract", ["bmp", "gif"]],
+        ["QuickStego Extract", ["bmp"]],
         ["HStego Extract", ["png", "pgm", "tiff", "jpeg"]],
         ["JSteg-Shell Extract", ["jpeg"]],
         ["MobiStego Extract", ["png", "bmp", "gif", "jpeg"]],

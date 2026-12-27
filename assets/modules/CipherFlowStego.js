@@ -15313,6 +15313,81 @@ var CF_STEGO = (function () {
         return toNamedFile(payload, utf8Decode(nameBytes), "hip.payload.bin");
     }
 
+    // QuickStego 1.2 (Cybernescence) hides text in a 24-bit uncompressed BMP. Each character
+    // is stored in the least-significant bit of the R, G and B bytes of three pixels, walked
+    // down each column from the top-left: pixel 1 carries bits 7,6,5, pixel 2 bits 4,3,2 and
+    // pixel 3 only R,G for bits 1,0. The stream is "QCE_S message" + text + "end message".
+    function quickStegoExtract(input) {
+        var bytes = toBytes(input);
+        if (bytes.length < 54 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) {
+            fail("QuickStego Extract reads the 24-bit BMP QuickStego saved; this input is not a BMP file.");
+        }
+        var pixelOffset = readLE32(bytes, 10);
+        var dibSize = readLE32(bytes, 14);
+        var width = readLE32(bytes, 18);
+        var heightRaw = readLE32(bytes, 22);
+        var planes = readLE16(bytes, 26);
+        var bpp = readLE16(bytes, 28);
+        var compression = readLE32(bytes, 30);
+        if (dibSize < 40 || planes !== 1 || bpp !== 24 || compression !== 0) {
+            fail("QuickStego writes 24-bit uncompressed BMP carriers only; this BMP has another pixel format.");
+        }
+        if (heightRaw <= 0) {
+            fail("QuickStego carriers are bottom-up 24-bit BMPs; this image is top-down or has no height.");
+        }
+        var widthValue = width | 0, height = heightRaw | 0;
+        if (widthValue <= 0) fail("This BMP has no width, so it cannot hold a QuickStego message.");
+        var stride = (widthValue * 3 + 3) & ~3;
+        if (pixelOffset + stride * height > bytes.length) {
+            fail("This BMP's pixel data is truncated; use the original file QuickStego saved.");
+        }
+        var totalPixels = widthValue * height;
+        var capacity = Math.floor(totalPixels / 3);
+        var chars = [];
+        var pixel = 0;
+        var endAt = -1;
+        function charAt(col, row) {
+            var at = pixelOffset + (height - 1 - row) * stride + col * 3;
+            return [bytes[at + 2], bytes[at + 1], bytes[at]];
+        }
+        for (var n = 0; n < capacity; n++) {
+            var x = Math.floor(pixel / height), y = pixel % height;
+            var p1 = charAt(x, y); pixel++;
+            x = Math.floor(pixel / height); y = pixel % height;
+            var p2 = charAt(x, y); pixel++;
+            x = Math.floor(pixel / height); y = pixel % height;
+            var p3 = charAt(x, y); pixel++;
+            var value = ((p1[0] & 1) << 7) | ((p1[1] & 1) << 6) | ((p1[2] & 1) << 5) |
+                ((p2[0] & 1) << 4) | ((p2[1] & 1) << 3) | ((p2[2] & 1) << 2) |
+                ((p3[0] & 1) << 1) | (p3[1] & 1);
+            chars.push(value);
+            if (chars.length >= 24 && chars.length % 8 === 0) {
+                var check = "";
+                for (var k = Math.max(0, chars.length - 32); k < chars.length; k++) check += String.fromCharCode(chars[k]);
+                var pos = check.indexOf("end message");
+                if (pos >= 0) {
+                    endAt = Math.max(0, chars.length - 32) + pos;
+                    break;
+                }
+            }
+        }
+        var header = "QCE_S message";
+        if (chars.length < header.length) {
+            fail("This BMP is too small to contain a QuickStego message.");
+        }
+        var startText = "";
+        for (var h = 0; h < header.length; h++) startText += String.fromCharCode(chars[h]);
+        if (startText !== header) {
+            fail("This image does not contain a QuickStego message (missing the QCE_S header). Use the 24-bit BMP QuickStego saved, not a re-saved or converted copy.");
+        }
+        if (endAt < 0) {
+            fail("QuickStego's end marker was not found; the message is missing or the carrier was damaged.");
+        }
+        var text = "";
+        for (var t = header.length; t < endAt; t++) text += String.fromCharCode(chars[t]);
+        return text;
+    }
+
     return {
         toBytes: toBytes,
         toNamedFile: toNamedFile,
@@ -15475,7 +15550,8 @@ var CF_STEGO = (function () {
         stegosuiteF5FromJpeg: stegosuiteF5FromJpeg,
         stegosuiteDecodePayload: stegosuiteDecodePayload,
         extractStegoSuite: stegosuiteExtract,
-        extractMobiStego: mobiStegoExtract
+        extractMobiStego: mobiStegoExtract,
+        extractQuickStego: quickStegoExtract
     };
 })();
 
@@ -26870,6 +26946,17 @@ var CF_SPECS = [
         outputType: "string",
         run: async function (input, args) {
             return CF_STEGO.extractMobiStego(input, args[0] == null ? "" : args[0]);
+        }
+    },
+    {
+        name: "QuickStego Extract",
+        group: "Steganography",
+        description: "Extracts text hidden by QuickStego 1.2 (Cybernescence). QuickStego hides text in a 24-bit uncompressed BMP saved with Save Image only: it reads the pixels column by column from the top-left and stores each text byte in the least-significant bits of three pixels, eight bits per character (pixel 1 RGB to bits 7,6,5; pixel 2 RGB to bits 4,3,2; pixel 3 R,G to bits 1,0). The hidden stream is the fixed header QCE_S message, the text bytes, and the fixed end marker end message. Extraction only, text only, no password or encryption. Use the exact BMP QuickStego saved; re-saving, converting or re-compressing the image destroys the low bits. A carrier without the QCE_S header or its end marker is rejected; there is no checksum beyond those markers.",
+        args: [],
+        inputType: "ArrayBuffer",
+        outputType: "string",
+        run: function (input) {
+            return CF_STEGO.extractQuickStego(input);
         }
     },
     {

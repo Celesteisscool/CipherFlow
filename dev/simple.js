@@ -55,6 +55,7 @@ const CHANGELOG = [
         version: "1.1.1",
         date: "December 2026",
         items: [
+            ["1.1.1.1", "Added QuickStego 1.2 extraction for text hidden in 24-bit BMP carriers, with vendor fixtures, self-tests, Magic routing and Help text."],
             ["1.1.1.0", "Started the 1.1.1 release with the Simple changelog and the Files-tab Tools & formats reference."]
         ]
     },

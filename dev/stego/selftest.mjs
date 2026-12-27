@@ -6925,6 +6925,49 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
         () => runOp("PNG Palette Index Reveal", PNG.sync.write({width: 2, height: 2, data: Buffer.alloc(16, 128)}, {colorType: 6}), []));
 }
 
+/* --------------------------------------------------------------- QuickStego */
+{
+    const fixtureDir = new URL("./fixtures/", import.meta.url);
+    const fixtureManifest = JSON.parse(fs.readFileSync(new URL("manifest.json", fixtureDir), "utf8"));
+    const fixtures = (fixtureManifest.fixtures || []).filter(f => f.operation === "QuickStego Extract");
+    check("QuickStego has two vendor carriers", fixtures.length === 2,
+        JSON.stringify(fixtures.map(f => f.id)));
+    for (const fixture of fixtures) {
+        try {
+            const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
+            const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir));
+            bytes(`${fixture.id} · ${fixture.tool}`, await runOp(fixture.operation, carrier, fixture.values), expected);
+        } catch (err) {
+            report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
+        }
+    }
+    const plain = fs.readFileSync(new URL("quickstego-short.bmp", fixtureDir));
+    // Flip one header bit (the red LSB of the top-left pixel) to break the QCE_S header.
+    const plainBmp = Buffer.from(plain);
+    const plainOff = plainBmp.readUInt32LE(10);
+    const plainHeight = plainBmp.readInt32LE(22);
+    const plainStride = (plainBmp.readInt32LE(18) * 3 + 3) & ~3;
+    plainBmp[plainOff + (plainHeight - 1) * plainStride + 2] ^= 1;
+    await throws("QuickStego rejects a BMP without its QCE_S header",
+        () => runOp("QuickStego Extract", plainBmp, []));
+    await throws("QuickStego rejects a truncated BMP",
+        () => runOp("QuickStego Extract", plain.subarray(0, 200), []));
+    const expected = fs.readFileSync(new URL("quickstego-short.payload.txt", fixtureDir), "utf8");
+    const flipped = Buffer.from(plain);
+    // Flip bit 7 of the payload's sixth character: char index 13 + 5 = 18, first pixel of that
+    // character group, red byte of the bottom-up BMP row.
+    const width = flipped.readInt32LE(18), height = flipped.readInt32LE(22);
+    const stride = (width * 3 + 3) & ~3;
+    const charIndex = 13 + 5;
+    const pixel = charIndex * 3;
+    const x = Math.floor(pixel / height), y = pixel % height;
+    const at = plainOff + (height - 1 - y) * stride + x * 3 + 2;
+    flipped[at] ^= 1;
+    const changed = await runOp("QuickStego Extract", flipped, []);
+    const wanted = expected.slice(0, 5) + String.fromCharCode(expected.charCodeAt(5) ^ 0x80) + expected.slice(6);
+    check("QuickStego flipping one carrier bit changes one character", changed === wanted);
+}
+
 /* -------------------------------------------------------------------- SNOW */
 {
     const fixtureDir = new URL("./fixtures/", import.meta.url);

@@ -52,6 +52,13 @@ let paletteId = document.documentElement.dataset.palette || "default";
 // listed below it. Each bullet is one z commit, newest first inside its release.
 const CHANGELOG = [
     {
+        version: "1.1.1",
+        date: "December 2026",
+        items: [
+            ["1.1.1.0", "Started the 1.1.1 release with the Simple changelog and the Files-tab Tools & formats reference."]
+        ]
+    },
+    {
         version: "1.1.0",
         date: "December 2026",
         items: [

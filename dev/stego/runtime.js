@@ -1329,6 +1329,216 @@ var CF_STEGO = (function () {
         };
     }
 
+    /* ------------------------------------------------------- JPHide writer
+     * The same scan the reader runs, but the coefficients are set instead of read. A
+     * mode >= 0 coefficient carries its bit in the low bit and stays inside the |y| <= 1
+     * class the reader accepts; a negative-mode coefficient carries bit 1 of |y| and is
+     * bumped by four when the edit would drop it below the merge threshold.
+     */
+    function jphideWriter(decoded, key, iv, blockEncrypt) {
+        var comps = decoded.components;
+        var blocks = comps.map(function (component) { return component.blocks; });
+        var hib = comps.map(function (component) { return component.blocksPerColumn; });
+        var wib = comps.map(function (component) { return 64 * component.blocksPerLine - 1; });
+        if (!blocks[0] || !blocks[0][0] || !blocks[0][0][0]) fail("This JPEG has no readable DCT coefficients.");
+
+        var cdata = [];
+        var cpos = [0, 0, 0, 0];
+        var seed = new Uint8Array(iv);
+        for (var s = 0; s < 4; s++) {
+            cdata[s] = new Uint8Array(seed);
+            blockEncrypt(cdata[s], key);
+            var carry = seed[0];
+            seed.copyWithin(0, 1);
+            seed[7] = carry;
+        }
+        function getCodeBit(stream) {
+            var bit = cpos[stream] & 63;
+            if (bit === 0) blockEncrypt(cdata[stream], key);
+            var byte = cdata[stream][bit >> 3];
+            var shift = bit & 7;
+            var value = (((byte << shift) & 0xff) >>> 7);
+            cpos[stream]++;
+            return value;
+        }
+
+        var coef = CF_JPH_LTAB[0];
+        var spos = CF_JPH_LTAB[1];
+        var mode = CF_JPH_LTAB[2];
+        var lh = 0;
+        var lw = spos - 64;
+        var lt = 0;
+        var tail = 0;
+        var tailOn = 0;
+        var lastBlock = null;
+        var lastIndex = 0;
+        var lastY = 0;
+
+        function getWord() {
+            var attempts = 0;
+            for (;;) {
+                if (++attempts > 50000000) fail("JPHide scan did not find enough usable coefficients.");
+                lw += 64;
+                if (lw > wib[coef]) {
+                    lw = spos;
+                    lh++;
+                    if (!(lh < hib[coef])) {
+                        lt += 3;
+                        if (CF_JPH_LTAB[lt] < 0) return 1;
+                        if (tail < 0) {
+                            if (tailOn === 2) { tailOn = 3; tail = 999999; }
+                            if (tailOn === 1) { tailOn = 2; tail = JPH_TAIL3; }
+                            if (tailOn === 0) { tailOn = 1; tail = JPH_TAIL2; }
+                        }
+                        coef = CF_JPH_LTAB[lt];
+                        lw = spos = CF_JPH_LTAB[lt + 1];
+                        lh = 0;
+                        mode = CF_JPH_LTAB[lt + 2];
+                    }
+                }
+                var row = blocks[coef][lh];
+                var block = row ? row[(lw / 64) | 0] : null;
+                if (!block) return 1;
+                var y = block[lw & 63] | 0;
+                var ok;
+                if (coef || lh || lw > 7) ok = 1;
+                else ok = 0;
+                if (ok) {
+                    if (mode < 0) {
+                        if ((y > -mode) || (y < mode)) {
+                            ok = getCodeBit(0);
+                            ok = ok << 1;
+                            ok |= getCodeBit(0);
+                        } else {
+                            ok = 0;
+                        }
+                    } else {
+                        if (mode === 3) ok = getCodeBit(0);
+                        else ok = 1;
+                        if (ok) {
+                            if ((y > 1) || (y < -1)) {
+                                ok = 0;
+                            } else {
+                                ok = getCodeBit(0);
+                                if (mode) {
+                                    ok = ok << 1;
+                                    ok |= getCodeBit(0);
+                                }
+                            }
+                            if (ok) {
+                                ok = 0;
+                            } else if (mode > 1) {
+                                ok = getCodeBit(0);
+                            } else {
+                                ok = 1;
+                            }
+                        }
+                    }
+                }
+                if (ok && tailOn > 0) ok = getCodeBit(2);
+                if (ok && tailOn > 1) ok = getCodeBit(2);
+                if (ok && tailOn > 2) ok = getCodeBit(2);
+                if (ok) {
+                    lastBlock = block;
+                    lastIndex = lw & 63;
+                    lastY = y;
+                    return 0;
+                }
+            }
+        }
+
+        function writeBit(bit) {
+            var y = lastY;
+            if (mode < 0) {
+                var abs = y < 0 ? -y : y;
+                var next = (abs & ~2) | ((bit & 1) << 1);
+                // A negative mode accepts only |y| strictly above -mode, so bump by four
+                // (keeping bit 1) until the coefficient stays readable.
+                while (next <= -mode) next += 4;
+                lastBlock[lastIndex] = y < 0 ? -next : next;
+                return;
+            }
+            // The reader keeps a coefficient in whichever class it found it: a large value
+            // (|y| > 1) must stay large, and a small one must stay at 0 or 1, or the next
+            // scan would take a different branch.
+            var magnitude = y < 0 ? -y : y;
+            if (magnitude > 1) {
+                var kept = (magnitude & ~1) | (bit & 1);
+                lastBlock[lastIndex] = y < 0 ? -kept : kept;
+            } else {
+                lastBlock[lastIndex] = bit ? 1 : 0;
+            }
+        }
+
+        function putBit(bit) {
+            if (getWord()) fail("This JPEG has too few usable coefficients for the JPHide payload.");
+            writeBit(bit);
+        }
+
+        return {
+            rotatedIv: new Uint8Array(seed),
+            setLength: function (length) { tail = length * 8 - JPH_TAIL1; tailOn = 0; },
+            writeRaw: function (bytes) {
+                for (var b = 0; b < bytes.length; b++) {
+                    var value = bytes[b] & 0xff;
+                    for (var j = 0; j < 8; j++) putBit((value >> j) & 1);
+                }
+            },
+            writePayload: function (bytes) {
+                for (var byte = 0; byte < bytes.length; byte++) {
+                    var v = bytes[byte] & 0xff;
+                    for (var k = 0; k < 8; k++) {
+                        var dataBit = ((v >> (7 - k)) & 1) ^ getCodeBit(1);
+                        putBit(dataBit);
+                        tail--;
+                    }
+                }
+            }
+        };
+    }
+
+    // JPHide/JPSeek 0.51: two eight-byte header blocks carrying the length, the mode bit,
+    // the Blowfish-encrypted IV checks and (zero) compressed size, then the payload.
+    function jphideEncode(decoded, passphrase, payload) {
+        if (!decoded || !decoded.components || decoded.components.length !== 3) {
+            fail("JPHide needs a three-component (colour) JPEG.");
+        }
+        var pass = jphideV05Pass(passphrase);
+        var iv = jphideIv(decoded);
+        var keyBytes = new Uint8Array(6 + pass.length);
+        keyBytes.set(iv.subarray(0, 6), 0);
+        keyBytes.set(pass, 6);
+        var key = bfExpandKey(keyBytes);
+        var writer = jphideWriter(decoded, key, iv, bfEncryptNativeLE);
+
+        var length = payload.length;
+        var p1 = new Uint8Array(8);
+        var p2 = new Uint8Array(8);
+        p1[0] = (length >>> 16) & 0xff;
+        p1[1] = (length >>> 8) & 0xff;
+        p1[2] = length & 0xff;
+        p1[3] = 0;
+        var iv1 = new Uint8Array(writer.rotatedIv);
+        bfEncryptNativeLE(iv1, key);
+        p1[5] = iv1[5];
+        p1[6] = iv1[6];
+        p1[7] = iv1[7];
+        var iv2 = new Uint8Array(iv1);
+        bfEncryptNativeLE(iv2, key);
+        p2[1] = p1[1];
+        p2[2] = p1[2];
+        p2[4] = iv2[4];
+        p2[5] = iv2[5];
+        p2[6] = iv2[6];
+        p2[7] = iv2[7];
+        bfEncryptNativeLE(p1, key);
+        bfEncryptNativeLE(p2, key);
+        writer.writeRaw(p1);
+        writer.writeRaw(p2);
+        writer.setLength(length);
+        writer.writePayload(payload);
+    }
+
     // JPHide 0.3 / JPSeek on Linux: eight-byte header, big-endian streams.
     function jphideFromCoefficients(decoded, passphrase) {
         if (!decoded || !decoded.components || decoded.components.length !== 3) {
@@ -1662,6 +1872,85 @@ var CF_STEGO = (function () {
             }
             return -1;
         };
+    }
+
+    /* ------------------------------------------------------- JSteg writers
+     * The same coefficient walk the reader uses, setting the bit instead of reading it.
+     */
+    function jstegWriteBits(decoded, bits) {
+        var components = decoded.components;
+        if (!components || !components.length) fail("JSteg needs a JPEG with DCT coefficients.");
+        var bitIndex = 0;
+        var total = bits.length;
+        function useBlock(block) {
+            for (var k = 0; k < 64 && bitIndex < total; k++) {
+                var zi = JSTEG_ZIGZAG[k];
+                var value = block[zi] | 0;
+                if ((value & 1) === value) continue;
+                block[zi] = (value & ~1) | bits[bitIndex++];
+            }
+        }
+        if (components.length === 1) {
+            var only = components[0];
+            for (var rowIndex = 0; rowIndex < only.blocksPerColumn && bitIndex < total; rowIndex++) {
+                var blockRow = only.blocks[rowIndex];
+                if (!blockRow) continue;
+                for (var colIndex = 0; colIndex < only.blocksPerLine && bitIndex < total; colIndex++) {
+                    if (blockRow[colIndex]) useBlock(blockRow[colIndex]);
+                }
+            }
+        } else {
+            var maxH = 1, maxV = 1;
+            for (var c = 0; c < components.length; c++) {
+                if (components[c].h > maxH) maxH = components[c].h;
+                if (components[c].v > maxV) maxV = components[c].v;
+            }
+            var mcusPerLine = Math.ceil(decoded.width / 8 / maxH);
+            var mcusPerColumn = Math.ceil(decoded.height / 8 / maxV);
+            for (var mcuRow = 0; mcuRow < mcusPerColumn && bitIndex < total; mcuRow++) {
+                for (var mcuCol = 0; mcuCol < mcusPerLine && bitIndex < total; mcuCol++) {
+                    for (c = 0; c < components.length && bitIndex < total; c++) {
+                        var component = components[c];
+                        for (var by = 0; by < component.v && bitIndex < total; by++) {
+                            for (var bx = 0; bx < component.h && bitIndex < total; bx++) {
+                                var row = component.blocks[mcuRow * component.v + by];
+                                var block = row ? row[mcuCol * component.h + bx] : null;
+                                if (block) useBlock(block);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (bitIndex < total) fail("This JPEG has too few usable coefficients for the payload.");
+    }
+
+    function jstegEncode(decoded, payload) {
+        var length = payload.length;
+        var width = length.toString(2).length;
+        if (!length) width = 1;
+        var bits = [];
+        var i;
+        for (i = 4; i >= 0; i--) bits.push((width >> i) & 1);
+        for (i = width - 1; i >= 0; i--) bits.push((length >> i) & 1);
+        for (i = 0; i < length; i++) {
+            for (var b = 7; b >= 0; b--) bits.push((payload[i] >> b) & 1);
+        }
+        jstegWriteBits(decoded, Uint8Array.from(bits));
+    }
+
+    // JSteg-Shell wraps the JSteg payload: the trailer is "cMk5" (no stored name) and
+    // RC4-40 covers the whole thing when a password is given.
+    function jstegShellEncode(decoded, payload, password) {
+        var text = password == null ? "" : String(password);
+        // The reader subtracts five bytes for a cMk5 trailer, so the four characters are
+        // preceded by a NUL the way the vendor writes them.
+        var trailer = "\u0000cMk5";
+        var stream = new Uint8Array(payload.length + trailer.length);
+        stream.set(payload, 0);
+        for (var i = 0; i < trailer.length; i++) stream[payload.length + i] = trailer.charCodeAt(i);
+        if (text.length) stream = jstegShellRc4(stream, text);
+        jstegEncode(decoded, stream);
     }
 
     function jstegFromJpeg(input) {
@@ -2078,6 +2367,132 @@ var CF_STEGO = (function () {
         return output;
     }
 
+    // F5's coefficient bit: positive values carry the low bit, negative values invert it.
+    function f5CoefficientBit(value) {
+        return value > 0 ? value & 1 : 1 - (value & 1);
+    }
+
+    function f5SetCoefficientBit(value, bit) {
+        if (value > 0) {
+            var next = (value & ~1) | bit;
+            if (next === 0) next = 2;
+            return next;
+        }
+        if (f5CoefficientBit(value) === bit) return value;
+        return bit === 1 ? value - 1 : value + 1;
+    }
+
+    function f5Encode(decoded, password, kValue, payload) {
+        var coefficients = f5Coefficients(decoded);
+        var size = coefficients.length;
+        if (!size) fail("F5 needs a JPEG with DCT coefficients.");
+        var k = Number(kValue) || 0;
+        if (!isFinite(k) || Math.floor(k) !== k || k < 0 || k > 7) {
+            fail("F5's matrix parameter k must be a whole number from 0 to 7.");
+        }
+        var random = f5Random(utf8Encode(password == null ? "" : String(password)));
+        var permutation = f5Permutation(size, random);
+        var pos = 0;
+
+        // The 32-bit header: k in the top byte and the byte count in the low 23 bits,
+        // XORed with four pad bytes from the same stream.
+        var header = ((k & 31) << 24) | (payload.length & 0x7fffff);
+        var raw = header ^
+            f5Signed(random.nextByte()) ^
+            (f5Signed(random.nextByte()) << 8) ^
+            (f5Signed(random.nextByte()) << 16) ^
+            (f5Signed(random.nextByte()) << 24);
+        var bitsUsed = 0;
+        while (bitsUsed < 32) {
+            if (pos >= size) {
+                fail("This JPEG has too few usable coefficients for an F5 header.");
+            }
+            var index = permutation[pos++];
+            if ((index & 63) === 0) continue;
+            var value = coefficients[index] | 0;
+            if (value === 0) continue;
+            coefficients[index] = f5SetCoefficientBit(value, (raw >>> bitsUsed) & 1);
+            bitsUsed++;
+        }
+
+        // The payload bytes are XORed with the stream and written least-significant bit
+        // first: one coefficient per bit for k = 0, or a (1, 2^k-1, k) Hamming block for
+        // k > 0, where flipping the coefficient whose code is the syndrome difference
+        // fixes the block.
+        var n = k === 0 ? 0 : (1 << k) - 1;
+        var outBytes = new Uint8Array(payload.length);
+        for (var i = 0; i < payload.length; i++) outBytes[i] = (payload[i] ^ (random.nextByte() & 0xff)) & 0xff;
+        var bitPos = 0;
+        var totalBits = payload.length * 8;
+        var j;
+        while (bitPos < totalBits) {
+            if (k === 0) {
+                if (pos >= size) fail("This JPEG has too few usable coefficients for the F5 payload.");
+                var at = permutation[pos++];
+                if ((at & 63) === 0) continue;
+                var coeff = coefficients[at] | 0;
+                if (coeff === 0) continue;
+                coefficients[at] = f5SetCoefficientBit(coeff, (outBytes[bitPos >> 3] >>> (bitPos & 7)) & 1);
+                bitPos++;
+                continue;
+            }
+            var group = [];
+            while (group.length < n) {
+                if (pos >= size) fail("This JPEG has too few usable coefficients for the F5 payload.");
+                var blockIndex = permutation[pos++];
+                if ((blockIndex & 63) === 0) continue;
+                if ((coefficients[blockIndex] | 0) === 0) continue;
+                group.push(blockIndex);
+            }
+            var target = 0;
+            for (j = 0; j < k; j++) {
+                var bitIndex = bitPos + j;
+                if (bitIndex < totalBits) {
+                    target |= ((outBytes[bitIndex >> 3] >>> (bitIndex & 7)) & 1) << j;
+                }
+            }
+            var hash = 0;
+            for (j = 0; j < n; j++) {
+                if (f5CoefficientBit(coefficients[group[j]] | 0)) hash ^= (j + 1);
+            }
+            var delta = (hash ^ target) & ((1 << k) - 1);
+            if (delta > 0) {
+                var fixAt = group[delta - 1];
+                coefficients[fixAt] = f5SetCoefficientBit(coefficients[fixAt] | 0,
+                    f5CoefficientBit(coefficients[fixAt] | 0) ^ 1);
+            }
+            bitPos += k;
+        }
+
+        // Write the coefficients back into the component blocks.
+        var components = decoded.components;
+        var maxH = 1, maxV = 1;
+        for (var c = 0; c < components.length; c++) {
+            if (components[c].h > maxH) maxH = components[c].h;
+            if (components[c].v > maxV) maxV = components[c].v;
+        }
+        var mcusPerLine = Math.ceil(decoded.width / 8 / maxH);
+        var mcusPerColumn = Math.ceil(decoded.height / 8 / maxV);
+        var at2 = 0;
+        for (var mcuRow = 0; mcuRow < mcusPerColumn; mcuRow++) {
+            for (var mcuCol = 0; mcuCol < mcusPerLine; mcuCol++) {
+                for (c = 0; c < components.length; c++) {
+                    var component = components[c];
+                    for (var y = 0; y < component.v; y++) {
+                        for (var x = 0; x < component.h; x++) {
+                            var row = component.blocks[mcuRow * component.v + y];
+                            var block = row ? row[mcuCol * component.h + x] : null;
+                            for (var kk = 0; kk < 64; kk++) {
+                                if (block) block[kk] = coefficients[at2];
+                                at2++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     function f5FromJpeg(input, password) {
         var bytes = toBytes(input);
         if (bytes.length < 2 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
@@ -2309,6 +2724,152 @@ var CF_STEGO = (function () {
         var out = new Uint8Array(bytes.length);
         for (var i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ outguessRc4Byte(as);
         return out;
+    }
+
+    /* ------------------------------------------------------------ OutGuess writer
+     * The same coefficient bitmap and iterator the reader walks, with the bits set instead
+     * of read. The header is [seed LE16][length LE16], encrypted with the header stream;
+     * with -e both the header and the payload are wrapped in the (23,12,7) Golay code.
+     */
+    function outguessRefs(decoded) {
+        var components = decoded.components;
+        if (!components || !components.length) fail("OutGuess needs a JPEG with DCT coefficients.");
+        var maxH = 1, maxV = 1;
+        for (var c = 0; c < components.length; c++) {
+            if (components[c].h > maxH) maxH = components[c].h;
+            if (components[c].v > maxV) maxV = components[c].v;
+        }
+        var mcusPerLine = Math.ceil(decoded.width / 8 / maxH);
+        var mcusPerColumn = Math.ceil(decoded.height / 8 / maxV);
+        var refs = [];
+        for (var mcuRow = 0; mcuRow < mcusPerColumn; mcuRow++) {
+            for (var mcuCol = 0; mcuCol < mcusPerLine; mcuCol++) {
+                for (c = 0; c < components.length; c++) {
+                    var component = components[c];
+                    var usefulWidth = Math.min(component.h, component.blocksPerLine - mcuCol * component.h);
+                    var usefulHeight = Math.min(component.v, component.blocksPerColumn - mcuRow * component.v);
+                    for (var y = 0; y < usefulHeight; y++) {
+                        for (var x = 0; x < usefulWidth; x++) {
+                            var block = component.blocks[mcuRow * component.v + y][mcuCol * component.h + x];
+                            for (var k = 0; k < 64; k++) {
+                                var temp = block[k];
+                                if ((temp & 1) === temp) continue;
+                                refs.push([block, k]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return refs;
+    }
+
+    function outguessGolayEncode(message, padding) {
+        var declen = message.length + padding + 1;
+        var bytes = new Uint8Array(declen);
+        bytes.set(message, 0);
+        // The decoder reads the last byte as the pad count and expects the bytes before it
+        // to count down to zero, so forward they read 0, 1, ..., padding.
+        for (var p = 0; p <= padding; p++) bytes[message.length + p] = p;
+        var words = Math.ceil(declen * 8 / 12);
+        var outBytes = new Uint8Array(Math.ceil(words * 23 / 8));
+        var bit = 0;
+        var acc = 0;
+        var accBits = 0;
+        var n = 0;
+        for (var w = 0; w < words; w++) {
+            var chunk = 0;
+            for (var j = 0; j < 12; j++) {
+                if (accBits === 0) {
+                    acc = n < declen ? bytes[n++] : 0;
+                    accBits = 8;
+                }
+                chunk |= (acc & 1) << j;
+                acc >>>= 1;
+                accBits--;
+            }
+            var word = (chunk << 11) | (outguessGolaySyndrome(chunk << 11) & 0x7ff);
+            for (var k = 0; k < 23; k++) {
+                if ((word >> k) & 1) {
+                    outBytes[bit >> 3] |= 1 << (bit & 7);
+                }
+                bit++;
+            }
+        }
+        return outBytes;
+    }
+
+    function outguessEncode(decoded, key, errorCorrection, payload) {
+        var refs = outguessRefs(decoded);
+        var bitmap = new Uint8Array(refs.length);
+        for (var i = 0; i < refs.length; i++) bitmap[i] = refs[i][0][refs[i][1]] & 1;
+        var keyText = key == null || String(key).length === 0 ? "Default key" : String(key);
+        var keyBytes = utf8Encode(keyText);
+        var headerStream = outguessRc4Key("Encryption", keyBytes);
+        var bodyStream = {s: new Uint8Array(headerStream.s), i: headerStream.i, j: headerStream.j};
+        var iter = outguessIterator(keyBytes);
+
+        function writeByte(value) {
+            for (var bit = 0; bit < 8; bit++) {
+                if (iter.off < 0 || iter.off >= refs.length) {
+                    fail("This JPEG has too few usable coefficients for the OutGuess payload.");
+                }
+                bitmap[iter.off] = (value >> bit) & 1;
+                iter.off += (outguessRc4Word(iter.as) % iter.skipmod) + 1;
+            }
+        }
+
+        var body = payload;
+        if (errorCorrection) {
+            body = outguessGolayEncode(payload, 0);
+        }
+        if (body.length > 0xffff) fail("This OutGuess payload is too long for its 16-bit length field.");
+        // The iterator's placement depends on the seed, so a seed that walks past the
+        // bitmap is retried with another one.
+        var seed = 0;
+        var placed = false;
+        for (var attempt = 0; attempt < 64 && !placed; attempt++) {
+            seed = Math.floor(Math.random() * 0x10000) & 0xffff;
+            for (i = 0; i < refs.length; i++) bitmap[i] = refs[i][0][refs[i][1]] & 1;
+            var headerStreamTry = outguessRc4Key("Encryption", keyBytes);
+            var bodyStreamTry = {s: new Uint8Array(headerStreamTry.s), i: headerStreamTry.i, j: headerStreamTry.j};
+            var iterTry = outguessIterator(keyBytes);
+            try {
+                var header = new Uint8Array([seed & 0xff, (seed >>> 8) & 0xff, body.length & 0xff, (body.length >>> 8) & 0xff]);
+                if (errorCorrection) header = outguessGolayEncode(header, 1);
+                header = outguessDecrypt(header, headerStreamTry);
+                var w = function (value) {
+                    for (var bit = 0; bit < 8; bit++) {
+                        if (iterTry.off < 0 || iterTry.off >= refs.length) throw new Error("outguess bitmap exhausted");
+                        bitmap[iterTry.off] = (value >> bit) & 1;
+                        iterTry.off += (outguessRc4Word(iterTry.as) % iterTry.skipmod) + 1;
+                    }
+                };
+                for (i = 0; i < header.length; i++) w(header[i]);
+                outguessSeedIterator(iterTry, seed);
+                var encryptedTry = outguessDecrypt(body, bodyStreamTry);
+                for (i = 0; i < encryptedTry.length; i++) {
+                    outguessAdapt(iterTry, refs.length, encryptedTry.length - i);
+                    w(encryptedTry[i]);
+                }
+                placed = true;
+            } catch (err) {
+                if (!(err && err.message === "outguess bitmap exhausted")) throw err;
+            }
+        }
+        if (!placed) fail("This JPEG has too few usable coefficients for the OutGuess payload.");
+
+        // Put the changed parities back into the coefficients: flip the low bit of the
+        // value, never leaving it at 0 or 1 where the reader would skip it.
+        for (i = 0; i < refs.length; i++) {
+            var block = refs[i][0];
+            var k = refs[i][1];
+            var value = block[k] | 0;
+            if ((value & 1) === (bitmap[i] & 1)) continue;
+            var next = (value & ~1) | (bitmap[i] & 1);
+            if (next === 0) next = 2;
+            block[k] = next;
+        }
     }
 
     function outguessFromJpeg(input, key, errorCorrection) {
@@ -4713,6 +5274,365 @@ var CF_STEGO = (function () {
         return out;
     }
 
+    /* ------------------------------------------------------- steghide writer
+     * The same vertex selector and bit packing the reader uses, with the parity written
+     * instead of read; the payload is the EmbData block (flags, CRC-32, name, data),
+     * optionally under the default aes-256-cbc (header index 2, mode 1).
+     */
+    function steghideJpegRefs(decoded) {
+        var components = decoded.components;
+        if (!components || !components.length) fail("Steghide needs a JPEG with DCT coefficients.");
+        var maxH = 1, maxV = 1;
+        for (var c = 0; c < components.length; c++) {
+            if (components[c].h > maxH) maxH = components[c].h;
+            if (components[c].v > maxV) maxV = components[c].v;
+        }
+        var refs = [];
+        for (c = 0; c < components.length; c++) {
+            var component = components[c];
+            var heightInBlocks = Math.ceil(decoded.height * component.v / (8 * maxV));
+            var widthInBlocks = Math.ceil(decoded.width * component.h / (8 * maxH));
+            for (var row = 0; row < heightInBlocks; row++) {
+                var blocks = component.blocks[row];
+                if (!blocks) fail("This JPEG is missing a steghide coefficient block row.");
+                for (var col = 0; col < widthInBlocks; col++) {
+                    var block = blocks[col];
+                    if (!block) fail("This JPEG is missing a steghide coefficient block.");
+                    for (var k = 0; k < 64; k++) {
+                        if ((block[k] | 0) !== 0) refs.push([block, k]);
+                    }
+                }
+            }
+        }
+        return refs;
+    }
+
+    async function steghideEncodeJpeg(decoded, passphrase, payload, noEncryption) {
+        var refs = steghideJpegRefs(decoded);
+        if (refs.length < 3) fail("This JPEG has too few non-zero DCT coefficients for a steghide payload.");
+        var parities = new Uint8Array(refs.length);
+        for (var i = 0; i < refs.length; i++) {
+            parities[i] = Math.abs(refs[i][0][refs[i][1]] | 0) % 2;
+        }
+        var selector = steghideSelector(refs.length, passphrase);
+        var at = 0;
+
+        function putBit(bit) {
+            if (at + 3 >= refs.length) {
+                fail("This JPEG is too short to contain the whole steghide payload.");
+            }
+            var first = selector.next();
+            var second = selector.next();
+            var third = selector.next();
+            at += 3;
+            var sum = parities[first] + parities[second] + parities[third];
+            if ((sum % 2) !== (bit & 1)) parities[first] = (parities[first] + 1) % 2;
+        }
+        function putBits(value, count) {
+            for (var j = 0; j < count; j++) putBit((value >>> j) & 1);
+        }
+
+        // EmbData: compressed flag, checksum flag and CRC-32, the name, then the bytes.
+        var plainLengthBits = 1 + 1 + 32 + ("payload.bin".length + 1) * 8 + payload.length * 8;
+        var plain = [];
+        var bitPos = 0;
+        function pushBits(value, count) {
+            for (var j = 0; j < count; j++) {
+                var bit = (value >>> j) & 1;
+                if (bitPos % 8 === 0) plain.push(0);
+                plain[plain.length - 1] |= bit << (bitPos % 8);
+                bitPos++;
+            }
+        }
+        pushBits(0, 1);
+        pushBits(1, 1);
+        pushBits(steghideCrc32(payload) >>> 0, 32);
+        var name = "payload.bin";
+        for (i = 0; i < name.length; i++) pushBits(name.charCodeAt(i), 8);
+        pushBits(0, 8);
+        for (i = 0; i < payload.length; i++) pushBits(payload[i], 8);
+        var plainBytes = Uint8Array.from(plain);
+
+        var encrypted;
+        var algorithm = 0;
+        var mode = 1;
+        if (!noEncryption) {
+            algorithm = 2;
+            mode = 1;
+            var key = steghideKey(passphrase, 32);
+            var padded = new Uint8Array(Math.ceil(plainBytes.length / 16) * 16);
+            padded.set(plainBytes, 0);
+            var iv = new Uint8Array(16);
+            var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+            if (source && typeof source.getRandomValues === "function") source.getRandomValues(iv);
+            var cipher = CF_HIDE.aesCbcEncrypt(padded, key, iv);
+            encrypted = new Uint8Array(16 + cipher.length);
+            encrypted.set(iv, 0);
+            encrypted.set(cipher, 16);
+        } else {
+            encrypted = plainBytes;
+        }
+
+        putBits(0x73688d, 24);
+        putBit(0);
+        putBits(algorithm, 5);
+        putBits(mode, 3);
+        putBits(plainLengthBits, 32);
+        var encryptedBits = encrypted.length * 8;
+        for (i = 0; i < encryptedBits; i++) {
+            putBit((encrypted[i >> 3] >> (i & 7)) & 1);
+        }
+
+        for (i = 0; i < refs.length; i++) {
+            var block = refs[i][0];
+            var k = refs[i][1];
+            var value = block[k] | 0;
+            if ((Math.abs(value) % 2) === parities[i]) continue;
+            var magnitude = value < 0 ? -value : value;
+            var next = (magnitude & ~1) | parities[i];
+            if (next === 0) next = 2;
+            block[k] = value < 0 ? -next : next;
+        }
+    }
+
+    /* ------------------------------------ steghide carriers for the hide side
+     * Each carrier exposes its embedded values plus a setter that writes a value back, so
+     * the writer shares the reader's vertex arithmetic.
+     */
+    function steghideCarrierRefs(kind, bytes) {
+        if (kind === "BMP") {
+            if (bytes.length < 26 || bytes[0] !== 0x42 || bytes[1] !== 0x4d) fail("Steghide's BMP reader needs a Windows bitmap.");
+            var dataOffset = readLE32(bytes, 10);
+            var headerSize = readLE32(bytes, 14);
+            var width, height, bpp;
+            if (headerSize === 40) {
+                width = readLE32(bytes, 18) | 0;
+                height = readLE32(bytes, 22) | 0;
+                bpp = readLE16(bytes, 28);
+            } else if (headerSize === 12) {
+                width = readLE16(bytes, 18);
+                height = readLE16(bytes, 20);
+                bpp = readLE16(bytes, 24);
+            } else {
+                fail("This BMP header is not one steghide reads.");
+            }
+            if (width <= 0 || height <= 0) fail("This BMP has unsupported dimensions.");
+            if (bpp !== 8 && bpp !== 24) {
+                fail("Steghide Hide writes 8- and 24-bit BMP carriers only (1- and 4-bit bitmaps are read only).");
+            }
+            var rowBytes = Math.ceil(width * bpp / 8);
+            var stride = (rowBytes + 3) & ~3;
+            if (dataOffset + stride * height > bytes.length) fail("This BMP is truncated before the end of its pixel rows.");
+            var count = width * height;
+            var values = new Uint8Array(count);
+            var x, y, at;
+            if (bpp === 24) {
+                for (y = 0; y < height; y++) {
+                    at = dataOffset + y * stride;
+                    for (x = 0; x < width; x++, at += 3) {
+                        var red = bytes[at + 2] & 1;
+                        values[y * width + x] = (((red ^ (bytes[at + 1] & 1)) << 1) | (red ^ (bytes[at] & 1)));
+                    }
+                }
+                return {
+                    values: values, samplesPerVertex: 2, modulus: 4, label: "BMP",
+                    setValue: function (index, value) {
+                        var row = Math.floor(index / width);
+                        var col = index - row * width;
+                        var p = dataOffset + row * stride + col * 3;
+                        var r = bytes[p + 2] & 1;
+                        bytes[p + 1] = (bytes[p + 1] & 0xfe) | (r ^ ((value >> 1) & 1));
+                        bytes[p] = (bytes[p] & 0xfe) | (r ^ (value & 1));
+                    }
+                };
+            }
+            for (y = 0; y < height; y++) {
+                at = dataOffset + y * stride;
+                for (x = 0; x < width; x++) values[y * width + x] = bytes[at + x] & 3;
+            }
+            return {
+                values: values, samplesPerVertex: 3, modulus: 4, label: "BMP",
+                setValue: function (index, value) {
+                    var row = Math.floor(index / width);
+                    var col = index - row * width;
+                    var p = dataOffset + row * stride + col;
+                    bytes[p] = (bytes[p] & 0xfc) | (value & 3);
+                }
+            };
+        }
+
+        if (kind === "WAV" || kind === "AU") {
+            var wave = kind === "WAV";
+            var start, sampleBytes, total, span;
+            if (wave) {
+                if (bytes.length < 12 || wavFourCC(bytes, 0) !== "RIFF" || wavFourCC(bytes, 8) !== "WAVE") {
+                    fail("Steghide's WAV reader needs a RIFF/WAVE file.");
+                }
+                var fmt = null;
+                var dataAt = -1;
+                var dataSize = 0;
+                var cursor = 12;
+                while (cursor + 8 <= bytes.length) {
+                    var id = wavFourCC(bytes, cursor);
+                    var size = readLE32(bytes, cursor + 4);
+                    var chunkStart = cursor + 8;
+                    if (chunkStart + size > bytes.length) fail("The WAV file is truncated inside its \"" + id + "\" chunk.");
+                    if (id === "fmt " && !fmt) {
+                        if (readLE16(bytes, chunkStart) !== 1) fail("Steghide reads plain PCM WAV files only.");
+                        fmt = {
+                            channels: readLE16(bytes, chunkStart + 2),
+                            blockAlign: readLE16(bytes, chunkStart + 12),
+                            bits: readLE16(bytes, chunkStart + 14)
+                        };
+                        if (fmt.bits !== 8 && fmt.bits !== 16) fail("Steghide writes 8- or 16-bit PCM WAV carriers only.");
+                    } else if (id === "data" && dataAt < 0) {
+                        dataAt = chunkStart;
+                        dataSize = size;
+                    }
+                    cursor = chunkStart + size + (size & 1);
+                }
+                if (!fmt || dataAt < 0) fail("The WAV file has no fmt or data chunk.");
+                start = dataAt;
+                sampleBytes = fmt.bits / 8;
+                total = Math.floor(dataSize / sampleBytes);
+            } else {
+                if (bytes.length < 24 || bytes[0] !== 0x2e || bytes[1] !== 0x73 || bytes[2] !== 0x6e || bytes[3] !== 0x64) {
+                    fail("Steghide's AU reader needs a Sun/NeXT audio file.");
+                }
+                var encoding = readBE32(bytes, 12);
+                var bitsPer = encoding === 1 ? 8 : encoding === 2 ? 8 : encoding === 3 ? 16 : 0;
+                if (!bitsPer) fail("Steghide reads mu-law, 8-bit and 16-bit PCM AU files only.");
+                start = readBE32(bytes, 4);
+                sampleBytes = bitsPer / 8;
+                var dataLength = readBE32(bytes, 8);
+                span = bytes.length - start;
+                if (dataLength !== 0xffffffff && dataLength < span) span = dataLength;
+                total = Math.floor(span / sampleBytes);
+            }
+            if (!total) fail("This carrier has no complete samples.");
+            var carrierValues = new Uint8Array(total);
+            var lastByteOffset = wave ? 0 : sampleBytes - 1;
+            for (var i = 0; i < total; i++) {
+                carrierValues[i] = bytes[start + i * sampleBytes + lastByteOffset] & 1;
+            }
+            return {
+                values: carrierValues, samplesPerVertex: 2, modulus: 2, label: kind,
+                setValue: function (index, value) {
+                    var p = start + index * sampleBytes + lastByteOffset;
+                    bytes[p] = (bytes[p] & 0xfe) | (value & 1);
+                }
+            };
+        }
+        fail("Steghide Hide writes JPEG, BMP, WAV and AU covers.");
+    }
+
+    // The generic embedder: build the EmbData bit stream, then place each value's low
+    // bits through the passphrase selector's vertices, adjusting one sample when a
+    // vertex does not already read back the wanted value.
+    async function steghideEmbedInto(carrier, passphrase, payload, noEncryption) {
+        var values = carrier.values;
+        var samplesPerVertex = carrier.samplesPerVertex;
+        var modulus = carrier.modulus;
+        var bitsPerValue = modulus > 2 ? 2 : 1;
+        var selector = steghideSelector(values.length, passphrase);
+        var at = 0;
+
+        var plain = [];
+        var bitPos = 0;
+        function pushBits(value, count) {
+            for (var j = 0; j < count; j++) {
+                if (bitPos % 8 === 0) plain.push(0);
+                plain[plain.length - 1] |= ((value >>> j) & 1) << (bitPos % 8);
+                bitPos++;
+            }
+        }
+        pushBits(0, 1);
+        pushBits(1, 1);
+        pushBits(steghideCrc32(payload) >>> 0, 32);
+        var name = "payload.bin";
+        for (var n = 0; n < name.length; n++) pushBits(name.charCodeAt(n), 8);
+        pushBits(0, 8);
+        for (n = 0; n < payload.length; n++) pushBits(payload[n], 8);
+        var plainLengthBits = bitPos;
+        var plainBytes = Uint8Array.from(plain);
+
+        var encrypted;
+        var algorithm = 0;
+        var mode = 1;
+        if (!noEncryption) {
+            algorithm = 2;
+            mode = 1;
+            var key = steghideKey(passphrase, 32);
+            var padded = new Uint8Array(Math.ceil(plainBytes.length / 16) * 16);
+            padded.set(plainBytes, 0);
+            var iv = new Uint8Array(16);
+            var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+            if (source && typeof source.getRandomValues === "function") source.getRandomValues(iv);
+            var cipher = CF_HIDE.aesCbcEncrypt(padded, key, iv);
+            encrypted = new Uint8Array(16 + cipher.length);
+            encrypted.set(iv, 0);
+            encrypted.set(cipher, 16);
+        } else {
+            encrypted = plainBytes;
+        }
+
+        var outBits = [];
+        function emit(value, count) {
+            for (var j = 0; j < count; j++) outBits.push((value >>> j) & 1);
+        }
+        emit(0x73688d, 24);
+        emit(0, 1);
+        emit(algorithm, 5);
+        emit(mode, 3);
+        emit(plainLengthBits, 32);
+        for (var i = 0; i < encrypted.length * 8; i++) outBits.push((encrypted[i >> 3] >> (i & 7)) & 1);
+
+        var bitIndex = 0;
+        while (bitIndex < outBits.length) {
+            if (at + samplesPerVertex >= values.length) {
+                fail("This " + (carrier.label || "carrier") + " is too short to contain the whole steghide payload.");
+            }
+            var first = selector.next();
+            var sum = values[first];
+            for (var k = 1; k < samplesPerVertex; k++) sum += values[selector.next()];
+            at += samplesPerVertex;
+            var current = sum % modulus;
+            var want = 0;
+            for (k = 0; k < bitsPerValue; k++) {
+                if (bitIndex < outBits.length) want |= outBits[bitIndex++] << k;
+            }
+            if (want === current) continue;
+            var delta = (want - current + modulus) % modulus;
+            var next = (values[first] + delta) % modulus;
+            values[first] = next;
+            carrier.setValue(first, next);
+        }
+    }
+
+    function steghideJpegCarrier(decoded) {
+        var refs = steghideJpegRefs(decoded);
+        if (refs.length < 3) fail("This JPEG has too few non-zero DCT coefficients for a steghide payload.");
+        var values = new Uint8Array(refs.length);
+        for (var i = 0; i < refs.length; i++) values[i] = Math.abs(refs[i][0][refs[i][1]] | 0) % 2;
+        return {
+            values: values, samplesPerVertex: 3, modulus: 2, label: "JPEG",
+            setValue: function (index, value) {
+                var block = refs[index][0];
+                var k = refs[index][1];
+                var current = block[k] | 0;
+                if ((Math.abs(current) % 2) === value) return;
+                var magnitude = current < 0 ? -current : current;
+                var next = (magnitude & ~1) | (value & 1);
+                if (next === 0) next = 2;
+                block[k] = current < 0 ? -next : next;
+            }
+        };
+    }
+
+    async function steghideEncodeJpeg(decoded, passphrase, payload, noEncryption) {
+        await steghideEmbedInto(steghideJpegCarrier(decoded), passphrase, payload, noEncryption);
+    }
+
     async function steghideDecode(carrier, passphrase) {
         var readBit = steghideBitReader(carrier, passphrase);
         var magic = steghideReadBits(readBit, 24);
@@ -5627,6 +6547,24 @@ var CF_STEGO = (function () {
             }
             iv[7] = ((iv[7] << 1) | bit) & 0xff;
             return plain;
+        };
+    }
+
+    // The hide direction's CFB: the feedback register takes the ciphertext bit, where the
+    // reader's decryptor feeds it the input bit.
+    function snowEncryptor(password) {
+        var text = password == null ? "" : String(password);
+        if (!text) return function (bit) { return bit; };
+        var key = snowIceKey(text);
+        var iv = snowIceEncryptBlock(key, key.material.subarray(0, 8));
+        return function (bit) {
+            var stream = snowIceEncryptBlock(key, iv);
+            var cipher = (stream[0] & 0x80) ? (bit ^ 1) : bit;
+            for (var i = 0; i < 7; i++) {
+                iv[i] = ((iv[i] << 1) | ((iv[i + 1] & 0x80) ? 1 : 0)) & 0xff;
+            }
+            iv[7] = ((iv[7] << 1) | cipher) & 0xff;
+            return cipher;
         };
     }
 
@@ -7434,6 +8372,137 @@ var CF_STEGO = (function () {
             out[j] = parseInt(bits.slice(j * 8, j * 8 + 8), 2);
         }
         return out;
+    }
+
+    /* ------------------------------------------------------------- pdf_hide writer
+     * The same scan the extractor runs, with the used characters rewritten to carry the
+     * CheckStr, the payload and the FlagStr. Numerals change width, so each affected
+     * content stream is rebuilt rather than patched in place.
+     */
+    async function pdfHideEncode(input, keyArg, nbitsArg, redundancyArg, improveArg, customArg, payload) {
+        var bytes = toBytes(input);
+        if (bytes.length < 5 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]) !== "%PDF-") {
+            fail("pdf_hide's carrier must be a PDF file.");
+        }
+        var decoder = new TextDecoder("latin1");
+        var text = decoder.decode(bytes);
+        if (/\/Encrypt\b/.test(text)) fail("This PDF is encrypted; pdf_hide writes into an unencrypted PDF.");
+
+        var key = keyArg == null ? "" : String(keyArg);
+        var improve = Boolean(improveArg);
+        var wantCustom = Boolean(customArg);
+        var nbits = Number(nbitsArg == null ? 4 : nbitsArg);
+        if (!Number.isFinite(nbits) || nbits !== Math.floor(nbits) || nbits < 1 || nbits > 8) {
+            fail("pdf_hide's bit depth (-n) must be a whole number from 1 to 8.");
+        }
+        if (wantCustom) nbits = Math.min(nbits, 6);
+        var redundancy = Number(redundancyArg == null ? 0.1 : redundancyArg);
+        if (!Number.isFinite(redundancy) || redundancy < 0 || redundancy > 1) {
+            fail("pdf_hide's redundancy (-r) must be between 0 and 1.");
+        }
+        var customrange = improve && wantCustom;
+        var modulus = Math.pow(2, nbits);
+        var nums = pdfHideDigestNums(utf8Encode(key), nbits);
+        var ch = improve ? await pdfHidePythonRandom(key) : pdfHideChaotic(nums);
+
+        // The characters the reader will use, in scan order, with their stream and offset.
+        var ranges = pdfStegoStreamRanges(text);
+        var streamTexts = [];
+        var used = [];
+        for (var r = 0; r < ranges.length; r++) {
+            var range = ranges[r];
+            var data = bytes.subarray(range.start, range.end);
+            var streamText = decoder.decode(data);
+            var flate = /\/FlateDecode\b/.test(range.dictionary) && data.length <= PDFHIDE_STREAM_LIMIT;
+            if (flate) {
+                var inflated = await pdfStegoInflate(data);
+                if (inflated) streamText = decoder.decode(inflated);
+            }
+            streamTexts.push({text: streamText, flate: flate});
+            (function (streamIndex) {
+                var at = 0;
+                var source = streamText;
+                while (at <= source.length) {
+                    var end = source.indexOf("\n", at);
+                    if (end < 0) end = source.length;
+                    var line = source.slice(at, end);
+                    if (/\[(.*)\][ ]?TJ/.test(line)) {
+                        var pattern = /[>)](-?[0-9]+)[<(]/g;
+                        var match;
+                        while ((match = pattern.exec(line)) !== null) {
+                            var value = Number(match[1]);
+                            var draw;
+                            if (improve) {
+                                do {
+                                    draw = ch.random();
+                                } while (draw === 0);
+                            } else {
+                                draw = ch.next();
+                            }
+                            if ((!improve && Math.abs(value) > modulus) || value === 0 ||
+                                draw < redundancy || (customrange && !pdfHideInCustomRange(value, nbits))) {
+                                continue;
+                            }
+                            // The numeral's text starts after the leading [>)] character.
+                            var offset = at + match.index + 1;
+                            used.push({stream: streamIndex, start: offset, length: match[1].length, value: Math.abs(value)});
+                        }
+                    }
+                    if (end === source.length) break;
+                    at = end + 1;
+                }
+            })(streamTexts.length - 1);
+        }
+
+        // CheckStr, the payload numerals and the FlagStr.
+        var check = pdfHideDigestNums(payload, nbits);
+        var bits = "";
+        for (var i = 0; i < payload.length; i++) bits += payload[i].toString(2).padStart(8, "0");
+        while (bits.length % nbits) bits = "0" + bits;
+        var bodyNums = [];
+        for (i = 0; i < bits.length; i += nbits) bodyNums.push(parseInt(bits.slice(i, i + nbits), 2));
+        var targets = check.concat(bodyNums, nums);
+        if (used.length < targets.length) {
+            fail("This PDF has only " + used.length + " usable TJ numerals; " + targets.length + " are needed. Use a larger carrier or a lower bit depth.");
+        }
+        var normalrange = customrange ? 0 : 1;
+        var edits = [];
+        for (i = 0; i < targets.length; i++) {
+            var wanted = targets[i] + normalrange;
+            var entry = used[i];
+            edits.push({stream: entry.stream, start: entry.start, length: entry.length, text: String(wanted)});
+        }
+
+        // Apply the edits per stream, back to front, then rebuild each stream.
+        var out = text;
+        for (var st = 0; st < streamTexts.length; st++) {
+            var mine = edits.filter(function (e) { return e.stream === st; }).sort(function (a, b) { return b.start - a.start; });
+            if (!mine.length) continue;
+            var updated = streamTexts[st].text;
+            for (i = 0; i < mine.length; i++) {
+                var e = mine[i];
+                updated = updated.slice(0, e.start) + e.text + updated.slice(e.start + e.length);
+            }
+            var newBytes = streamTexts[st].flate ? await CF_HIDE.zlibDeflate(CF_HIDE.utf8Encode(updated)) : CF_HIDE.utf8Encode(updated);
+            var oldBytes = bytes.subarray(ranges[st].start, ranges[st].end);
+            var oldText = decoder.decode(oldBytes);
+            // Replace this stream's payload in the rebuilt PDF text.
+            var atInOut = out.indexOf(oldText);
+            if (atInOut < 0) fail("This PDF's stream could not be located for rewriting.");
+            out = out.slice(0, atInOut) + decoder.decode(newBytes) + out.slice(atInOut + oldText.length);
+            // Keep the dictionary's /Length in step when it is a plain number.
+            var lengthMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(ranges[st].dictionary);
+            if (lengthMatch) {
+                var dictStart = ranges[st].start - ranges[st].dictionary.length;
+                var before = out.slice(0, dictStart);
+                var dict = ranges[st].dictionary.replace(/\/Length\s+\d+/, "/Length " + newBytes.length);
+                // Re-find the dictionary in the rebuilt text: the stream swap may have moved it.
+                out = out.replace(ranges[st].dictionary, dict);
+            }
+        }
+        var result = new Uint8Array(out.length);
+        for (i = 0; i < out.length; i++) result[i] = out.charCodeAt(i) & 0xff;
+        return result;
     }
 
     async function pdfHideExtract(input, keyArg, nbitsArg, redundancyArg, improveArg, customArg) {
@@ -10106,6 +11175,121 @@ var CF_STEGO = (function () {
         return stegpyOpenMessage(Uint8Array.from(message), pass);
     }
 
+    /* -------------------------------------------------------- stegpy writer
+     * The message layer is stegv3 + BE32 length + name length + name + bytes, optionally
+     * wrapped in a Fernet token (PBKDF2-HMAC-SHA256, AES-128-CBC, HMAC-SHA256) behind a
+     * 16-byte salt. One-bit values keep the carrier's code nibble at zero.
+     */
+    function stegpyRandomBytes(count) {
+        var out = new Uint8Array(count);
+        var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+        if (source && typeof source.getRandomValues === "function") source.getRandomValues(out);
+        else for (var i = 0; i < count; i++) out[i] = Math.floor(Math.random() * 256);
+        return out;
+    }
+
+    function stegpyBase64UrlEncode(bytes) {
+        var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        var out = "";
+        var i;
+        for (i = 0; i + 2 < bytes.length; i += 3) {
+            var triple = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+            out += alphabet.charAt((triple >> 18) & 63) + alphabet.charAt((triple >> 12) & 63) +
+                alphabet.charAt((triple >> 6) & 63) + alphabet.charAt(triple & 63);
+        }
+        var left = bytes.length - i;
+        if (left === 1) {
+            var one = bytes[i] << 16;
+            out += alphabet.charAt((one >> 18) & 63) + alphabet.charAt((one >> 12) & 63);
+        } else if (left === 2) {
+            var two = (bytes[i] << 16) | (bytes[i + 1] << 8);
+            out += alphabet.charAt((two >> 18) & 63) + alphabet.charAt((two >> 12) & 63) +
+                alphabet.charAt((two >> 6) & 63);
+        }
+        return out;
+    }
+
+    async function stegpyMessage(payload, password) {
+        var name = "payload.bin";
+        var plain = new Uint8Array(6 + 4 + 1 + name.length + payload.length);
+        for (var i = 0; i < 6; i++) plain[i] = STEGPY_MAGIC.charCodeAt(i);
+        writeBE32(plain, 6, payload.length);
+        plain[10] = name.length;
+        for (i = 0; i < name.length; i++) plain[11 + i] = name.charCodeAt(i);
+        plain.set(payload, 11 + name.length);
+        var text = password == null ? "" : String(password);
+        if (!text) return plain;
+
+        var salt = stegpyRandomBytes(16);
+        var derived = await pbkdf2Sha256(utf8Encode(text), salt, 100000, 32);
+        var signingKey = derived.subarray(0, 16);
+        var encryptionKey = derived.subarray(16, 32);
+        var iv = stegpyRandomBytes(16);
+        // AES-128-CBC through Web Crypto: the runtime's block helper is AES-256 only.
+        var subtleAes = webCryptoSubtle();
+        var aesKey = await subtleAes.importKey("raw", encryptionKey, "AES-CBC", false, ["encrypt"]);
+        var ciphertext = new Uint8Array(await subtleAes.encrypt({name: "AES-CBC", iv: iv}, aesKey, plain));
+        var body = new Uint8Array(1 + 8 + 16 + ciphertext.length);
+        body[0] = 0x80;
+        body.set(iv, 9);
+        body.set(ciphertext, 25);
+        var subtle = webCryptoSubtle();
+        var hmacKey = await subtle.importKey("raw", signingKey, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+        var mac = new Uint8Array(await subtle.sign("HMAC", hmacKey, body));
+        var token = new Uint8Array(body.length + mac.length);
+        token.set(body, 0);
+        token.set(mac, body.length);
+        var encoded = stegpyBase64UrlEncode(token);
+        // The reader only tries token lengths that are a multiple of four, so the text
+        // carries the usual base64 padding.
+        while (encoded.length % 4) encoded += "=";
+        var out = new Uint8Array(16 + encoded.length);
+        out.set(salt, 0);
+        for (i = 0; i < encoded.length; i++) out[16 + i] = encoded.charCodeAt(i);
+        return out;
+    }
+
+    // One bit per carrier value, least-significant first, eight values to a byte.
+    function stegpyWriteBits(values, data, start) {
+        var at = start;
+        for (var i = 0; i < data.length; i++) {
+            for (var b = 0; b < 8; b++) {
+                if (at >= values.length) fail("This carrier is too small for the stegpy message.");
+                var bit = (data[i] >> b) & 1;
+                values[at] = (values[at] & ~1) | bit;
+                at++;
+            }
+        }
+    }
+
+    function stegpyJpegRefs(decoded) {
+        var components = decoded.components || [];
+        if (!components.length) fail("This JPEG has no components to read.");
+        var channels;
+        if (components.length === 1) channels = [components[0]];
+        else if (components.length === 3) {
+            var byId = {};
+            for (var c = 0; c < components.length; c++) byId[components[c].id] = components[c];
+            channels = byId[1] && byId[2] && byId[3]
+                ? [byId[1], byId[2], byId[3]]
+                : [components[0], components[1], components[2]];
+        } else {
+            fail("stegpy's JPEG carriers are one- or three-component JPEGs; this one has " + components.length + " components.");
+        }
+        var refs = [];
+        for (var i = 0; i < channels.length; i++) {
+            var component = channels[i];
+            for (var row = 0; row < component.blocksPerColumn; row++) {
+                var line = component.blocks[row] || [];
+                for (var col = 0; col < component.blocksPerLine; col++) {
+                    var block = line[col];
+                    for (var z = 0; z < 63; z++) refs.push([block, STEGPY_JPEG_OFFSETS[z]]);
+                }
+            }
+        }
+        return refs;
+    }
+
     async function stegpyExtract(input, carrierArg, password) {
         var bytes = toBytes(input);
         var carrier = String(carrierArg == null ? "Auto" : carrierArg).toUpperCase();
@@ -11214,6 +12398,68 @@ var CF_STEGO = (function () {
         return out;
     }
 
+    // The hide direction: protect_data() in insertion mode is the inverse of
+    // stegxUnshuffle, and the signature block is built the way the reader parses it.
+    function stegxShuffle(data, password) {
+        var length = data.length;
+        var out = new Uint8Array(length);
+        var done = new Uint8Array(length);
+        var rand = stegxRandom(password);
+        var remaining = length + 1;
+        for (var i = 0; i < length; i++) {
+            var rang = rand() % (remaining - 1);
+            var m = 0;
+            while (done[m]) m++;
+            var seen = 0;
+            while (seen < rang) {
+                if (!done[m]) seen++;
+                m++;
+            }
+            while (done[m]) m++;
+            out[m] = data[i];
+            done[m] = 1;
+            remaining--;
+        }
+        return out;
+    }
+
+    function stegxEncodePayload(plain, password) {
+        // The reader XORs after unshuffling, so the encoder XORs first and shuffles after.
+        if (plain.length > STEGX_LENGTH_MAX) return stegxXor(plain, password);
+        return stegxShuffle(stegxXor(plain, password), password);
+    }
+
+    function stegxEncodeMetadata(plain, password) {
+        if (plain.length > STEGX_LENGTH_MAX) return stegxXor(plain, password);
+        return stegxShuffle(plain, password);
+    }
+
+    // Builds the signature block: method byte, algorithm byte, the LE32 payload length, the
+    // name length and the password-XORed name, then the 64-character password StegX
+    // generates when the user gave none. Returns the block and the password in use.
+    function stegxBuildSignature(algo, length, name, userPassword) {
+        var method = userPassword ? 1 : 0;
+        var pass = userPassword || "";
+        if (!pass) {
+            var alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            var pool = new Uint8Array(64);
+            var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+            if (source && typeof source.getRandomValues === "function") source.getRandomValues(pool);
+            else for (var r = 0; r < 64; r++) pool[r] = Math.floor(Math.random() * 256);
+            for (var c = 0; c < 64; c++) pass += alphabet.charAt(pool[c] % alphabet.length);
+        }
+        var label = String(name == null ? "" : name);
+        var bytes = [method, algo, length & 0xff, (length >>> 8) & 0xff, (length >>> 16) & 0xff,
+            (length >>> 24) & 0xff, label.length];
+        for (var i = 0; i < label.length; i++) {
+            bytes.push(label.charCodeAt(i) ^ pass.charCodeAt(i % pass.length));
+        }
+        if (method === 0) {
+            for (i = 0; i < 64; i++) bytes.push(pass.charCodeAt(i));
+        }
+        return {block: new Uint8Array(bytes), password: pass};
+    }
+
     function stegxReadSignature(bytes, at, password, label) {
         if (at < 0 || at + 7 > bytes.length) {
             fail(label + ": the carrier has no StegX signature where its format says it should be.");
@@ -11976,6 +13222,16 @@ var CF_STEGO = (function () {
                     data[pos - 1] += HIP_BIT_POS;
                 }
                 return value;
+            },
+            // The hide direction walks the same positions and sets the payload bit instead
+            // of reading it, then marks the sample used the same way.
+            writeByte: function (value) {
+                for (var bit = 0; bit < 8; bit++) {
+                    var pos = nextPosition();
+                    if (value & (1 << bit)) data[pos - 1] |= bitValue;
+                    else data[pos - 1] &= ~bitValue;
+                    data[pos - 1] += HIP_BIT_POS;
+                }
             }
         };
     }
@@ -12345,6 +13601,53 @@ var CF_STEGO = (function () {
         };
     }
 
+    // CFB encryption: the same keystream schedule as hipStream, but the vector takes the
+    // ciphertext byte the way HIP's own encrypt_data does.
+    function hipEncryptStream(cipher, iv) {
+        var blockSize = cipher.blockSize;
+        var vector = Array.from(cipher.encrypt(blockSize === 16 ? iv.concat(iv) : iv));
+        var used = 0;
+        return function (data) {
+            var out = new Uint8Array(data.length);
+            var i;
+            if (used === blockSize) {
+                vector = Array.from(cipher.encrypt(vector));
+                used = 0;
+            }
+            if (used + data.length <= blockSize) {
+                for (i = 0; i < data.length; i++) {
+                    out[i] = data[i] ^ vector[used + i];
+                    vector[used + i] = out[i];
+                }
+                used += data.length;
+                return out;
+            }
+            var taken = blockSize - used;
+            for (i = 0; i < taken; i++) {
+                out[i] = data[i] ^ vector[used + i];
+                vector[used + i] = out[i];
+            }
+            vector = Array.from(cipher.encrypt(vector));
+            used = 0;
+            var encBytes = taken;
+            while (encBytes + blockSize <= data.length) {
+                for (i = 0; i < blockSize; i++) {
+                    out[encBytes + i] = data[encBytes + i] ^ vector[i];
+                    vector[i] = out[encBytes + i];
+                }
+                vector = Array.from(cipher.encrypt(vector));
+                encBytes += blockSize;
+            }
+            var tail = data.length - encBytes;
+            for (i = 0; i < tail; i++) {
+                out[encBytes + i] = data[encBytes + i] ^ vector[i];
+                vector[i] = out[encBytes + i];
+            }
+            used = tail;
+            return out;
+        };
+    }
+
     function hideInPictureExtract(input, passwordArg, cipherArg, transparentArg) {
         var bytes = toBytes(input);
         var password = Array.from(utf8Encode(passwordArg == null ? "" : String(passwordArg)));
@@ -12511,11 +13814,49 @@ var CF_STEGO = (function () {
     return {
         toBytes: toBytes,
         toNamedFile: toNamedFile,
+        // The hide direction decodes a cover image the same way the extractors do, and
+        // hashes a password the same way too.
+        decodeImage: decodeImage,
+        sha256: sha256,
+        pbkdf2Sha1: pbkdf2Sha1,
+        // The hide helpers for Hide In Picture and DIIT, which walk the same carriers
+        // the extractors read.
+        silentEyeReadBmp: silentEyeReadBmp,
+        silentEyeImageFromRgba: silentEyeImageFromRgba,
+        hipBmpCarrier: hipBmpCarrier,
+        hipScatter: hipScatter,
+        hipShaChain: hipShaChain,
+        hipCipher: hipCipher,
+        hipStream: hipStream,
+        hipEncryptStream: hipEncryptStream,
+        hipCrc32: hipCrc32,
+        diitPng: diitPng,
+        diitPasswordSeed: diitPasswordSeed,
+        diitFilter: diitFilter,
+        diitPixels: diitPixels,
+        diitComparePixels: diitComparePixels,
+        diitShotKey: diitShotKey,
+        diitSequentialShots: diitSequentialShots,
+        diitRandomShots: diitRandomShots,
+        diitFilterShots: diitFilterShots,
+        diitDynamicFilterShots: diitDynamicFilterShots,
+        diitBattleShips: diitBattleShips,
+        diitDynamicBattleShips: diitDynamicBattleShips,
+        diitBattleShots: diitBattleShots,
         isPngInput: isPng,
         isZipInput: isZipInput,
         readZipEntries: readZipEntries,
         extractStegX: stegxExtract,
         stegxReadSignature: stegxReadSignature,
+        stegxBuildSignature: stegxBuildSignature,
+        stegxEncodePayload: stegxEncodePayload,
+        stegxEncodeMetadata: stegxEncodeMetadata,
+        stegxBmpInfo: stegxBmpInfo,
+        stegxPngInfo: stegxPngInfo,
+        stegxWavInfo: stegxWavInfo,
+        stegxAviInfo: stegxAviInfo,
+        stegxFlvInfo: stegxFlvInfo,
+        stegxMp3Info: stegxMp3Info,
         stegxMetadataPayload: stegxMetadataPayload,
         stegxBmpLsbRandom: stegxBmpLsbRandom,
         stegxRandom: stegxRandom,
@@ -12544,6 +13885,16 @@ var CF_STEGO = (function () {
         f5Coefficients: f5Coefficients,
         f5FromCoefficients: f5FromCoefficients,
         f5FromJpeg: f5FromJpeg,
+        jstegEncode: jstegEncode,
+        outguessEncode: outguessEncode,
+        snowDecryptor: snowDecryptor,
+        snowEncryptor: snowEncryptor,
+        steghideEncodeJpeg: steghideEncodeJpeg,
+        steghideCarrierRefs: steghideCarrierRefs,
+        steghideEmbedInto: steghideEmbedInto,
+        jphideEncode: jphideEncode,
+        jstegShellEncode: jstegShellEncode,
+        f5Encode: f5Encode,
         snowExtract: snowExtract,
         extractGifshuffle: gifshuffleDecode,
         extractStegoLSB: stegolsbExtract,
@@ -12598,6 +13949,7 @@ var CF_STEGO = (function () {
         aesExpandKeySize: aesExpandKeySize,
         aesEncryptBlock: aesEncryptBlock,
         aesDecryptBlockRounds: aesDecryptBlockRounds,
+        aesEncryptBlockRounds: aesEncryptBlockRounds,
         aesRijndaelCbcDecrypt: aesRijndaelCbcDecrypt,
         extractSilentEye: silentEyeExtract,
         silentEyeReadBmp: silentEyeReadBmp,
@@ -12620,6 +13972,7 @@ var CF_STEGO = (function () {
         stegcloakAesCtr: stegcloakAesCtr,
         lzutf8Decompress: lzutf8Decompress,
         pbkdf2Sha512: pbkdf2Sha512,
+        hmacSha256: hmacSha256,
         steganoGenerator: steganoGenerator,
         extractLsbFamily: extractLsbFamily,
         extractDeepSound: deepsoundExtract,
@@ -12630,6 +13983,9 @@ var CF_STEGO = (function () {
         apeDecode: cfApeDecode,
         extractStegpy: stegpyExtract,
         stegpyExtract: stegpyExtract,
+        stegpyMessage: stegpyMessage,
+        stegpyWriteBits: stegpyWriteBits,
+        stegpyJpegRefs: stegpyJpegRefs,
         stegpyVideoParseMp4: stegpyVideoParseMp4,
         stegpyVideoLumaBits: stegpyVideoLumaBits,
         stegpyFromJpeg: stegpyFromJpeg,
@@ -12644,9 +14000,13 @@ var CF_STEGO = (function () {
         extractSteg: geezeeStegExtract,
         extractPdfStego: pdfStegoExtract,
         extractPdfHide: pdfHideExtract,
+        pdfHideEncode: pdfHideEncode,
         pdfHidePythonRandom: pdfHidePythonRandom,
         extractStegoShare: stegoshareExtract,
         extractStegFS: stegfsExtract,
+        stegfsParseSuperblock: stegfsParseSuperblock,
+        stegfsNormalize: stegfsNormalize,
+        sha512: sha512,
         outguessFromJpeg: outguessFromJpeg,
         aes256CbcDecrypt: aes256CbcDecrypt,
         aesExpandKey: aesExpandKey,

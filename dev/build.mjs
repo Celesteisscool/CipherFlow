@@ -552,7 +552,7 @@ ${css}
                     <li><b>Spectrogram</b> draws audio as a frequency plot. Scroll to zoom time, hold <kbd>Shift</kbd> while scrolling to zoom frequency, drag to move and double-click to fit. <b>Merge channels</b> combines left and right. The output is a PNG.</li>
                     <li><b>Audio Levels</b> reports peak, RMS, DC offset, clipping and silence.</li>
                 </ul>
-                <p>The <b>Steganography</b> group has 38 extractors for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. QuickStego 1.2 is extraction only for text hidden in the 24-bit BMP it saved, using its QCE_S message header and end message marker with no password or encryption. Pick the extractor that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password and is extraction only, distinct from OutGuess 0.2-0.4. OpenPuff is extraction only for versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG, baseline JPEG, MP4/M4A, 3GPP, 16-bit linear AIFF, Bitmap/BMP, FLV, MP3, MPG I/II, VOB, Next/Sun, PCX, PDF, SWF, TGA and WAVE carriers in ordered carrier rows or a ZIP, 8–32 printable-ASCII passwords, seven bit levels, and no signature requirement.</p>
+                <p>The <b>Steganography</b> group has 38 nodes for files made by specific tools, such as OpenStego, JSteg, F5, OutGuess, StegX, SNOW, StegCloak and SilentEye. Thirty-six of the 37 tool nodes have a <b>Direction</b> option that defaults to <b>Extract</b>; choose <b>Hide</b> to write a carrier in that tool's own format that the same node reads back. In the Hide direction the normal input is the payload and a <b>Cover carrier</b> row supplies the carrier file (attached or wired); MP3Stego Extract stays extraction only, and PNG Palette Index Reveal is read-only. QuickStego 1.2 reads and writes text hidden in the 24-bit BMP it saved, using its QCE_S message header and end message marker with no password or encryption. Pick the node that matches the tool that made the file, and enter the same options used to hide the data. Outguess Rebirth (OGR Web) reads a baseline 4:2:0 JPEG with a 4-32 character password, and its Hide direction can store a filename, set JPEG quality and compress the payload; it is distinct from OutGuess 0.2-0.4. OpenPuff handles versions 4.00 and 4.01, with 8-bit RGB/RGBA PNG, baseline JPEG, MP4/M4A, 3GPP, 16-bit linear AIFF, Bitmap/BMP, FLV, MP3, MPG I/II, VOB, Next/Sun, PCX, PDF, SWF, TGA and WAVE carriers in ordered carrier rows or a ZIP, 8–32 printable-ASCII passwords, seven bit levels, and no signature requirement; its Hide direction currently writes PNG and Bitmap carrier chains.</p>
                 <p>All of these run in this page. Nothing is uploaded.</p>
             </details>
             <details class="help-section">
@@ -812,10 +812,19 @@ const simpleHtml = `<!doctype html>
                 </div>
                 <div class="encode-tools" id="encodePanel" hidden>
                     <label class="sr-only" for="encoderSearch">Search encoders</label>
-                    <input id="encoderSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search encoders — base64, hex, morse…">
+                    <input id="encoderSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search encoders — base64, hex, morse, stego…">
                     <div class="encode-head"><span>Encoders</span><span id="encoderCount"></span></div>
                     <ul class="result-list encode-list" id="encoderList" aria-label="Encoders"></ul>
                     <p class="encode-empty" id="encoderEmpty" role="status" hidden></p>
+                    <div class="encode-cover" id="encodeCoverRow" hidden>
+                        <div class="encode-head"><span>Cover carrier</span><span id="encodeCoverHint">required for Hide</span></div>
+                        <div class="encode-cover-drop" id="encodeCoverDrop" tabindex="0" role="button" aria-label="Choose a cover carrier file">
+                            <input id="encodeCoverInput" type="file" hidden>
+                            <span class="encode-cover-name" id="encodeCoverName">Drop a cover file here, or choose one</span>
+                            <button type="button" class="btn-secondary encode-cover-clear" id="encodeCoverClear" hidden>Remove</button>
+                        </div>
+                        <p class="simple-error" id="encodeCoverError" role="status" hidden></p>
+                    </div>
                     <form class="decoder-config encode-config" id="encoderConfig" hidden></form>
                 </div>
             </div>

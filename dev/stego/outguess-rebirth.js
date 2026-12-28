@@ -340,7 +340,9 @@ var CF_OGR = (function () {
         var x32 = (nbits / 32) | 0;
         var y = nbits - off;
         var sa = x32 < y ? 2.0 : 2.0 - (x32 - y) / x32;
-        this.skipmod = Math.trunc(sa * (nbits - off) / (8.0 * datalen)) | 0;
+        var sm = Math.trunc(sa * (nbits - off) / (8.0 * datalen)) | 0;
+        if (sm < 1) sm = 1;
+        this.skipmod = sm;
     };
 
     function readByte(bits, it) {
@@ -687,6 +689,353 @@ var CF_OGR = (function () {
         return label || "output.bin";
     }
 
+    async function reencodeJpegQuality(bytes, quality) {
+        // Match OGR Web's quality option: re-encode the cover JPEG at the chosen quality.
+        // Prefer OffscreenCanvas/ImageBitmap (available in workers/browsers).
+        var q = Math.max(0, Math.min(100, Math.floor(Number(quality))));
+        if (isNaN(q)) q = 75;
+        var qf = q / 100;
+        try {
+            if (typeof createImageBitmap === "function") {
+                var blob = new Blob([toBytes(bytes)], {type: "image/jpeg"});
+                var bmp = await createImageBitmap(blob);
+                var w = bmp.width, h = bmp.height;
+                var canvas = null;
+                if (typeof OffscreenCanvas === "function") {
+                    canvas = new OffscreenCanvas(w, h);
+                } else if (typeof document !== "undefined" && document.createElement) {
+                    canvas = document.createElement("canvas");
+                    canvas.width = w; canvas.height = h;
+                }
+                if (canvas) {
+                    if (canvas.width !== w) canvas.width = w;
+                    if (canvas.height !== h) canvas.height = h;
+                    var ctx = canvas.getContext("2d");
+                    if (ctx) {
+                        ctx.drawImage(bmp, 0, 0);
+                        if (typeof bmp.close === "function") bmp.close();
+                        var outBlob = null;
+                        if (typeof canvas.convertToBlob === "function") {
+                            outBlob = await canvas.convertToBlob({type: "image/jpeg", quality: qf});
+                        } else if (typeof canvas.toBlob === "function") {
+                            outBlob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/jpeg", qf); });
+                        }
+                        if (outBlob) {
+                            var ab = await outBlob.arrayBuffer();
+                            var out = new Uint8Array(ab);
+                            if (out.length > 2 && out[0] === 0xff && out[1] === 0xd8) return out;
+                        }
+                    }
+                }
+                if (typeof bmp.close === "function") bmp.close();
+            }
+        } catch (err) {
+            // Fall back to original bytes if re-encode is unavailable.
+        }
+        return toBytes(bytes);
+    }
+
+    /* ------------------------------------------------------------ hide direction
+     * The header transform is a permutation of 24 bytes that is not easy to invert, so the
+     * writer picks a random raw header and keeps the first one whose decoded length fits
+     * the cover. The stretch is inverted: running the round backwards with AES encrypt
+     * from the final magic gives the (ap, kw) pair that the reader's check accepts.
+     */
+    function buildBitRefs(decoded) {
+        var y = decoded.components[0];
+        var cb = decoded.components[1];
+        var cr = decoded.components[2];
+        var refs = [];
+        function collect(block) {
+            for (var k = 0; k < 64; k++) {
+                if (block[k] !== 0 && block[k] !== 1) refs.push([block, k]);
+            }
+        }
+        for (var mcuRow = 0; mcuRow < cb.blocksPerColumn; mcuRow++) {
+            for (var mcuCol = 0; mcuCol < cb.blocksPerLine; mcuCol++) {
+                for (var sy = 0; sy < 2; sy++) {
+                    for (var sx = 0; sx < 2; sx++) {
+                        var row = mcuRow * 2 + sy;
+                        var col = mcuCol * 2 + sx;
+                        if (row < y.blocksPerColumn && col < y.blocksPerLine) collect(y.blocks[row][col]);
+                    }
+                }
+                collect(cb.blocks[mcuRow][mcuCol]);
+                collect(cr.blocks[mcuRow][mcuCol]);
+            }
+        }
+        return refs;
+    }
+
+    function kstretchBackwards(key, finalState) {
+        var roundKeys = CF_STEGO.aesExpandKeySize(key);
+        var state = new Uint8Array(finalState);
+        var fb0 = STRETCH_MAGIC;
+        var f1 = STRETCH_MAGIC_BYTE, f2 = STRETCH_MAGIC_BYTE, f3 = STRETCH_MAGIC_BYTE, f4 = STRETCH_MAGIC_BYTE;
+        for (var r = STRETCH_ROUNDS - 1; r >= 0; r--) {
+            var counter = (STRETCH_COUNTER - 1 - r) >>> 0;
+            var block = new Uint8Array(16);
+            block[0] = fb0 & 255;
+            block[1] = (fb0 >>> 8) & 255;
+            block[2] = (fb0 >>> 16) & 255;
+            block[3] = (fb0 >>> 24) & 255;
+            block[4] = f1;
+            block[5] = f2;
+            block[6] = f3;
+            block[7] = f4;
+            for (var q = 0; q < 8; q++) block[8 + q] = state[q];
+            var back = CF_STEGO.aesEncryptBlockRounds(block, roundKeys, 14);
+            var d0 = (back[0] | (back[1] << 8) | (back[2] << 16) | (back[3] << 24)) >>> 0;
+            var prevState = new Uint8Array(32);
+            prevState.set(state.subarray(8, 32), 0);
+            prevState.set(back.subarray(8, 16), 24);
+            state = prevState;
+            fb0 = (d0 ^ counter) >>> 0;
+            f1 = back[4];
+            f2 = back[5];
+            f3 = back[6];
+            f4 = back[7];
+        }
+        var ap = new Uint8Array(8);
+        ap[0] = fb0 & 255;
+        ap[1] = (fb0 >>> 8) & 255;
+        ap[2] = (fb0 >>> 16) & 255;
+        ap[3] = (fb0 >>> 24) & 255;
+        ap[4] = f1;
+        ap[5] = f2;
+        ap[6] = f3;
+        ap[7] = f4;
+        return {ap: ap, kw: state};
+    }
+
+    function writeByte(bits, it, value) {
+        var pos = it.off;
+        for (var b = 0; b < 8; b++) {
+            if (pos < bits.length) bits[pos] = (value >> b) & 1;
+            pos = it.next();
+        }
+    }
+
+    function huffmanCompress(data) {
+        if (!data || !data.length) return [0, 0, 0, 0, 0, 0, 0, 0];
+        var freq = Object.create(null);
+        for (var i = 0; i < data.length; i++) freq[data[i]] = (freq[data[i]] || 0) + 1;
+        var syms = Object.keys(freq).map(function (s) { return Number(s); });
+        var seq = 0;
+        var lengths = Object.create(null);
+        if (syms.length === 1) {
+            lengths[syms[0]] = 1;
+        } else {
+            var nodes = syms.map(function (s) { return {f: freq[s], o: seq++, leaf: s}; });
+            while (nodes.length > 1) {
+                nodes.sort(function (a, b) { return a.f - b.f || a.o - b.o; });
+                var a = nodes.shift();
+                var b = nodes.shift();
+                nodes.push({f: a.f + b.f, o: seq++, l: a, r: b});
+            }
+            (function walk(node, depth) {
+                if (node.leaf !== undefined) lengths[node.leaf] = Math.max(depth, 1);
+                else { walk(node.l, depth + 1); walk(node.r, depth + 1); }
+            })(nodes[0], 0);
+        }
+        var maxLen = 0;
+        for (var s in lengths) if (lengths[s] > maxLen) maxLen = lengths[s];
+        if (maxLen > 8) return null;
+        var sorted = Object.keys(lengths).map(Number).sort(function (a, b) {
+            return lengths[a] - lengths[b] || a - b;
+        });
+        var codes = Object.create(null);
+        var code = 0, prev = 0;
+        for (i = 0; i < sorted.length; i++) {
+            var ln = lengths[sorted[i]];
+            code <<= (ln - prev);
+            codes[sorted[i]] = [ln, code];
+            code++;
+            prev = ln;
+        }
+        var out = [
+            (sorted.length >>> 24) & 255, (sorted.length >>> 16) & 255, (sorted.length >>> 8) & 255, sorted.length & 255,
+            (data.length >>> 24) & 255, (data.length >>> 16) & 255, (data.length >>> 8) & 255, data.length & 255
+        ];
+        var bySym = Object.keys(lengths).map(Number).sort(function (a, b) { return a - b; });
+        for (i = 0; i < bySym.length; i++) {
+            var sym = bySym[i];
+            var c = codes[sym];
+            var ln2 = c[0], cv = c[1], rc = 0;
+            for (var bit = 0; bit < ln2; bit++) rc |= ((cv >>> (ln2 - 1 - bit)) & 1) << bit;
+            out.push(sym, ln2, rc);
+        }
+        var buf = 0, n = 0;
+        for (i = 0; i < data.length; i++) {
+            var pair = codes[data[i]];
+            var bits = pair[0], val = pair[1];
+            for (var j = bits - 1; j >= 0; j--) {
+                buf |= ((val >>> j) & 1) << n;
+                n++;
+                if (n === 8) { out.push(buf & 255); buf = 0; n = 0; }
+            }
+        }
+        if (n) out.push(buf & 255);
+        return out;
+    }
+
+    function buildMessage(name, data, compress) {
+        var rawData = Array.prototype.slice.call(toBytes(data));
+        var comp = 0;
+        var bodyData = rawData;
+        if (compress) {
+            var packed = huffmanCompress(rawData);
+            if (packed && packed.length < rawData.length) {
+                bodyData = packed;
+                comp = 1;
+            }
+        }
+        var hdr = [PLAIN_HEADER_BYTES & 255, (PLAIN_HEADER_BYTES >>> 8) & 255, (PLAIN_HEADER_BYTES >>> 16) & 255, (PLAIN_HEADER_BYTES >>> 24) & 255,
+            0x01, 0x03, 0x00, 0x00,
+            comp, 0, 0, 0];
+        var nameBytes = [];
+        var nameStr = String(name == null ? "" : name);
+        for (var i = 0; i < nameStr.length; i++) {
+            var ch = nameStr.charCodeAt(i) & 0xffff;
+            nameBytes.push(ch & 255, (ch >>> 8) & 255);
+        }
+        nameBytes.push(0, 0);
+        var pt = hdr.concat(nameBytes);
+        while (pt.length < PLAIN_HEADER_BYTES) pt.push(0);
+        // The stored length covers the body actually written (Huffman-packed when
+        // compressed); the uncompressed size lives in the Huffman header.
+        var len = bodyData.length;
+        pt[76] = len & 255;
+        pt[77] = (len >>> 8) & 255;
+        pt[78] = (len >>> 16) & 255;
+        pt[79] = (len >>> 24) & 255;
+        return pt.concat(bodyData);
+    }
+
+    async function encode(input, password, payloadArg, nameArg, options) {
+        var bytes = toBytes(input);
+        checkBaselineJpeg(bytes);
+        var opts = options || {};
+        var compress = !!opts.compress;
+        var quality = opts.quality;
+        // Match OGR Web: re-encode at chosen quality when provided (default 75 in UI).
+        // This changes quantization/capacity like OGR Web's quality setting.
+        if (quality !== undefined && quality !== null && quality !== "") {
+            var q = Number(quality);
+            if (isNaN(q)) q = 75;
+            q = Math.max(0, Math.min(100, Math.floor(q)));
+            bytes = await reencodeJpegQuality(bytes, q);
+        }
+        var decoded;
+        try {
+            decoded = cfDecodeJpegCoefficients(bytes);
+        } catch (err) {
+            fail("could not read the JPEG DCT coefficients (" +
+                (err && err.message ? err.message : String(err)) + ").");
+        }
+        check420(decoded);
+        var refs = buildBitRefs(decoded);
+        var bits = new Uint8Array(refs.length);
+        var i;
+        for (i = 0; i < refs.length; i++) bits[i] = refs[i][0][refs[i][1]] & 1;
+
+        var secret = derive(password);
+        var payload = toBytes(payloadArg);
+        var name = nameArg || "payload.bin";
+        // Capacity matches OGR Web: (usable coefficients / 16) - 368 stored bytes.
+        var cap = ((refs.length >>> 4) - 368);
+        var pt = buildMessage(name, payload, compress);
+        var stored = pt.length - PLAIN_HEADER_BYTES;
+        if (stored > cap) {
+            fail(compress && stored < payload.length
+                ? "too big: payload is " + stored + " bytes after compression (" + payload.length + " uncompressed); maximum size allowed is " + cap + " bytes"
+                : "too big: your message is " + stored + " bytes; maximum size allowed is " + cap + " bytes");
+        }
+        var plainLength = pt.length;
+        var capacityBytes = bits.length >>> 3;
+        if (88 + plainLength > capacityBytes) {
+            fail("this JPEG is too small for the Outguess Rebirth payload (" + (88 + plainLength) + " body bytes needed, " + capacityBytes + " available).");
+        }
+
+        // A random raw header whose decoded length fits, and the plaintext that fills it.
+        // (OGR Web uses headerEncode for the exact length; we don't carry its encode
+        // transform, so we pick a raw header whose decode yields a length in a tight range.)
+        var raw = null;
+        var header = null;
+        var minLen = 88 + plainLength;
+        // Must fit in bits: 24 (header) + bodyLength bytes.
+        var bitCapBytes = Math.floor(bits.length / 8) - 24;
+        var maxLen = Math.min(bitCapBytes, minLen + 2048);
+        for (var attempt = 0; attempt < 12000000 && !header; attempt++) {
+            var candidate = new Uint8Array(24);
+            for (i = 0; i < 24; i++) candidate[i] = Math.floor(Math.random() * 256);
+            var decodedHeader = headerDecode(candidate);
+            if (decodedHeader.length >= minLen && decodedHeader.length <= maxLen) {
+                raw = candidate;
+                header = decodedHeader;
+            }
+        }
+        if (!header) {
+            // Wider fallback, still within bit capacity.
+            maxLen = bitCapBytes;
+            for (attempt = 0; attempt < 12000000 && !header; attempt++) {
+                candidate = new Uint8Array(24);
+                for (i = 0; i < 24; i++) candidate[i] = Math.floor(Math.random() * 256);
+                decodedHeader = headerDecode(candidate);
+                if (decodedHeader.length >= minLen && decodedHeader.length <= maxLen) {
+                    raw = candidate;
+                    header = decodedHeader;
+                }
+            }
+        }
+        if (!header) fail("could not find a workable Outguess Rebirth header for this JPEG.");
+
+        var bodyLength = header.length;
+        var plaintext = new Uint8Array(bodyLength - 88);
+        for (i = 0; i < pt.length && i < plaintext.length; i++) plaintext[i] = pt[i];
+
+        var as = new Uint8Array(32);
+        for (i = 0; i < 32; i++) as[i] = Math.floor(Math.random() * 256);
+        var selected = new Uint8Array(32);
+        for (i = 0; i < 32; i++) selected[i] = as[i] ^ secret.A[i];
+        var iv = new Uint8Array(16);
+        for (i = 0; i < 16; i++) iv[i] = Math.floor(Math.random() * 256);
+        var finalState = new Uint8Array(32);
+        for (i = 0; i < 32; i++) finalState[i] = Math.floor(Math.random() * 256);
+        var built = kstretchBackwards(as, finalState);
+        var ciphertext = aesCtr(plaintext, finalState, iv);
+
+        var body = new Uint8Array(bodyLength);
+        body.set(selected, 0);
+        body.set(iv, 32);
+        body.set(built.ap, 48);
+        body.set(built.kw, 56);
+        body.set(ciphertext, 88);
+
+        var iterator = new Iterator(WALK_KEY);
+        for (i = 0; i < 24; i++) writeByte(bits, iterator, raw[i]);
+        for (var k = 0; k < 8; k++) iterator.reseed([header.nonce[2 * k + 1], header.nonce[2 * k]]);
+        for (k = 0; k < 2; k++) iterator.reseed([secret.p1[2 * k + 1], secret.p1[2 * k]]);
+        var seed = header.seed;
+        iterator.reseed([seed & 255, (seed >>> 8) & 255]);
+        for (i = 0; i < body.length; i++) {
+            iterator.adapt(bits.length, body.length - i);
+            writeByte(bits, iterator, body[i]);
+        }
+
+        for (i = 0; i < refs.length; i++) {
+            var block = refs[i][0];
+            var index = refs[i][1];
+            var current = block[index];
+            var bit = bits[i] & 1;
+            if ((current & 1) === bit) continue;
+            var next = (current & ~1) | bit;
+            if (next === 0 || next === 1) next = bit ? 3 : 2;
+            block[index] = next;
+        }
+        return decoded;
+    }
+
     function extract(input, password) {
         var bytes = toBytes(input);
         checkBaselineJpeg(bytes);
@@ -742,6 +1091,7 @@ var CF_OGR = (function () {
 
     return {
         extract: extract,
+        encode: encode,
         headerTransform: headerTransform,
         headerDecode: headerDecode,
         huffmanDecompress: huffmanDecompress

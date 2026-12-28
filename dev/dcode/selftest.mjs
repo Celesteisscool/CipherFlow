@@ -4,7 +4,7 @@
  * known-answer check plus each encode/decode roundtrip is executed. This is the
  * fast development loop for the cipher algorithms: `node dev/dcode/selftest.mjs`.
  */
-import {MODULE_NAME, allChecks, allOps, allPairs, renderModule} from "./payload.mjs";
+import {MODULE_NAME, allChecks, allLegacy, allOps, allPairs, renderModule} from "./payload.mjs";
 
 const source = renderModule();
 globalThis.self = {OperationConfig: {}, OpModules: {}, postMessage() {}};
@@ -15,17 +15,44 @@ if (!registry) throw new Error("The generated module did not register any operat
 const config = globalThis.self.OperationConfig;
 
 const byName = new Map(allOps().map(spec => [spec.name, spec]));
+const legacy = allLegacy();
 
-function argsFor(spec, overrides = {}) {
-    return spec.args.map(arg => (arg.name in overrides ? overrides[arg.name] : arg.value));
+function argDefault(arg) {
+    if (Array.isArray(arg.value)) {
+        const index = Number.isInteger(arg.defaultIndex) ? arg.defaultIndex : 0;
+        const selected = arg.value[index] != null ? arg.value[index] : arg.value[0];
+        return selected && typeof selected === "object" ? (selected.value != null ? selected.value : selected.name) : selected;
+    }
+    return arg.value;
+}
+function argsFor(spec, overrides = {}, direction = "") {
+    const values = spec.args.map(argDefault);
+    const info = direction && spec.directions && spec.directions[direction];
+    if (info) {
+        (info.args || []).forEach((name, i) => {
+            const idx = spec.args.findIndex(arg => arg.name === name);
+            if (idx >= 0) values[idx] = info.defaults[i];
+        });
+    }
+    for (const [name, value] of Object.entries(overrides || {})) {
+        const idx = spec.args.findIndex(arg => arg.name === name);
+        if (idx >= 0) values[idx] = value;
+    }
+    if (direction) {
+        const dirIdx = spec.args.findIndex(arg => arg.name === "Direction");
+        if (dirIdx >= 0) values[dirIdx] = direction;
+    }
+    return values;
 }
 
-function call(name, input, overrides) {
-    const spec = byName.get(name);
+function call(name, input, overrides = {}) {
+    const leg = legacy[name] || null;
+    const targetName = leg ? leg.op : name;
+    const spec = byName.get(targetName);
     if (!spec) throw new Error(`Unknown operation ${name}`);
-    const cls = registry[name];
-    if (!cls) throw new Error(`${name} was not registered by the module`);
-    return new cls().run(String(input), argsFor(spec, overrides));
+    const cls = registry[targetName];
+    if (!cls) throw new Error(`${targetName} was not registered by the module`);
+    return new cls().run(String(input), argsFor(spec, overrides, leg ? leg.direction : ""));
 }
 
 const filter = process.argv[2] || "";
@@ -58,9 +85,10 @@ const SAMPLE = "Attack at dawn 13 times, node editor! Café";
 for (const pair of allPairs()) {
     if (filter && !pair.id.includes(filter.toLowerCase())) continue;
     executed++;
-    const spec = byName.get(pair.encode);
+    const encLeg = legacy[pair.encode] || null;
+    const encNames = encLeg ? encLeg.args : (byName.get(pair.encode)?.args || []).map(arg => arg.name);
     const overrides = {};
-    (spec.args || []).forEach((arg, i) => { overrides[arg.name] = pair.args[i]; });
+    encNames.forEach((name, i) => { overrides[name] = pair.args[i]; });
     const sample = pair.sample || SAMPLE;
     let encoded;
     try {
@@ -75,12 +103,15 @@ for (const pair of allPairs()) {
     }
 }
 
+const checkedNames = new Set([
+    ...allChecks().map(c => legacy[c.name]?.op || c.name),
+    ...allPairs().flatMap(pair => [pair.encode, pair.decode].map(name => legacy[name]?.op || name))
+]);
 for (const spec of allOps()) {
     if (!config[spec.name]) report("config", spec.name, "missing from OperationConfig");
     if (!spec.description || spec.description.length < 30) report("config", spec.name, "description is too short");
     if (spec.host) continue;  // host-run operations (Magic) are checked by the page
-    const checked = allChecks().some(c => c.name === spec.name) || allPairs().some(p => p.encode === spec.name || p.decode === spec.name);
-    if (!checked) report("coverage", spec.name, "no known-answer check and no roundtrip pair");
+    if (!checkedNames.has(spec.name)) report("coverage", spec.name, "no known-answer check and no roundtrip pair");
 }
 
 console.log(failures ? `\n${failures} problem(s) across ${executed} executed check(s)` : `\nall ${executed} checks passed`);

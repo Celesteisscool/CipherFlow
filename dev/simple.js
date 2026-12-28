@@ -55,6 +55,7 @@ const CHANGELOG = [
         version: "1.1.1",
         date: "December 2026",
         items: [
+            ["1.1.1.2", "Added the Hide direction to 36 Steganography nodes, with a cover-carrier row, Help text and Tools & formats notes."],
             ["1.1.1.1", "Added QuickStego 1.2 extraction for text hidden in 24-bit BMP carriers, with vendor fixtures, self-tests, Magic routing and Help text."],
             ["1.1.1.0", "Started the 1.1.1 release with the Simple changelog and the Files-tab Tools & formats reference."]
         ]
@@ -181,6 +182,8 @@ let decoderConfig = null;
 // The Encode direction gets the same tray, filled from the arguments a result was made with
 // or from the operation's defaults before the first run.
 let encodeConfig = null;
+// The cover carrier chosen for a Steganography Hide run in the Encode direction.
+let encodeCover = null;
 // The encoder rows as last drawn, so a settings button addresses the row it sits on whether
 // that row is a catalogue entry or a result.
 let encodeShown = [];
@@ -342,6 +345,7 @@ const FILE_FORMAT_NAMES = {
     flv: "FLV", mpg: "MPG", au: "AU", pcx: "PCX", pdf: "PDF", swf: "SWF", tga: "TGA",
     avi: "AVI", voc: "VOC", pgm: "PGM", zip: "ZIP", text: "Text"
 };
+const EXTRACT_ONLY_STEGO = new Set(["MP3Stego Extract"]);
 const GENERAL_FILE_TOOLS = [
     ["Magic sweep", "Any file format — detects the type and tries every matching tool"],
     ["Scan for Embedded Files (Binwalk)", "Any file; carves embedded files it recognises"],
@@ -385,10 +389,13 @@ function renderFileTools() {
             const list = Array.isArray(kinds) && kinds.length
                 ? kinds.map(k => FILE_FORMAT_NAMES[k] || String(k).toUpperCase()).join(", ")
                 : "Any file (raw volume)";
-            stegoRows.push([tool, list]);
+            const hasDirection = Array.isArray(meta?.ops?.[tool]?.args) &&
+                meta.ops[tool].args.some(arg => arg && arg.name === "Direction");
+            const direction = hasDirection && !EXTRACT_ONLY_STEGO.has(tool) ? "Extract + Hide" : "Extract only";
+            stegoRows.push([tool, `${list} · ${direction}`]);
         }
     }
-    addSection("Steganography extractors", stegoRows);
+    addSection("Steganography tools", stegoRows);
     addSection("File analysis & conversion", GENERAL_FILE_TOOLS);
 }
 
@@ -3921,10 +3928,116 @@ function resultRowHtml(row, index, selected, best) {
     </li>`;
 }
 
+function directionArgIndex(info) {
+    return (info?.args || []).findIndex(arg => arg && arg.name === "Direction");
+}
+
+function directionArgChoice(info, kind) {
+    const idx = directionArgIndex(info);
+    if (idx < 0) return "";
+    const arg = info.args[idx];
+    const values = (Array.isArray(arg?.value) ? arg.value : [])
+        .map(value => value && typeof value === "object" ? (value.value ?? value.name) : value)
+        .map(value => String(value));
+    const encode = values.find(value => value === "Encode" || value === "To" || value === "Hide");
+    const decode = values.find(value => value === "Decode" || value === "From" || value === "Extract");
+    return kind === "encode" ? (encode || "") : (decode || "");
+}
+function applySimpleDirection(info, values, kind) {
+    const idx = directionArgIndex(info);
+    if (idx < 0) return;
+    const choice = directionArgChoice(info, kind);
+    if (choice) values[idx] = choice;
+}
+
+function isStegoHider(name) {
+    const info = meta?.ops?.[name];
+    if (!info || info.module !== "CipherFlowStego") return false;
+    if (EXTRACT_ONLY_STEGO.has(name)) return false;
+    return directionArgIndex(info) >= 0;
+}
+
+function stegoEncodeCandidates() {
+    const out = [];
+    for (const [name, info] of Object.entries(meta?.ops || {})) {
+        if (!isStegoHider(name)) continue;
+        const args = Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+        const idx = directionArgIndex(info);
+        if (idx >= 0) args[idx] = "Hide";
+        out.push({op: name, args, label: name, keyed: false, stego: true});
+    }
+    return out.sort((a, b) => a.op.localeCompare(b.op));
+}
+
 function encoderCatalogue() {
     if (!libraryReady || !meta) return [];
-    if (!encoderAll) encoderAll = CipherFlowMagic.encoderCandidates({key: ""});
+    if (!encoderAll) {
+        const text = CipherFlowMagic.encoderCandidates({key: ""});
+        const names = new Set(text.map(item => item.op));
+        encoderAll = text.concat(stegoEncodeCandidates().filter(item => !names.has(item.op)));
+    }
     return encoderAll;
+}
+
+function encodeRowMatches(row, query) {
+    if (!query) return true;
+    const parts = [row.op, row.label || ""];
+    if (row.stego) parts.push("stego hide cover carrier");
+    return parts.join(" ").toLowerCase().includes(query);
+}
+
+function packEncodeEnvelope(coverBytes, payloadBytes) {
+    const cover = coverBytes instanceof Uint8Array ? coverBytes : new Uint8Array(coverBytes || 0);
+    const payload = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes || 0);
+    const out = new Uint8Array(10 + cover.length + payload.length);
+    out[0] = 0x43; out[1] = 0x46; out[2] = 0x48; out[3] = 0x50;
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    view.setUint16(4, 1, true);
+    view.setUint32(6, cover.length, true);
+    out.set(cover, 10);
+    out.set(payload, 10 + cover.length);
+    return out;
+}
+
+function setEncodeCoverError(message) {
+    const el = $("#encodeCoverError");
+    if (!el) return;
+    el.textContent = message || "";
+    el.hidden = !message;
+}
+
+function renderEncodeCover() {
+    const row = $("#encodeCoverRow");
+    if (!row) return;
+    const configStego = direction === "encode" && encodeConfig && isStegoHider(encodeConfig.op);
+    const resultRow = direction === "encode" && encodeResult ? selectedRow(encodeResult) : null;
+    const resultStego = Boolean(resultRow && resultRow.stego);
+    row.hidden = !(configStego || resultStego);
+    const label = $("#encodeCoverName");
+    if (label) {
+        label.textContent = encodeCover
+            ? `${encodeCover.name} · ${formatSize(encodeCover.bytes.length)}`
+            : "Drop a cover file here, or choose one";
+    }
+    const clear = $("#encodeCoverClear");
+    if (clear) clear.hidden = !encodeCover;
+    if (!configStego && !resultStego) setEncodeCoverError("");
+}
+
+async function attachEncodeCoverFile(file) {
+    if (!file) return;
+    if (file.size > MAX_FILE) {
+        setEncodeCoverError(`That cover file is too large (${formatSize(file.size)}); the limit is ${formatSize(MAX_FILE)}.`);
+        return;
+    }
+    try {
+        const buffer = await file.arrayBuffer();
+        encodeCover = {name: file.name || "cover.bin", bytes: new Uint8Array(buffer), mime: file.type || ""};
+        setEncodeCoverError("");
+        renderEncodeCover();
+    } catch {
+        setEncodeCoverError("Could not read that cover file.");
+    }
 }
 
 function sortedEncodeRows(rows) {
@@ -3946,12 +4059,15 @@ function encodeConfigButton(row, index) {
 function encodeRowHtml(row, index, selected) {
     const args = argSummary(row);
     const length = row.length || (row.text || "").length;
+    const preview = row.stego
+        ? `Hides the text into ${row.coverName || "the cover carrier"}`
+        : `${oneLine(row.text)} · ${length.toLocaleString("en-US")} chars`;
     return `<li class="encode-item" style="--i:${Math.min(index, 8)}">
         <button type="button" class="result-row encode-row${selected ? " on" : ""}" data-encode-index="${index}" aria-pressed="${selected}">
             <span class="result-rank">${index + 1}</span>
             <span class="result-main">
                 <span class="result-op">${escapeHtml(row.label || row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span>
-                <span class="result-preview">${escapeHtml(oneLine(row.text))} · ${length.toLocaleString("en-US")} chars</span>
+                <span class="result-preview">${escapeHtml(preview)}</span>
             </span>
             <span class="result-check" aria-hidden="true">${selected ? "✓" : ""}</span>
         </button>
@@ -3961,8 +4077,9 @@ function encodeRowHtml(row, index, selected) {
 
 function encodeStaticHtml(row, index) {
     const args = argSummary(row);
+    const note = row.stego ? "needs cover carrier" : args;
     return `<li class="encode-item" style="--i:${Math.min(index, 8)}">
-        <button type="button" class="encode-static" data-encode-name="${escapeHtml(row.op)}" title="Choose the parameters for ${escapeHtml(row.op)}"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${args ? `<span class="result-args"> · ${escapeHtml(args)}</span>` : ""}</span></button>
+        <button type="button" class="encode-static" data-encode-name="${escapeHtml(row.op)}" title="Choose the parameters for ${escapeHtml(row.op)}"><span class="result-rank">${index + 1}</span><span class="result-op">${escapeHtml(row.op)}${note ? `<span class="result-args"> · ${escapeHtml(note)}</span>` : ""}</span></button>
         ${encodeConfigButton(row, index)}
     </li>`;
 }
@@ -3986,18 +4103,18 @@ function renderEncodeList() {
     const fresh = Boolean(encodeResult && encodeResult.rows.length && !encodeResult.manual);
     const all = fresh
         ? sortedEncodeRows(encodeResult.rows)
-        : encoderCatalogue().map(item => ({op: item.op, args: item.args, label: item.op, text: "", length: 0}));
+        : encoderCatalogue().map(item => ({op: item.op, args: item.args, label: item.op, text: "", length: 0, stego: Boolean(item.stego)}));
     let list;
     if (fresh && query) {
-        list = all.filter(row => row.op.toLowerCase().includes(query)).slice(0, ENCODER_MATCH_MAX);
+        list = all.filter(row => encodeRowMatches(row, query)).slice(0, ENCODER_MATCH_MAX);
     } else if (fresh) {
         const common = all.filter(row => ENCODER_COMMON.includes(row.op));
         list = (common.length ? common : all).slice(0, ENCODER_COMMON.length);
     } else if (query) {
-        list = all.filter(row => row.op.toLowerCase().includes(query)).slice(0, ENCODER_MATCH_MAX);
+        list = all.filter(row => encodeRowMatches(row, query)).slice(0, ENCODER_MATCH_MAX);
     } else {
         const names = new Set(all.map(row => row.op));
-        list = ENCODER_COMMON.filter(name => names.has(name)).map(name => ({op: name, args: [], label: name, text: "", length: 0}));
+        list = ENCODER_COMMON.filter(name => names.has(name)).map(name => ({op: name, args: [], label: name, text: "", length: 0, stego: false}));
     }
     encodeFiltered = fresh ? list : [];
     encodeShown = list;
@@ -4025,6 +4142,7 @@ function renderEncodeList() {
     }
     $("#encoderEmpty").hidden = !message;
     $("#encoderEmpty").textContent = message;
+    renderEncodeCover();
 }
 
 // Every operation that is not an encoder is searchable here. The list is built once from the
@@ -4104,7 +4222,7 @@ function copyDecoderValue(value) {
 // A row with no arguments has nothing to set, so it runs on the click; one with arguments
 // opens the tray under the list instead of running blind defaults.
 function decoderHasSettings(info) {
-    return (info?.args || []).some(arg => arg.type !== "label");
+    return (info?.args || []).some(arg => arg.type !== "label" && arg.name !== "Direction");
 }
 
 function decoderArgIsEmpty(value) {
@@ -4135,6 +4253,7 @@ function closeConfig(kind) {
     if (kind === "decode") {
         for (const row of $$("#decoderList [data-decoder-op]")) row.classList.remove("on");
     }
+    if (kind === "encode") renderEncodeCover();
 }
 
 function closeDecoderConfig() {
@@ -4161,6 +4280,7 @@ function openConfig(kind, name, presetArgs = null) {
     const values = Array.isArray(presetArgs)
         ? presetArgs.map(copyDecoderValue)
         : Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+    applySimpleDirection(info, values, kind);
     if (!Array.isArray(presetArgs)) {
         const keyAt = typeof CipherFlowMagic.magicKeyArgIndex === "function"
             ? CipherFlowMagic.magicKeyArgIndex(info)
@@ -4340,6 +4460,7 @@ function renderConfig(kind) {
     const rows = [];
     (info.args || []).forEach((arg, index) => {
         if (arg.type === "label") return;
+        if (arg.name === "Direction") return;
         const row = document.createElement("label");
         row.className = "decoder-field";
         row.dataset.argIndex = String(index);
@@ -4367,6 +4488,7 @@ function renderConfig(kind) {
     actions.appendChild(run);
 
     form.append(head, fields, actions);
+    if (kind === "encode") renderEncodeCover();
 }
 
 function renderDecoderConfig() {
@@ -4380,6 +4502,48 @@ async function runManualEncode(name, presetArgs = null) {
     if (running || !libraryReady) return;
     const info = meta?.ops?.[name];
     if (!info) return;
+    if (isStegoHider(name)) {
+        const source = $("#simpleText").value;
+        if (!encodeCover) {
+            setEncodeCoverError(`${name}: attach a cover carrier before hiding.`);
+            return;
+        }
+        if (!source.trim()) {
+            setEncodeCoverError(`${name}: type a payload in the text box before hiding.`);
+            return;
+        }
+        ensureEngine();
+        const args = Array.isArray(presetArgs)
+            ? presetArgs.map(copyDecoderValue)
+            : Array.isArray(info.defaults) ? info.defaults.map(copyDecoderValue) : [];
+        const defaults = Array.isArray(info.defaults) ? info.defaults : [];
+        for (let i = 0; i < defaults.length; i++) {
+            if (args[i] === undefined) args[i] = copyDecoderValue(defaults[i]);
+        }
+        const dirIdx = directionArgIndex(info);
+        if (dirIdx >= 0) args[dirIdx] = "Hide";
+        closeEncoderConfig();
+        const payload = encoder.encode(source);
+        const envelope = packEncodeEnvelope(encodeCover.bytes, payload);
+        const row = {op: name, args, label: name, manual: true, stego: true, coverName: encodeCover.name};
+        if (encodeResult) revokeAnswer(encodeResult);
+        const result = newResult(envelope, source, {sourceType: "text"});
+        result.depth = 0;
+        result.rows = [row];
+        result.selectedKey = rowKey(row);
+        result.selectedCache = row;
+        result.settled = true;
+        result.probed = 1;
+        result.ran = 1;
+        result.manual = true;
+        result.stegoCoverName = encodeCover.name;
+        encodeResult = result;
+        current = result;
+        applyTab("text");
+        renderResult();
+        await bakeSelected(result, runToken);
+        return;
+    }
     const source = $("#simpleText").value;
     if (!source.trim()) return;
     ensureEngine();
@@ -4393,6 +4557,7 @@ async function runManualEncode(name, presetArgs = null) {
         const key = $("#textKey").value.trim();
         if (keyAt >= 0 && key && decoderArgIsEmpty(args[keyAt])) args[keyAt] = key;
     }
+    applySimpleDirection(info, args, "encode");
     closeEncoderConfig();
     const bytes = encoder.encode(source);
     const row = {op: name, args, label: name, score: undefined, preview: "", manual: true};
@@ -4433,6 +4598,7 @@ async function runManualDecode(name, presetArgs = null) {
         const key = $("#textKey").value;
         if (keyAt >= 0 && key) args[keyAt] = key;
     }
+    applySimpleDirection(info, args, "decode");
     closeDecoderConfig();
     decoderSearch = "";
     $("#decoderSearch").value = "";
@@ -4510,7 +4676,7 @@ function renderResult() {
         const args = argSummary(row);
         $("#answerArgs").textContent = args ? ` · ${args}` : "";
         $("#answerScore").textContent = encode
-            ? `${(row.length || (row.text || "").length).toLocaleString("en-US")} chars`
+            ? (row.stego ? (row.coverName ? `hidden in ${row.coverName}` : "hide run") : `${(row.length || (row.text || "").length).toLocaleString("en-US")} chars`)
             : Number.isFinite(Number(row.score)) ? String(Math.round(row.score)) : "";
         $(".answer-track").hidden = encode;
         $("#answerBar").style.width = encode ? "0" : `${Math.min(100, Math.max(0, Math.round(Number(row.score) || 0)))}%`;
@@ -4642,6 +4808,7 @@ function renderResult() {
             }
         }
 
+        if (encode) renderEncodeCover();
         showNote(note);
         $("#copyAnswer").disabled = !copyText;
         $("#copyAnswer").textContent = "Copy";
@@ -5034,7 +5201,17 @@ async function bakeSelected(result, token) {
         const baked = await CipherFlowMagic.bakeRow(row, result.bytes, {returnType: "ArrayBuffer"});
         if (token !== runToken || seq !== result.bakeSeq) return;
         if (baked.error) result.bakeError = baked.error;
-        else result.answer = describeAnswer(baked.bytes, baked.files);
+        else {
+            result.answer = describeAnswer(baked.bytes, baked.files);
+            if (row.stego && result.answer && result.answer.name) {
+                const tool = row.op.replace(/ Extract$/, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                const cover = result.stegoCoverName || row.coverName || "";
+                const dot = cover.lastIndexOf(".");
+                const stem = dot > 0 ? cover.slice(0, dot) : cover.replace(/\.[^.]+$/, "");
+                const ext = (/\.([A-Za-z0-9]+)$/.exec(result.answer.name) || [])[0] || "";
+                result.answer.name = `${stem || "cipherflow"}-${tool || "hide"}${ext}`;
+            }
+        }
     } catch (err) {
         if (token !== runToken || seq !== result.bakeSeq) return;
         if (!err?.cancelled) result.bakeError = err?.message || String(err);
@@ -5487,6 +5664,7 @@ async function loadCatalogue() {
         meta = await res.json();
         CipherFlowMagic.configure({
             ops: meta.ops,
+            legacy: meta.legacy || {},
             assetBase: "assets/",
             onEngineStatus(status, detail) {
                 if (!running) return;
@@ -5844,6 +6022,46 @@ function init() {
         closeEncoderConfig();
         renderEncodeList();
     });
+    const coverDrop = $("#encodeCoverDrop");
+    const coverInput = $("#encodeCoverInput");
+    if (coverDrop && coverInput) {
+        coverDrop.addEventListener("click", () => coverInput.click());
+        coverDrop.addEventListener("keydown", ev => {
+            if (ev.key !== "Enter" && ev.key !== " ") return;
+            ev.preventDefault();
+            coverInput.click();
+        });
+        coverInput.addEventListener("change", () => {
+            const file = coverInput.files?.[0];
+            coverInput.value = "";
+            if (file) void attachEncodeCoverFile(file);
+        });
+        for (const type of ["dragenter", "dragover"]) {
+            coverDrop.addEventListener(type, ev => {
+                ev.preventDefault();
+                coverDrop.classList.add("dragging");
+            });
+        }
+        for (const type of ["dragleave", "drop"]) {
+            coverDrop.addEventListener(type, ev => {
+                ev.preventDefault();
+                coverDrop.classList.remove("dragging");
+            });
+        }
+        coverDrop.addEventListener("drop", ev => {
+            const file = ev.dataTransfer?.files?.[0];
+            if (file) void attachEncodeCoverFile(file);
+        });
+    }
+    const coverClear = $("#encodeCoverClear");
+    if (coverClear) {
+        coverClear.addEventListener("click", ev => {
+            ev.stopPropagation();
+            encodeCover = null;
+            setEncodeCoverError("");
+            renderEncodeCover();
+        });
+    }
     $("#encoderList").addEventListener("click", ev => {
         if (direction !== "encode") return;
         const settings = ev.target.closest("[data-encode-config]");
@@ -5896,6 +6114,14 @@ function init() {
         ev.preventDefault();
         if (!encodeConfig || running) return;
         const {op, values} = encodeConfig;
+        if (isStegoHider(op) && !encodeCover) {
+            setEncodeCoverError(`${op}: attach a cover carrier before hiding.`);
+            return;
+        }
+        if (isStegoHider(op) && !$("#simpleText").value.trim()) {
+            setEncodeCoverError(`${op}: type a payload in the text box before hiding.`);
+            return;
+        }
         closeEncoderConfig();
         void runManualEncode(op, values);
     });

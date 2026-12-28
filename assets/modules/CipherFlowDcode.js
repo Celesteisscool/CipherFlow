@@ -5635,6 +5635,14 @@ function micEncodeRun(year, month, day, hour, minute, serial, col15) {
 }
 
 var CF_MODULE = "CipherFlowDcode";
+function cfArgDefault(arg) {
+    if (Array.isArray(arg.value)) {
+        var index = Number.isInteger(arg.defaultIndex) ? arg.defaultIndex : 0;
+        var selected = arg.value[index] != null ? arg.value[index] : arg.value[0];
+        return selected && typeof selected === "object" ? (selected.value != null ? selected.value : selected.name) : selected;
+    }
+    return arg.value;
+}
 var CF_SPECS = [
     {
         name: "ROT18",
@@ -5644,900 +5652,1348 @@ var CF_SPECS = [
         run: input => rot18Run(input)
     },
     {
-        name: "Porta Cipher Encode",
+        name: "Porta Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Porta cipher (Giambattista della Porta). The key letter selects one of 13 reversible alphabets; the substitution is its own inverse. Default alphabets are the ones printed on dcode.fr (first half rotated right); the ACA variant rotates left instead. Non-letters pass through and do not advance the key.",
-        args: [{"name":"Key","type":"string","value":"PORTA"},{"name":"Alphabets","type":"option","value":["Default (dCode)","ACA variant"]}],
-        run: (input, args) => portaRun(input, args, cfOption(args[1], ["Default (dCode)", "ACA variant"], "Default (dCode)"))
+        description: "Direction selects Encode or Decode. Porta decoder. Unlike the classic double-rotation table, dCode's default alphabets are not involutions, so each ciphertext letter is looked up inside the key's row.",
+        args: [{"name":"Key","type":"string","value":"PORTA"},{"name":"Alphabets","type":"option","value":["Default (dCode)","ACA variant"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Porta Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabets"],
+                defaults: ["PORTA","Default (dCode)"],
+                run: (input, args) => portaRun(input, args, cfOption(args[1], ["Default (dCode)", "ACA variant"], "Default (dCode)"), true)
+            },
+            "Encode": {
+                args: ["Key","Alphabets"],
+                defaults: ["PORTA","Default (dCode)"],
+                run: (input, args) => portaRun(input, args, cfOption(args[1], ["Default (dCode)", "ACA variant"], "Default (dCode)"))
+            }
+        }
     },
     {
-        name: "Porta Cipher Decode",
+        name: "Beaufort Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Porta decoder. Unlike the classic double-rotation table, dCode's default alphabets are not involutions, so each ciphertext letter is looked up inside the key's row.",
-        args: [{"name":"Key","type":"string","value":"PORTA"},{"name":"Alphabets","type":"option","value":["Default (dCode)","ACA variant"]}],
-        run: (input, args) => portaRun(input, args, cfOption(args[1], ["Default (dCode)", "ACA variant"], "Default (dCode)"), true)
+        description: "Direction selects Encode or Decode. Beaufort decoder: the classic form is reciprocal, while the German txt-key variant adds the key back to recover the plaintext. Use the same key, alphabet and variant as the encoder.",
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["Beaufort classic (key-txt)","German variant (txt-key)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Beaufort Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabet","Variant"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ","Beaufort classic (key-txt)"],
+                run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), true)
+            },
+            "Encode": {
+                args: ["Key","Alphabet","Variant"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ","Beaufort classic (key-txt)"],
+                run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), false)
+            }
+        }
     },
     {
-        name: "Beaufort Cipher Encode",
+        name: "Variant Beaufort Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Beaufort cipher: each ciphertext letter is (key - plaintext) modulo the alphabet length (the classic key-txt form); the German txt-key variant writes (plaintext - key) instead. The alphabet can be changed; characters outside it pass through and do not advance the key.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["Beaufort classic (key-txt)","German variant (txt-key)"]}],
-        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), false)
+        description: "Direction selects Encode or Decode. Variant Beaufort decoder: plaintext = (ciphertext + key) modulo 26.",
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["German variant (txt-key)","Beaufort classic (key-txt)","Vigenere classic (txt+key)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Variant Beaufort Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabet","Variant"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ","German variant (txt-key)"],
+                run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), true)
+            },
+            "Encode": {
+                args: ["Key","Alphabet","Variant"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ","German variant (txt-key)"],
+                run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), false)
+            }
+        }
     },
     {
-        name: "Beaufort Cipher Decode",
+        name: "Gronsfeld Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Beaufort decoder: the classic form is reciprocal, while the German txt-key variant adds the key back to recover the plaintext. Use the same key, alphabet and variant as the encoder.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["Beaufort classic (key-txt)","German variant (txt-key)"]}],
-        run: (input, args) => beaufortRun(input, args[0], args[1], cfOption(args[2], ["Beaufort classic (key-txt)", "German variant (txt-key)"], "Beaufort classic (key-txt)"), true)
+        description: "Direction selects Encode or Decode. Gronsfeld decoder: each letter is shifted back by the matching key digit.",
+        args: [{"name":"Numeric key","type":"string","value":"1234"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Gronsfeld Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Numeric key","Alphabet"],
+                defaults: ["1234","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => gronsfeldRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Numeric key","Alphabet"],
+                defaults: ["1234","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => gronsfeldRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Variant Beaufort Cipher Encode",
+        name: "Autoclave Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Variant Beaufort cipher: ciphertext = (plaintext - key) modulo 26.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["German variant (txt-key)","Beaufort classic (key-txt)","Vigenere classic (txt+key)"]}],
-        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), false)
+        description: "Direction selects Encode or Decode. Autoclave decoder: each recovered plaintext letter extends the keystream.",
+        args: [{"name":"Initial key","type":"string","value":"SECRET"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Autoclave Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Initial key","Alphabet"],
+                defaults: ["SECRET","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => autoclaveRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Initial key","Alphabet"],
+                defaults: ["SECRET","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => autoclaveRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Variant Beaufort Cipher Decode",
+        name: "Trithemius Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Variant Beaufort decoder: plaintext = (ciphertext + key) modulo 26.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Variant","type":"option","value":["German variant (txt-key)","Beaufort classic (key-txt)","Vigenere classic (txt+key)"]}],
-        run: (input, args) => variantBeaufortRun(input, args[0], args[1], cfOption(args[2], ["German variant (txt-key)", "Beaufort classic (key-txt)", "Vigenere classic (txt+key)"], "German variant (txt-key)"), true)
+        description: "Direction selects Encode or Decode. Trithemius decoder: shifts of 0, 1, 2 ... are subtracted instead of added.",
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Initial shift","type":"number","value":0},{"name":"Evolution of the Shift","type":"option","value":["Ascending ↗ (0,1,2,3,…)","Descending ↘ (0,-1,-2,-3,…)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Trithemius Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet","Initial shift","Evolution of the Shift"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ",0,"Ascending ↗ (0,1,2,3,…)"],
+                run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), true)
+            },
+            "Encode": {
+                args: ["Alphabet","Initial shift","Evolution of the Shift"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ",0,"Ascending ↗ (0,1,2,3,…)"],
+                run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), false)
+            }
+        }
     },
     {
-        name: "Gronsfeld Cipher Encode",
+        name: "Progressive Caesar Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Gronsfeld cipher: Vigenere with a numeric key. Each letter is shifted forward by the matching key digit, cycling the digits over the letters.",
-        args: [{"name":"Numeric key","type":"string","value":"1234"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => gronsfeldRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Progressive Caesar decoder: the growing shift is subtracted.",
+        args: [{"name":"Increment (ratio N)","type":"number","value":1},{"name":"Initial shift","type":"number","value":3},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Start at 0","type":"option","value":["No","Yes"]},{"name":"Step","type":"option","value":["Each character (/c)","Each word (/w)","Every N characters (/n)"]},{"name":"Step length (N)","type":"number","value":1},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Progressive Caesar Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Increment (ratio N)","Initial shift","Alphabet","Start at 0","Step","Step length (N)"],
+                defaults: [1,3,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","No","Each character (/c)",1],
+                run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], true)
+            },
+            "Encode": {
+                args: ["Increment (ratio N)","Initial shift","Alphabet","Start at 0","Step","Step length (N)"],
+                defaults: [1,3,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","No","Each character (/c)",1],
+                run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], false)
+            }
+        }
     },
     {
-        name: "Gronsfeld Cipher Decode",
+        name: "Multiplicative Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Gronsfeld decoder: each letter is shifted back by the matching key digit.",
-        args: [{"name":"Numeric key","type":"string","value":"1234"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => gronsfeldRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Multiplicative decoder: multiplies each letter index by the modular inverse of the key.",
+        args: [{"name":"Key","type":"number","value":17},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Multiplicative Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabet"],
+                defaults: [17,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => multiplicativeRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Key","Alphabet"],
+                defaults: [17,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => multiplicativeRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Autoclave Cipher Encode",
+        name: "Vigenere Multiplicative Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Autoclave (Vigenere autokey): the keystream is the initial key followed by the plaintext itself, so the key must be shorter than the message.",
-        args: [{"name":"Initial key","type":"string","value":"SECRET"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => autoclaveRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Vigenere multiplicative decoder: each number is divided by the matching key number; every division must be exact.",
+        args: [{"name":"Numeric key","type":"string","value":"11,5,25"},{"name":"Separator","type":"string","value":","},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Vigenere Multiplicative Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Numeric key","Separator"],
+                defaults: ["11,5,25",","],
+                run: (input, args) => vigenereMultiplicativeRun(input, args, true)
+            },
+            "Encode": {
+                args: ["Numeric key","Separator"],
+                defaults: ["11,5,25",","],
+                run: (input, args) => vigenereMultiplicativeRun(input, args, false)
+            }
+        }
     },
     {
-        name: "Autoclave Cipher Decode",
+        name: "Vernam Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Autoclave decoder: each recovered plaintext letter extends the keystream.",
-        args: [{"name":"Initial key","type":"string","value":"SECRET"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => autoclaveRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Vernam decoder: the key is subtracted letter by letter modulo 26.",
+        args: [{"name":"One-time key","type":"string","value":"KEYWO"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Vernam Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["One-time key"],
+                defaults: ["KEYWO"],
+                run: (input, args) => vernamRun(input, args, true)
+            },
+            "Encode": {
+                args: ["One-time key"],
+                defaults: ["KEYWO"],
+                run: (input, args) => vernamRun(input, args, false)
+            }
+        }
     },
     {
-        name: "Trithemius Cipher Encode",
+        name: "Chaocipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Trithemius cipher: the first letter is shifted by 0, the next by 1, then 2, and so on, wrapping at 26.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Initial shift","type":"number","value":0},{"name":"Evolution of the Shift","type":"option","value":["Ascending ↗ (0,1,2,3,…)","Descending ↘ (0,-1,-2,-3,…)"]}],
-        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), false)
+        description: "Direction selects Encode or Decode. Chaocipher decoder: the same alphabet shuffling runs on the ciphertext instead of the plaintext.",
+        args: [{"name":"Left alphabet (cipher)","type":"string","value":"CHAOBDEFGIJKLMNPQRSTUVWXYZ"},{"name":"Right alphabet (plain)","type":"string","value":"CIPHERABDFGJKLMNOQSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Chaocipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Left alphabet (cipher)","Right alphabet (plain)"],
+                defaults: ["CHAOBDEFGIJKLMNPQRSTUVWXYZ","CIPHERABDFGJKLMNOQSTUVWXYZ"],
+                run: (input, args) => chaocipher(input, args, true)
+            },
+            "Encode": {
+                args: ["Left alphabet (cipher)","Right alphabet (plain)"],
+                defaults: ["CHAOBDEFGIJKLMNPQRSTUVWXYZ","CIPHERABDFGJKLMNOQSTUVWXYZ"],
+                run: (input, args) => chaocipher(input, args, false)
+            }
+        }
     },
     {
-        name: "Trithemius Cipher Decode",
+        name: "Solitaire Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Trithemius decoder: shifts of 0, 1, 2 ... are subtracted instead of added.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Initial shift","type":"number","value":0},{"name":"Evolution of the Shift","type":"option","value":["Ascending ↗ (0,1,2,3,…)","Descending ↘ (0,-1,-2,-3,…)"]}],
-        run: (input, args) => trithemiusRun(input, args[0], args[1], cfOption(args[2], ["Ascending ↗ (0,1,2,3,…)", "Descending ↘ (0,-1,-2,-3,…)"], "Ascending ↗ (0,1,2,3,…)"), true)
+        description: "Direction selects Encode or Decode. Solitaire decoder: the same deck keystream is subtracted instead of added.",
+        args: [{"name":"Card codes","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Card codes are","type":"option","value":["the deck of cards in initial position (from 1 to 52 + A + B)","the generated keystream (sequence of cards as numbers from 1 to 52)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Solitaire Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Card codes","Alphabet","Card codes are"],
+                defaults: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B","ABCDEFGHIJKLMNOPQRSTUVWXYZ","the deck of cards in initial position (from 1 to 52 + A + B)"],
+                run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), true)
+            },
+            "Encode": {
+                args: ["Card codes","Alphabet","Card codes are"],
+                defaults: ["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B","ABCDEFGHIJKLMNOPQRSTUVWXYZ","the deck of cards in initial position (from 1 to 52 + A + B)"],
+                run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), false)
+            }
+        }
     },
     {
-        name: "Progressive Caesar Cipher Encode",
+        name: "Quagmire I Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Progressive Caesar: the shift grows by a fixed increment for every letter, starting from an initial shift.",
-        args: [{"name":"Increment (ratio N)","type":"number","value":1},{"name":"Initial shift","type":"number","value":3},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Start at 0","type":"option","value":["No","Yes"]},{"name":"Step","type":"option","value":["Each character (/c)","Each word (/w)","Every N characters (/n)"]},{"name":"Step length (N)","type":"number","value":1}],
-        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], false)
+        description: "Direction selects Encode or Decode. Inverse Quagmire I: each ciphertext letter is read in the standard alphabet, the key shift and anchor are removed, and the result is looked up in the mixed plaintext alphabet. Use the same keys and anchor as the encoder; non-letters pass through unchanged.",
+        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Quagmire I Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Plaintext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, true)
+            },
+            "Encode": {
+                args: ["Plaintext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, false)
+            }
+        }
     },
     {
-        name: "Progressive Caesar Cipher Decode",
+        name: "Quagmire II Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Progressive Caesar decoder: the growing shift is subtracted.",
-        args: [{"name":"Increment (ratio N)","type":"number","value":1},{"name":"Initial shift","type":"number","value":3},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Start at 0","type":"option","value":["No","Yes"]},{"name":"Step","type":"option","value":["Each character (/c)","Each word (/w)","Every N characters (/n)"]},{"name":"Step length (N)","type":"number","value":1}],
-        run: (input, args) => progressiveCaesarRun(input, args[2], args[0], cfOption(args[3], ["No", "Yes"], "No"), args[1], cfOption(args[4], ["Each character (/c)", "Each word (/w)", "Every N characters (/n)"], "Each character (/c)"), args[5], true)
+        description: "Direction selects Encode or Decode. Inverse Quagmire II: each ciphertext letter is located in the mixed alphabet, the key shift and anchor are removed, and the result is read from the standard plaintext alphabet. Use the same alphabet key and indicator key as the encoder.",
+        args: [{"name":"Ciphertext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Quagmire II Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Ciphertext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, true)
+            },
+            "Encode": {
+                args: ["Ciphertext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, false)
+            }
+        }
     },
     {
-        name: "Multiplicative Cipher Encode",
+        name: "Quagmire III Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Multiplicative cipher: each letter index is multiplied by the key modulo 26 (A = 0). Only keys coprime with 26 can be decoded.",
-        args: [{"name":"Key","type":"number","value":17},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => multiplicativeRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Inverse Quagmire III: the ciphertext letter, the key letter and the anchor are all located in the same mixed alphabet; the shift is removed and the plaintext is read from that alphabet. Use the same keyword, indicator key and anchor as the encoder.",
+        args: [{"name":"Alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Quagmire III Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, true)
+            },
+            "Encode": {
+                args: ["Alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, false)
+            }
+        }
     },
     {
-        name: "Multiplicative Cipher Decode",
+        name: "Quagmire IV Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Multiplicative decoder: multiplies each letter index by the modular inverse of the key.",
-        args: [{"name":"Key","type":"number","value":17},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => multiplicativeRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Inverse Quagmire IV: the ciphertext letter, the indicator key letter and the anchor are resolved against the two keyed alphabets, and the plaintext letter is read from the plaintext alphabet. Use the same four parameters as the encoder.",
+        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Ciphertext alphabet key","type":"string","value":"ALPHABET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Quagmire IV Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Plaintext alphabet key","Ciphertext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","ALPHABET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, true)
+            },
+            "Encode": {
+                args: ["Plaintext alphabet key","Ciphertext alphabet key","Indicator key","Anchor letter"],
+                defaults: ["SECRET","ALPHABET","CODE","A"],
+                run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, false)
+            }
+        }
     },
     {
-        name: "Vigenere Multiplicative Cipher Encode",
+        name: "Gromark Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Vigenere multiplicative: the message numbers are multiplied by the key numbers, cycling the key. Input and key are plain numbers separated by any non-digit character.",
-        args: [{"name":"Numeric key","type":"string","value":"11,5,25"},{"name":"Separator","type":"string","value":","}],
-        run: (input, args) => vigenereMultiplicativeRun(input, args, false)
+        description: "Direction selects Encode or Decode. Gromark decoder: the ciphertext letter's position in the mixed alphabet is found, the Fibonacci key digit is subtracted, and the result is read from the standard alphabet. Use the same keyword and primer as the encoder; non-letters pass through unchanged.",
+        args: [{"name":"Keyword","type":"string","value":"ALPHABET"},{"name":"Primer","type":"string","value":"54321"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Gromark Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword","Primer"],
+                defaults: ["ALPHABET","54321"],
+                run: (input, args) => gromarkRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Keyword","Primer"],
+                defaults: ["ALPHABET","54321"],
+                run: (input, args) => gromarkRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Vigenere Multiplicative Cipher Decode",
+        name: "Alberti Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Vigenere multiplicative decoder: each number is divided by the matching key number; every division must be exact.",
-        args: [{"name":"Numeric key","type":"string","value":"11,5,25"},{"name":"Separator","type":"string","value":","}],
-        run: (input, args) => vigenereMultiplicativeRun(input, args, true)
+        description: "Direction selects Encode or Decode. Inverse Alberti: the ciphertext is read on the inner disk and the aligned outer letter is written, with the same shift schedule moving backwards through the periods. Use the same disks, initial shift, increment and period as the encoder.",
+        args: [{"name":"Disk 1 (large ring)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Disk 2 (small ring)","type":"string","value":"abcdefghijklmnopqrstuvwxyz"},{"name":"Initial shift","type":"number","value":0},{"name":"Periodic increment","type":"number","value":1},{"name":"Period length","type":"number","value":4},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Alberti Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Disk 1 (large ring)","Disk 2 (small ring)","Initial shift","Periodic increment","Period length"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz",0,1,4],
+                run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), true)
+            },
+            "Encode": {
+                args: ["Disk 1 (large ring)","Disk 2 (small ring)","Initial shift","Periodic increment","Period length"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz",0,1,4],
+                run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), false)
+            }
+        }
     },
     {
-        name: "Vernam Cipher Encode",
+        name: "Bellaso Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Vernam cipher / one-time pad over letters: the key (at least as long as the message) is added letter by letter modulo 26. Reusing a key breaks the pad, so keep it random and single-use.",
-        args: [{"name":"One-time key","type":"string","value":"KEYWO"}],
-        run: (input, args) => vernamRun(input, args, false)
+        description: "Direction selects Encode or Decode. Inverse Bellaso: the substitution is reciprocal, so the same alphabets and per-word key mapping are applied again. Use the same generation key, cipher key, alphabet, alphabet count and shift as the encoder.",
+        args: [{"name":"Cipher key","type":"string","value":"GIOVAN"},{"name":"Alphabet used","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Number of alphabets","type":"number","value":5},{"name":"Shift between alphabets","type":"number","value":1},{"name":"Generation key","type":"string","value":"CHIAVEALFABETICA"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Bellaso Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Cipher key","Alphabet used","Number of alphabets","Shift between alphabets","Generation key"],
+                defaults: ["GIOVAN","ABCDEFGHIJKLMNOPQRSTUVWXYZ",5,1,"CHIAVEALFABETICA"],
+                run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
+            },
+            "Encode": {
+                args: ["Cipher key","Alphabet used","Number of alphabets","Shift between alphabets","Generation key"],
+                defaults: ["GIOVAN","ABCDEFGHIJKLMNOPQRSTUVWXYZ",5,1,"CHIAVEALFABETICA"],
+                run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
+            }
+        }
     },
     {
-        name: "Vernam Cipher Decode",
+        name: "Rozier Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Vernam decoder: the key is subtracted letter by letter modulo 26.",
-        args: [{"name":"One-time key","type":"string","value":"KEYWO"}],
-        run: (input, args) => vernamRun(input, args, true)
+        description: "Direction selects Encode or Decode. Inverse Rozier: the same derived key is subtracted instead of added. Use the same initial key and alphabet as the encoder; non-letters pass through unchanged.",
+        args: [{"name":"Initial key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Rozier Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Initial key","Alphabet"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => rozierRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Initial key","Alphabet"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => rozierRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Chaocipher Encode",
+        name: "Wolseley Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Chaocipher (John F. Byrne, 1918): two 26-letter alphabets that are re-shuffled after every letter — rotate the used letter to the front, then move position 2 (left alphabet) or 3 (right alphabet) to position 14.",
-        args: [{"name":"Left alphabet (cipher)","type":"string","value":"CHAOBDEFGIJKLMNPQRSTUVWXYZ"},{"name":"Right alphabet (plain)","type":"string","value":"CIPHERABDFGJKLMNOQSTUVWXYZ"}],
-        run: (input, args) => chaocipher(input, args, false)
+        description: "Direction selects Encode or Decode. Inverse Wolseley: the substitution is its own inverse, so the same key and removal option are applied again. A letter removed by the option (J, V or W) cannot be restored; unsupported letters pass through.",
+        args: [{"name":"Key (word)","type":"string","value":"SECRET"},{"name":"Remove","type":"option","value":["J (replaced by I)","V (replaced by U)","W (replaced by V)","No letter"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Wolseley Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key (word)","Remove"],
+                defaults: ["SECRET","J (replaced by I)"],
+                run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
+            },
+            "Encode": {
+                args: ["Key (word)","Remove"],
+                defaults: ["SECRET","J (replaced by I)"],
+                run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
+            }
+        }
     },
     {
-        name: "Chaocipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Chaocipher decoder: the same alphabet shuffling runs on the ciphertext instead of the plaintext.",
-        args: [{"name":"Left alphabet (cipher)","type":"string","value":"CHAOBDEFGIJKLMNPQRSTUVWXYZ"},{"name":"Right alphabet (plain)","type":"string","value":"CIPHERABDFGJKLMNOQSTUVWXYZ"}],
-        run: (input, args) => chaocipher(input, args, true)
-    },
-    {
-        name: "Solitaire Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "Solitaire cipher (Bruce Schneier's deck cipher, used by the novel Cryptonomicon): a keystream is generated from a 54-card deck by moving the jokers, a triple cut, a count cut and an output card. The deck is listed by card value 1-52 plus jokers A and B.",
-        args: [{"name":"Card codes","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Card codes are","type":"option","value":["the deck of cards in initial position (from 1 to 52 + A + B)","the generated keystream (sequence of cards as numbers from 1 to 52)"]}],
-        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), false)
-    },
-    {
-        name: "Solitaire Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Solitaire decoder: the same deck keystream is subtracted instead of added.",
-        args: [{"name":"Card codes","type":"string","value":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,A,B"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Card codes are","type":"option","value":["the deck of cards in initial position (from 1 to 52 + A + B)","the generated keystream (sequence of cards as numbers from 1 to 52)"]}],
-        run: (input, args) => solitaireRun(input, args[0], args[1], cfOption(args[2], ["the deck of cards in initial position (from 1 to 52 + A + B)", "the generated keystream (sequence of cards as numbers from 1 to 52)"], "the deck of cards in initial position (from 1 to 52 + A + B)"), true)
-    },
-    {
-        name: "Quagmire I Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Quagmire I (plan K1): the first keyword builds a mixed alphabet used to locate plaintext letters while the ciphertext alphabet stays standard. The indicator key repeats over the letters, each key letter is read in the standard alphabet, and the anchor letter fixes the reference column of the mixed alphabet (A by convention). Non-letters pass through and do not advance the key.",
-        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, false)
-    },
-    {
-        name: "Quagmire I Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Quagmire I: each ciphertext letter is read in the standard alphabet, the key shift and anchor are removed, and the result is looked up in the mixed plaintext alphabet. Use the same keys and anchor as the encoder; non-letters pass through unchanged.",
-        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 1, true)
-    },
-    {
-        name: "Quagmire II Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Quagmire II (plan K2): the plaintext alphabet stays standard while the first keyword builds the mixed ciphertext alphabet. The indicator key repeats over the letters, each key letter is located in the mixed alphabet, and the anchor letter fixes the reference column of the standard alphabet. Non-letters pass through and do not advance the key.",
-        args: [{"name":"Ciphertext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, false)
-    },
-    {
-        name: "Quagmire II Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Quagmire II: each ciphertext letter is located in the mixed alphabet, the key shift and anchor are removed, and the result is read from the standard plaintext alphabet. Use the same alphabet key and indicator key as the encoder.",
-        args: [{"name":"Ciphertext alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 2, true)
-    },
-    {
-        name: "Quagmire III Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Quagmire III (plan K3): one mixed alphabet, built from the keyword, is used on both sides. Both the plaintext letter and the indicator key letter are located in that alphabet, and the anchor letter fixes the reference column. Non-letters pass through and do not advance the key.",
-        args: [{"name":"Alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, false)
-    },
-    {
-        name: "Quagmire III Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Quagmire III: the ciphertext letter, the key letter and the anchor are all located in the same mixed alphabet; the shift is removed and the plaintext is read from that alphabet. Use the same keyword, indicator key and anchor as the encoder.",
-        args: [{"name":"Alphabet key","type":"string","value":"SECRET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], "", args[1], args[2], 3, true)
-    },
-    {
-        name: "Quagmire IV Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Quagmire IV (plan K4): two keyed alphabets, one for the plaintext and one for the ciphertext. The indicator key repeats; its letters are located in the ciphertext alphabet, the anchor letter is read in the plaintext alphabet, and each row is aligned on that anchor column. Non-letters pass through and do not advance the key.",
-        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Ciphertext alphabet key","type":"string","value":"ALPHABET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, false)
-    },
-    {
-        name: "Quagmire IV Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Quagmire IV: the ciphertext letter, the indicator key letter and the anchor are resolved against the two keyed alphabets, and the plaintext letter is read from the plaintext alphabet. Use the same four parameters as the encoder.",
-        args: [{"name":"Plaintext alphabet key","type":"string","value":"SECRET"},{"name":"Ciphertext alphabet key","type":"string","value":"ALPHABET"},{"name":"Indicator key","type":"string","value":"CODE"},{"name":"Anchor letter","type":"string","value":"A"}],
-        run: (input, args) => quagmireRun(input, args[0], args[1], args[2], args[3], 4, true)
-    },
-    {
-        name: "Gromark Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "Gromark (GRONsfeld + Mixed Alphabet + Running Key): the keyword builds a K2M mixed alphabet by writing it with the rest of A-Z in rows and reading the columns by keyword rank, while the primer extends into a Fibonacci mod-10 running key. Each letter's position plus its key digit is read from the mixed alphabet; non-letters pass through and do not consume the key.",
-        args: [{"name":"Keyword","type":"string","value":"ALPHABET"},{"name":"Primer","type":"string","value":"54321"}],
-        run: (input, args) => gromarkRun(input, args[0], args[1], false)
-    },
-    {
-        name: "Gromark Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Gromark decoder: the ciphertext letter's position in the mixed alphabet is found, the Fibonacci key digit is subtracted, and the result is read from the standard alphabet. Use the same keyword and primer as the encoder; non-letters pass through unchanged.",
-        args: [{"name":"Keyword","type":"string","value":"ALPHABET"},{"name":"Primer","type":"string","value":"54321"}],
-        run: (input, args) => gromarkRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Alberti Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Alberti disk: the plaintext is read on the outer (large) disk and the aligned inner (small) letter is written. The inner disk starts at the initial shift and advances by the periodic increment after every period's worth of letters. The two disk strings define the alphabets and their case; unsupported characters pass through.",
-        args: [{"name":"Disk 1 (large ring)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Disk 2 (small ring)","type":"string","value":"abcdefghijklmnopqrstuvwxyz"},{"name":"Initial shift","type":"number","value":0},{"name":"Periodic increment","type":"number","value":1},{"name":"Period length","type":"number","value":4}],
-        run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), false)
-    },
-    {
-        name: "Alberti Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Alberti: the ciphertext is read on the inner disk and the aligned outer letter is written, with the same shift schedule moving backwards through the periods. Use the same disks, initial shift, increment and period as the encoder.",
-        args: [{"name":"Disk 1 (large ring)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Disk 2 (small ring)","type":"string","value":"abcdefghijklmnopqrstuvwxyz"},{"name":"Initial shift","type":"number","value":0},{"name":"Periodic increment","type":"number","value":1},{"name":"Period length","type":"number","value":4}],
-        run: (input, args) => albertiRun(input, args[0], args[1], cfNumber(args[2], 0), cfNumber(args[4], 4), cfNumber(args[3], 1), true)
-    },
-    {
-        name: "Bellaso Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "dCode's Bellaso cipher: the generation key is split in two, each half is completed with the remaining alphabet letters, and the N alphabets rotate the second half by the chosen step. Every base-alphabet letter is assigned to one alphabet, and the cipher key selects one alphabet per word; each alphabet swaps letters half a turn apart, so the same operation decodes. Non-letters and word breaks are preserved.",
-        args: [{"name":"Cipher key","type":"string","value":"GIOVAN"},{"name":"Alphabet used","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Number of alphabets","type":"number","value":5},{"name":"Shift between alphabets","type":"number","value":1},{"name":"Generation key","type":"string","value":"CHIAVEALFABETICA"}],
-        run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
-    },
-    {
-        name: "Bellaso Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Bellaso: the substitution is reciprocal, so the same alphabets and per-word key mapping are applied again. Use the same generation key, cipher key, alphabet, alphabet count and shift as the encoder.",
-        args: [{"name":"Cipher key","type":"string","value":"GIOVAN"},{"name":"Alphabet used","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Number of alphabets","type":"number","value":5},{"name":"Shift between alphabets","type":"number","value":1},{"name":"Generation key","type":"string","value":"CHIAVEALFABETICA"}],
-        run: (input, args) => bellasoRun(input, args[0], args[1], cfNumber(args[2], 5), cfNumber(args[3], 1), args[4])
-    },
-    {
-        name: "Rozier Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "Rozier cipher: the key is first converted to a Vigenere key by replacing each letter with its difference from the next key letter modulo the alphabet, wrapping from the last letter to the first. The message is then Vigenere-encoded with that derived key; non-letters pass through and do not advance it.",
-        args: [{"name":"Initial key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => rozierRun(input, args[0], args[1], false)
-    },
-    {
-        name: "Rozier Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Rozier: the same derived key is subtracted instead of added. Use the same initial key and alphabet as the encoder; non-letters pass through unchanged.",
-        args: [{"name":"Initial key","type":"string","value":"KEY"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => rozierRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Wolseley Cipher Encode",
-        group: "dCode · Poly-alphabetic",
-        description: "Wolseley cipher: a keyed alphabet is built from the keyword over a 25-letter alphabet that omits J (V-removal, W-removal and the unusual 26-letter variant are also offered), then each letter is replaced by the one the same distance from the end, so the substitution is reciprocal. Unsupported letters pass through.",
-        args: [{"name":"Key (word)","type":"string","value":"SECRET"},{"name":"Remove","type":"option","value":["J (replaced by I)","V (replaced by U)","W (replaced by V)","No letter"]}],
-        run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
-    },
-    {
-        name: "Wolseley Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Wolseley: the substitution is its own inverse, so the same key and removal option are applied again. A letter removed by the option (J, V or W) cannot be restored; unsupported letters pass through.",
-        args: [{"name":"Key (word)","type":"string","value":"SECRET"},{"name":"Remove","type":"option","value":["J (replaced by I)","V (replaced by U)","W (replaced by V)","No letter"]}],
-        run: (input, args) => wolseleyRun(input, args[0], cfOption(args[1], ["J (replaced by I)", "V (replaced by U)", "W (replaced by V)", "No letter"], "J (replaced by I)"))
-    },
-    {
-        name: "Columnar Transposition Encode (padded)",
+        name: "Columnar Transposition (padded) (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Columnar transposition with filler padding: the message is written in rows under the keyword, the last row is padded with the filler character, and the columns are read out in alphabetical order of the keyword letters. The Mode dropdown can also write by columns or read by rows.",
-        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Mode","type":"option","value":["Write by rows, read by columns (by default)","Write by rows, read by rows","Write by columns, read by rows","Write by columns, read by columns"]}],
-        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, args[2] !== false, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
+        description: "Direction selects Encode or Decode. Inverse of the padded columnar transposition: the ciphertext is dealt back into the columns in keyword order and the grid is read in the writing direction. Use the same Mode as the encoder.",
+        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Mode","type":"option","value":["Write by rows, read by columns (by default)","Write by rows, read by rows","Write by columns, read by rows","Write by columns, read by columns"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Columnar Transposition (padded) (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Filler","Keep punctuation","Mode"],
+                defaults: ["COL","X",true,"Write by rows, read by columns (by default)"],
+                run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
+            },
+            "Encode": {
+                args: ["Key","Filler","Keep punctuation","Mode"],
+                defaults: ["COL","X",true,"Write by rows, read by columns (by default)"],
+                run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, args[2] !== false, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
+            }
+        }
     },
     {
-        name: "Columnar Transposition Decode (padded)",
+        name: "Columnar Transposition (irregular) (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Inverse of the padded columnar transposition: the ciphertext is dealt back into the columns in keyword order and the grid is read in the writing direction. Use the same Mode as the encoder.",
-        args: [{"name":"Key","type":"string","value":"COL"},{"name":"Filler","type":"string","value":"X"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Mode","type":"option","value":["Write by rows, read by columns (by default)","Write by rows, read by rows","Write by columns, read by rows","Write by columns, read by columns"]}],
-        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", cfChar(args[1], "X"), true, cfOption(args[3], ["Write by rows, read by columns (by default)", "Write by rows, read by rows", "Write by columns, read by rows", "Write by columns, read by columns"], "Write by rows, read by columns (by default)"))
+        description: "Direction selects Encode or Decode. Inverse of the unpadded columnar transposition.",
+        args: [{"name":"Key","type":"string","value":"CODE"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Columnar Transposition (irregular) (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Keep punctuation"],
+                defaults: ["CODE",true],
+                run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
+            },
+            "Encode": {
+                args: ["Key","Keep punctuation"],
+                defaults: ["CODE",true],
+                run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
+            }
+        }
     },
     {
-        name: "Columnar Transposition Encode (irregular)",
+        name: "AMSCO Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Columnar transposition without padding (dCode's \"Transposition Cipher\"): empty cells of the last row are skipped when the columns are read, so the ciphertext keeps the plaintext length.",
-        args: [{"name":"Key","type":"string","value":"CODE"},{"name":"Keep punctuation","type":"boolean","value":true}],
-        run: (input, args) => transColumnarEncode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
+        description: "Direction selects Encode or Decode. AMSCO decoder: the cell sizes are recomputed from the cut sequence and the letters are dealt back into the grid.",
+        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Cut sequence","type":"string","value":"1,2"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("AMSCO Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Cut sequence"],
+                defaults: ["KEY","1,2"],
+                run: (input, args) => amscoDecode(input, cfKeyLetters(args[0]).join("") || "A", cfCuts(args[1]))
+            },
+            "Encode": {
+                args: ["Key","Cut sequence"],
+                defaults: ["KEY","1,2"],
+                run: (input, args) => amscoEncode(input, cfKeyLetters(args[0]).join("") || "A", cfCuts(args[1]))
+            }
+        }
     },
     {
-        name: "Columnar Transposition Decode (irregular)",
+        name: "Redefence Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Inverse of the unpadded columnar transposition.",
-        args: [{"name":"Key","type":"string","value":"CODE"},{"name":"Keep punctuation","type":"boolean","value":true}],
-        run: (input, args) => transColumnarDecode(input, cfKeyLetters(args[0]).join("") || "A", "", false, args[1] !== false)
+        description: "Direction selects Encode or Decode. Redefence decoder: the rails are refilled in key order and the zig-zag is walked again.",
+        args: [{"name":"Key","type":"string","value":"ZIG"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Redefence Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Keep punctuation"],
+                defaults: ["ZIG",true],
+                run: (input, args) => redefenceDecode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
+            },
+            "Encode": {
+                args: ["Key","Keep punctuation"],
+                defaults: ["ZIG",true],
+                run: (input, args) => redefenceEncode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
+            }
+        }
     },
     {
-        name: "AMSCO Cipher Encode",
+        name: "Skip Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "AMSCO transposition: cells are filled row-wise with alternating group sizes (the cut sequence, normally 1,2), then the columns are read in keyword order. No padding is added.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Cut sequence","type":"string","value":"1,2"}],
-        run: (input, args) => amscoEncode(input, cfKeyLetters(args[0]).join("") || "A", cfCuts(args[1]))
+        description: "Direction selects Encode or Decode. Skip decoder: the same walk rebuilds the original order.",
+        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0},{"name":"Ignore punctuation","type":"boolean","value":false},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Skip Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Skip","Start index","Ignore punctuation"],
+                defaults: [3,0,false],
+                run: (input, args) => skipDecode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
+            },
+            "Encode": {
+                args: ["Skip","Start index","Ignore punctuation"],
+                defaults: [3,0,false],
+                run: (input, args) => skipEncode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
+            }
+        }
     },
     {
-        name: "AMSCO Cipher Decode",
+        name: "Scytale Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "AMSCO decoder: the cell sizes are recomputed from the cut sequence and the letters are dealt back into the grid.",
-        args: [{"name":"Key","type":"string","value":"KEY"},{"name":"Cut sequence","type":"string","value":"1,2"}],
-        run: (input, args) => amscoDecode(input, cfKeyLetters(args[0]).join("") || "A", cfCuts(args[1]))
+        description: "Direction selects Encode or Decode. Scytale decoder: the columns are refilled and read row-wise, then trailing filler is removed.",
+        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Size mode","type":"option","value":["Number of letters per turn of band","Number of turns of the band"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Scytale Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Letters per turn","Filler","Keep punctuation","Size mode"],
+                defaults: [3,"_",true,"Number of letters per turn of band"],
+                run: (input, args) => scytaleDecode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
+            },
+            "Encode": {
+                args: ["Letters per turn","Filler","Keep punctuation","Size mode"],
+                defaults: [3,"_",true,"Number of letters per turn of band"],
+                run: (input, args) => scytaleEncode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
+            }
+        }
     },
     {
-        name: "Redefence Cipher Encode",
+        name: "Spiral Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Redefence (keyed rail fence): the message is written in a zig-zag across as many rails as the key has letters, then the rails are read out in alphabetical order of the key letters.",
-        args: [{"name":"Key","type":"string","value":"ZIG"},{"name":"Keep punctuation","type":"boolean","value":true}],
-        run: (input, args) => redefenceEncode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
+        description: "Direction selects Encode or Decode. Spiral decoder: the ciphertext is written back in the read order and then collected along the chosen spiral, inward or outward. Use the same mode, read order and filler as the encoder.",
+        args: [{"name":"Spiral","type":"option","value":["Inward from top-left, clockwise","Inward from top-left, counterclockwise","Inward from top-right, clockwise","Inward from top-right, counterclockwise","Inward from bottom-right, clockwise","Inward from bottom-right, counterclockwise","Inward from bottom-left, clockwise","Inward from bottom-left, counterclockwise","Outward, start by right, clockwise","Outward, start by right, counterclockwise","Outward, start by bottom, counterclockwise","Outward, start by bottom, clockwise","Outward, start by left, counterclockwise","Outward, start by left, clockwise","Outward, start by up, counterclockwise","Outward, start by up, clockwise"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"},{"name":"Punctuation","type":"option","value":["spaces and punctuation","letters only"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Spiral Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Spiral","Read","Filler","Punctuation"],
+                defaults: ["Inward from top-left, clockwise","Columns","X","spaces and punctuation"],
+                run: (input, args) => spiralDecode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"))
+            },
+            "Encode": {
+                args: ["Spiral","Read","Filler","Punctuation"],
+                defaults: ["Inward from top-left, clockwise","Columns","X","spaces and punctuation"],
+                run: (input, args) => spiralEncode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"), cfOption(args[3], ["spaces and punctuation", "letters only"], "spaces and punctuation"))
+            }
+        }
     },
     {
-        name: "Redefence Cipher Decode",
+        name: "Turning Grille (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Redefence decoder: the rails are refilled in key order and the zig-zag is walked again.",
-        args: [{"name":"Key","type":"string","value":"ZIG"},{"name":"Keep punctuation","type":"boolean","value":true}],
-        run: (input, args) => redefenceDecode(input, cfKeyLetters(args[0]).join("") || "A", args[1])
+        description: "Direction selects Encode or Decode. Turning grille decoder: the grid is rebuilt from the ciphertext and the four grille orientations are read in order. End can stop after the fourth rotation or as soon as all ciphertext letters have been read.",
+        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"},{"name":"Charset","type":"option","value":["only letters and digits","all characters (but space)"]},{"name":"End","type":"option","value":["After 4 rotations","After all letters are done"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Turning Grille (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grille mask","Rotation","Filler","Charset","End"],
+                defaults: ["###.\n.#..\n....\n....","Clockwise","X","only letters and digits","After 4 rotations"],
+                run: (input, args) => grilleDecode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"), cfOption(args[4], ["After 4 rotations", "After all letters are done"], "After 4 rotations"))
+            },
+            "Encode": {
+                args: ["Grille mask","Rotation","Filler","Charset"],
+                defaults: ["###.\n.#..\n....\n....","Clockwise","X","only letters and digits"],
+                run: (input, args) => grilleEncode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"))
+            }
+        }
     },
     {
-        name: "Skip Cipher Encode",
+        name: "Cadenus Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Skip / jump cipher: starting at the given index, every n-th character is taken, wrapping around the text. With a skip value coprime with the length this is a complete permutation; otherwise the walk steps on to the next free slot.",
-        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0},{"name":"Ignore punctuation","type":"boolean","value":false}],
-        run: (input, args) => skipEncode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
+        description: "Direction selects Encode or Decode. Inverse Cadenus: the ciphertext is written into the keyword-ordered columns, returned to the original column order, rotated back down by the row index of each column's key letter, and read row-wise. Trailing filler is removed; use the same key, alphabet and filler as the encoder.",
+        args: [{"name":"Column permutation key","type":"string","value":"KEY"},{"name":"Alphabet indexing the rows","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVXYZ"},{"name":"Filler","type":"string","value":"X"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Cadenus Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Column permutation key","Alphabet indexing the rows","Filler"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVXYZ","X"],
+                run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), true)
+            },
+            "Encode": {
+                args: ["Column permutation key","Alphabet indexing the rows","Filler"],
+                defaults: ["KEY","ABCDEFGHIJKLMNOPQRSTUVXYZ","X"],
+                run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), false)
+            }
+        }
     },
     {
-        name: "Skip Cipher Decode",
+        name: "Phillips Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Skip decoder: the same walk rebuilds the original order.",
-        args: [{"name":"Skip","type":"number","value":3},{"name":"Start index","type":"number","value":0},{"name":"Ignore punctuation","type":"boolean","value":false}],
-        run: (input, args) => skipDecode(input, cfNumber(args[0], 3), cfNumber(args[1], 0), args[2] === true)
+        description: "Direction selects Encode or Decode. Inverse Phillips: the same eight grids and block cycle are used, but each letter shifts left and up by the chosen amounts. Use the same grid keyword, block size and shifts as the encoder; a letter the grid does not contain decodes to a question mark.",
+        args: [{"name":"Grid / keyword","type":"string","value":""},{"name":"Characters per block","type":"number","value":5},{"name":"Horizontal shift","type":"number","value":1},{"name":"Vertical shift","type":"number","value":1},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Phillips Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid / keyword","Characters per block","Horizontal shift","Vertical shift"],
+                defaults: ["",5,1,1],
+                run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), true)
+            },
+            "Encode": {
+                args: ["Grid / keyword","Characters per block","Horizontal shift","Vertical shift"],
+                defaults: ["",5,1,1],
+                run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), false)
+            }
+        }
     },
     {
-        name: "Scytale Cipher Encode",
-        group: "dCode · Transposition",
-        description: "Scytale: the message is wrapped around a rod with the given number of letters per turn and then read down the columns.",
-        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Size mode","type":"option","value":["Number of letters per turn of band","Number of turns of the band"]}],
-        run: (input, args) => scytaleEncode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
-    },
-    {
-        name: "Scytale Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Scytale decoder: the columns are refilled and read row-wise, then trailing filler is removed.",
-        args: [{"name":"Letters per turn","type":"number","value":3},{"name":"Filler","type":"string","value":"_"},{"name":"Keep punctuation","type":"boolean","value":true},{"name":"Size mode","type":"option","value":["Number of letters per turn of band","Number of turns of the band"]}],
-        run: (input, args) => scytaleDecode(input, cfNumber(args[0], 3), cfChar(args[1], "_"), cfOption(args[3], ["Number of letters per turn of band", "Number of turns of the band"], "Number of letters per turn of band"), args[2] !== false)
-    },
-    {
-        name: "Spiral Cipher Encode",
-        group: "dCode · Transposition",
-        description: "Spiral cipher: dCode's worked example writes the message along an inward clockwise spiral from the top left and reads the grid by columns. All eight inward modes and all eight outward modes (from the centre) are available, with a row-wise or column-wise read.",
-        args: [{"name":"Spiral","type":"option","value":["Inward from top-left, clockwise","Inward from top-left, counterclockwise","Inward from top-right, clockwise","Inward from top-right, counterclockwise","Inward from bottom-right, clockwise","Inward from bottom-right, counterclockwise","Inward from bottom-left, clockwise","Inward from bottom-left, counterclockwise","Outward, start by right, clockwise","Outward, start by right, counterclockwise","Outward, start by bottom, counterclockwise","Outward, start by bottom, clockwise","Outward, start by left, counterclockwise","Outward, start by left, clockwise","Outward, start by up, counterclockwise","Outward, start by up, clockwise"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"},{"name":"Punctuation","type":"option","value":["spaces and punctuation","letters only"]}],
-        run: (input, args) => spiralEncode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"), cfOption(args[3], ["spaces and punctuation", "letters only"], "spaces and punctuation"))
-    },
-    {
-        name: "Spiral Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Spiral decoder: the ciphertext is written back in the read order and then collected along the chosen spiral, inward or outward. Use the same mode, read order and filler as the encoder.",
-        args: [{"name":"Spiral","type":"option","value":["Inward from top-left, clockwise","Inward from top-left, counterclockwise","Inward from top-right, clockwise","Inward from top-right, counterclockwise","Inward from bottom-right, clockwise","Inward from bottom-right, counterclockwise","Inward from bottom-left, clockwise","Inward from bottom-left, counterclockwise","Outward, start by right, clockwise","Outward, start by right, counterclockwise","Outward, start by bottom, counterclockwise","Outward, start by bottom, clockwise","Outward, start by left, counterclockwise","Outward, start by left, clockwise","Outward, start by up, counterclockwise","Outward, start by up, clockwise"]},{"name":"Read","type":"option","value":["Columns","Rows"]},{"name":"Filler","type":"string","value":"X"},{"name":"Punctuation","type":"option","value":["spaces and punctuation","letters only"]}],
-        run: (input, args) => spiralDecode(input, cfOption(args[0], ["Inward from top-left, clockwise", "Inward from top-left, counterclockwise", "Inward from top-right, clockwise", "Inward from top-right, counterclockwise", "Inward from bottom-right, clockwise", "Inward from bottom-right, counterclockwise", "Inward from bottom-left, clockwise", "Inward from bottom-left, counterclockwise", "Outward, start by right, clockwise", "Outward, start by right, counterclockwise", "Outward, start by bottom, counterclockwise", "Outward, start by bottom, clockwise", "Outward, start by left, counterclockwise", "Outward, start by left, clockwise", "Outward, start by up, counterclockwise", "Outward, start by up, clockwise"], "Inward from top-left, clockwise"), cfOption(args[1], ["Columns", "Rows"], "Columns"), cfChar(args[2], "X"))
-    },
-    {
-        name: "Turning Grille Encode",
-        group: "dCode · Transposition",
-        description: "Turning grille (Fleissner grille): a square mask with holes is rotated a quarter turn four times and the message fills the visible cells in reading order; the grid is then read row-wise. The mask must expose every cell exactly once across the four rotations, which is verified before use. Write holes as # and closed cells as .",
-        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"},{"name":"Charset","type":"option","value":["only letters and digits","all characters (but space)"]}],
-        run: (input, args) => grilleEncode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"))
-    },
-    {
-        name: "Turning Grille Decode",
-        group: "dCode · Transposition",
-        description: "Turning grille decoder: the grid is rebuilt from the ciphertext and the four grille orientations are read in order. End can stop after the fourth rotation or as soon as all ciphertext letters have been read.",
-        args: [{"name":"Grille mask","type":"string","value":"###.\n.#..\n....\n...."},{"name":"Rotation","type":"option","value":["Clockwise","Counter-clockwise"]},{"name":"Filler","type":"string","value":"X"},{"name":"Charset","type":"option","value":["only letters and digits","all characters (but space)"]},{"name":"End","type":"option","value":["After 4 rotations","After all letters are done"]}],
-        run: (input, args) => grilleDecode(input, args[0], cfOption(args[1], ["Clockwise", "Counter-clockwise"], "Clockwise"), cfChar(args[2], "X"), cfOption(args[3], ["only letters and digits", "all characters (but space)"], "all characters (but space)"), cfOption(args[4], ["After 4 rotations", "After all letters are done"], "After 4 rotations"))
-    },
-    {
-        name: "Cadenus Cipher Encode",
-        group: "dCode · Transposition",
-        description: "dCode's Cadenus cipher: a columnar transposition over a grid whose rows are labelled by the chosen alphabet. The column keyword is deduplicated, each column is rotated so the row labelled by its own key letter comes first, the columns are then read in keyword order and every row is read across. Non-letters are dropped, text is upper-cased, and a short last block is padded with the filler.",
-        args: [{"name":"Column permutation key","type":"string","value":"KEY"},{"name":"Alphabet indexing the rows","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVXYZ"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), false)
-    },
-    {
-        name: "Cadenus Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Inverse Cadenus: the ciphertext is written into the keyword-ordered columns, returned to the original column order, rotated back down by the row index of each column's key letter, and read row-wise. Trailing filler is removed; use the same key, alphabet and filler as the encoder.",
-        args: [{"name":"Column permutation key","type":"string","value":"KEY"},{"name":"Alphabet indexing the rows","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVXYZ"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => cadenusRun(input, args[0], args[1], cfChar(args[2], "X"), true)
-    },
-    {
-        name: "Phillips Cipher Encode",
-        group: "dCode · Transposition",
-        description: "Phillips cipher: eight 5x5 grids are made from one keyword by rotating the row order, blocks of the chosen size cycle through the grids, and every letter moves the chosen number of cells right and down with wraparound. The 5x5 alphabet omits Z, non-letters are dropped and text is upper-cased.",
-        args: [{"name":"Grid / keyword","type":"string","value":""},{"name":"Characters per block","type":"number","value":5},{"name":"Horizontal shift","type":"number","value":1},{"name":"Vertical shift","type":"number","value":1}],
-        run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), false)
-    },
-    {
-        name: "Phillips Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Inverse Phillips: the same eight grids and block cycle are used, but each letter shifts left and up by the chosen amounts. Use the same grid keyword, block size and shifts as the encoder; a letter the grid does not contain decodes to a question mark.",
-        args: [{"name":"Grid / keyword","type":"string","value":""},{"name":"Characters per block","type":"number","value":5},{"name":"Horizontal shift","type":"number","value":1},{"name":"Vertical shift","type":"number","value":1}],
-        run: (input, args) => phillipsRun(input, args[0], cfNumber(args[1], 5), cfNumber(args[2], 1), cfNumber(args[3], 1), true)
-    },
-    {
-        name: "Playfair Cipher Encode",
+        name: "Playfair Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Playfair cipher on a 5x5 square built from the keyword (repeated letters and the merged letter removed). Digraphs are split, a repeated letter is separated with the filler, and each pair is encoded by shifting right, shifting down, or swapping columns. One letter of the alphabet has to be merged away.",
-        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler (null letter)","type":"string","value":"X"},{"name":"Shift if same row","type":"option","value":["Cell on the right →","Cell on the left ←","Cell below ↓","Cell above ↑"]},{"name":"Shift if same column","type":"option","value":["Cell below ↓","Cell above ↑","Cell on the left ←","Cell on the right →"]},{"name":"Order of letter elsewhere","type":"option","value":["Same row as letter 1 first","Same column as letter 1 first"]}],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), false)
+        description: "Direction selects Encode or Decode. Playfair decoder: the same square with the shifts reversed.",
+        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler (null letter)","type":"string","value":"X"},{"name":"Shift if same row","type":"option","value":["Cell on the right →","Cell on the left ←","Cell below ↓","Cell above ↑"]},{"name":"Shift if same column","type":"option","value":["Cell below ↓","Cell above ↑","Cell on the left ←","Cell on the right →"]},{"name":"Order of letter elsewhere","type":"option","value":["Same row as letter 1 first","Same column as letter 1 first"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Playfair Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword","Merge letters","Filler (null letter)","Shift if same row","Shift if same column","Order of letter elsewhere"],
+                defaults: ["PLAYFAIR EXAMPLE","J>I","X","Cell on the right →","Cell below ↓","Same row as letter 1 first"],
+                run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), true)
+            },
+            "Encode": {
+                args: ["Keyword","Merge letters","Filler (null letter)","Shift if same row","Shift if same column","Order of letter elsewhere"],
+                defaults: ["PLAYFAIR EXAMPLE","J>I","X","Cell on the right →","Cell below ↓","Same row as letter 1 first"],
+                run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), false)
+            }
+        }
     },
     {
-        name: "Playfair Cipher Decode",
+        name: "Two-Square Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Playfair decoder: the same square with the shifts reversed.",
-        args: [{"name":"Keyword","type":"string","value":"PLAYFAIR EXAMPLE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler (null letter)","type":"string","value":"X"},{"name":"Shift if same row","type":"option","value":["Cell on the right →","Cell on the left ←","Cell below ↓","Cell above ↑"]},{"name":"Shift if same column","type":"option","value":["Cell below ↓","Cell above ↑","Cell on the left ←","Cell on the right →"]},{"name":"Order of letter elsewhere","type":"option","value":["Same row as letter 1 first","Same column as letter 1 first"]}],
-        run: (input, args) => playfairRun(input, args[0], cfMergeArg(args[1]), cfChar(args[2], "X"), cfOption(args[3], ["Cell on the right →", "Cell on the left ←", "Cell below ↓", "Cell above ↑"], "Cell on the right →"), cfOption(args[4], ["Cell below ↓", "Cell above ↑", "Cell on the left ←", "Cell on the right →"], "Cell below ↓"), cfOption(args[5], ["Same row as letter 1 first", "Same column as letter 1 first"], "Same row as letter 1 first"), true)
+        description: "Direction selects Encode or Decode. Two-square decoder: each ciphertext letter is located in the square it came from and the plaintext pair is rebuilt.",
+        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Bigram order","type":"option","value":["Grid2-Grid1","Grid1-Grid2 (variant)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Two-Square Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword 1","Keyword 2","Orientation","Merge letters","Filler","Bigram order"],
+                defaults: ["KEY","WORD","Horizontal","J>I","X","Grid2-Grid1"],
+                run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), true)
+            },
+            "Encode": {
+                args: ["Keyword 1","Keyword 2","Orientation","Merge letters","Filler","Bigram order"],
+                defaults: ["KEY","WORD","Horizontal","J>I","X","Grid2-Grid1"],
+                run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), false)
+            }
+        }
     },
     {
-        name: "Two-Square Cipher Encode",
+        name: "Four-Square Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Two-square cipher: two 5x5 squares, the first plaintext letter is looked up in the first square and the second in the second square, and the ciphertext letters sit in the other's row (horizontal) or column (vertical). Pairs are padded with the filler.",
-        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Bigram order","type":"option","value":["Grid2-Grid1","Grid1-Grid2 (variant)"]}],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), false)
+        description: "Direction selects Encode or Decode. Four-square decoder: the ciphertext letters are located in the keyed squares and the plaintext pair is read from the two remaining squares.",
+        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Reverse letters in bigrams","type":"boolean","value":false},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Four-Square Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Top left keyword","Top right keyword","Bottom left keyword","Bottom right keyword","Merge letters","Filler","Reverse letters in bigrams"],
+                defaults: ["JOHN","GEORGE","PAUL","RINGO","J>I","X",false],
+                run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, true)
+            },
+            "Encode": {
+                args: ["Top left keyword","Top right keyword","Bottom left keyword","Bottom right keyword","Merge letters","Filler","Reverse letters in bigrams"],
+                defaults: ["JOHN","GEORGE","PAUL","RINGO","J>I","X",false],
+                run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, false)
+            }
+        }
     },
     {
-        name: "Two-Square Cipher Decode",
+        name: "Hill Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Two-square decoder: each ciphertext letter is located in the square it came from and the plaintext pair is rebuilt.",
-        args: [{"name":"Keyword 1","type":"string","value":"KEY"},{"name":"Keyword 2","type":"string","value":"WORD"},{"name":"Orientation","type":"option","value":["Horizontal","Vertical"]},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Bigram order","type":"option","value":["Grid2-Grid1","Grid1-Grid2 (variant)"]}],
-        run: (input, args) => twoSquareRun(input, args[0], args[1], cfOption(args[2], ["Horizontal", "Vertical"], "Horizontal"), cfMergeArg(args[3]), cfChar(args[4], "X"), cfOption(args[5], ["Grid2-Grid1", "Grid1-Grid2 (variant)"], "Grid2-Grid1"), true)
+        description: "Direction selects Encode or Decode. Hill decoder: multiplies by the inverse of the matrix modulo the alphabet length. The matrix must be invertible (its determinant coprime with the alphabet length).",
+        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"option","value":["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY","Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ","Custom alphanumeric alphabet"]},{"name":"Custom alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Hill Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Matrix","Size","Alphabet","Custom alphabet","Filler"],
+                defaults: ["2,3,5,7","2","Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","ABCDEFGHIJKLMNOPQRSTUVWXYZ","Z"],
+                run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), true)
+            },
+            "Encode": {
+                args: ["Matrix","Size","Alphabet","Custom alphabet","Filler"],
+                defaults: ["2,3,5,7","2","Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","ABCDEFGHIJKLMNOPQRSTUVWXYZ","Z"],
+                run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), false)
+            }
+        }
     },
     {
-        name: "Four-Square Cipher Encode",
+        name: "ADFGX Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Four-square cipher: four 5x5 squares. The plaintext pair is read from the top-left and bottom-right squares and the ciphertext is taken from the top-right and bottom-left ones, so letter frequencies are flattened. Leave a keyword empty for a plain alphabet square. The keywords map to the squares in reading order (top-left, top-right, bottom-left, bottom-right).",
-        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Reverse letters in bigrams","type":"boolean","value":false}],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, false)
+        description: "Direction selects Encode or Decode. ADFGX decoder: undoes the transposition and maps the coordinate pairs back through the square.",
+        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("ADFGX Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Transposition keyword","Square keyword","Merge letters"],
+                defaults: ["CODE","","J>I"],
+                run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, true)
+            },
+            "Encode": {
+                args: ["Transposition keyword","Square keyword","Merge letters"],
+                defaults: ["CODE","","J>I"],
+                run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, false)
+            }
+        }
     },
     {
-        name: "Four-Square Cipher Decode",
+        name: "ADFGVX Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Four-square decoder: the ciphertext letters are located in the keyed squares and the plaintext pair is read from the two remaining squares.",
-        args: [{"name":"Top left keyword","type":"string","value":"JOHN"},{"name":"Top right keyword","type":"string","value":"GEORGE"},{"name":"Bottom left keyword","type":"string","value":"PAUL"},{"name":"Bottom right keyword","type":"string","value":"RINGO"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Reverse letters in bigrams","type":"boolean","value":false}],
-        run: (input, args) => fourSquareRun(input, args[0], args[1], args[2], args[3], cfMergeArg(args[4]), cfChar(args[5], "X"), args[6] === true, true)
+        description: "Direction selects Encode or Decode. ADFGVX decoder: undoes the transposition and maps the coordinate pairs back through the 6x6 square.",
+        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},{"name":"Fill last row with X","type":"boolean","value":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("ADFGVX Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Transposition keyword","Square alphabet","Fill last row with X"],
+                defaults: ["CODE","ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",true],
+                run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, true)
+            },
+            "Encode": {
+                args: ["Transposition keyword","Square alphabet","Fill last row with X"],
+                defaults: ["CODE","ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",true],
+                run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, false)
+            }
+        }
     },
     {
-        name: "Hill Cipher Encode",
+        name: "Fractionated Morse (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Hill cipher: each block of letters is multiplied by a square matrix modulo the alphabet length. Give the matrix row by row, for example 2,3,5,7 for a 2x2 key.",
-        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"option","value":["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY","Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ","Custom alphanumeric alphabet"]},{"name":"Custom alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), false)
+        description: "Direction selects Encode or Decode. Fractionated Morse decoder: each letter is turned back into a trigram and the reconstructed Morse stream is read as text.",
+        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ."},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Fractionated Morse (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Letter separator","Word separator","Pad character","Alphabet (27 characters)"],
+                defaults: ["|","||",".","ABCDEFGHIJKLMNOPQRSTUVWXYZ."],
+                run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
+            },
+            "Encode": {
+                args: ["Letter separator","Word separator","Pad character","Alphabet (27 characters)"],
+                defaults: ["|","||",".","ABCDEFGHIJKLMNOPQRSTUVWXYZ."],
+                run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
+            }
+        }
     },
     {
-        name: "Hill Cipher Decode",
+        name: "Tap Code (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Hill decoder: multiplies by the inverse of the matrix modulo the alphabet length. The matrix must be invertible (its determinant coprime with the alphabet length).",
-        args: [{"name":"Matrix","type":"string","value":"2,3,5,7"},{"name":"Size","type":"option","value":["2","3"]},{"name":"Alphabet","type":"option","value":["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ","Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY","Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ","Custom alphanumeric alphabet"]},{"name":"Custom alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"Z"}],
-        run: (input, args) => hillRun(input, args[0], Number(cfOption(args[1], ["2", "3"], "2")), hillAlphabet(cfOption(args[2], ["Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Alphabet (26 let. A=1) ZABCDEFGHIJKLMNOPQRSTUVWXY", "Alphabet (27 char. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "Alphabet (27 char. A=1) _ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Custom alphanumeric alphabet"], "Alphabet (26 let. A=0) ABCDEFGHIJKLMNOPQRSTUVWXYZ"), args[3]), cfChar(args[4], "Z"), true)
+        description: "Direction selects Encode or Decode. Tap code decoder: runs of dots or pairs of digits are read as row and column through the same square.",
+        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row then Column (by default)","Column then Row"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Tap Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Square alphabet","Format","Separator","Order"],
+                defaults: ["ABCDEFGHIJLMNOPQRSTUVWXYZ","Dots"," ","Row then Column (by default)"],
+                run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), true)
+            },
+            "Encode": {
+                args: ["Square alphabet","Format","Separator","Order"],
+                defaults: ["ABCDEFGHIJLMNOPQRSTUVWXYZ","Dots"," ","Row then Column (by default)"],
+                run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), false)
+            }
+        }
     },
     {
-        name: "ADFGX Cipher Encode",
+        name: "Polybius Square (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "ADFGX (German WWI field cipher): each letter is replaced by its row and column labels from a 5x5 square, then the coordinate stream is transposed with a keyword. The 5x5 square merges one letter away, so give the keyword that builds it.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]}],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, false)
+        description: "Direction selects Encode or Decode. Polybius decoder: pairs of coordinates are read back through the square.",
+        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]},{"name":"Remove characters not in the grid","type":"boolean","value":true},{"name":"Order","type":"option","value":["Line, Column (usual)","Column, Line (unusual)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Polybius Square (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword","Merge letters","Separator","Coordinate base","Remove characters not in the grid","Order"],
+                defaults: ["","J>I",",","1",true,"Line, Column (usual)"],
+                run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), true)
+            },
+            "Encode": {
+                args: ["Keyword","Merge letters","Separator","Coordinate base","Remove characters not in the grid","Order"],
+                defaults: ["","J>I",",","1",true,"Line, Column (usual)"],
+                run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), false)
+            }
+        }
     },
     {
-        name: "ADFGX Cipher Decode",
+        name: "Digrafid Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "ADFGX decoder: undoes the transposition and maps the coordinate pairs back through the square.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]}],
-        run: (input, args) => adfgRun(input, args[0], cfMergeAlphabet(cfMergeArg(args[2])), "ADFGX", true, true)
+        description: "Direction selects Encode or Decode. Inverse Digrafid: the same self-inverse block transform is applied to the ciphertext, then the trailing padding is removed. Use the same two grids and filler as the encoder; unsupported characters become question marks.",
+        args: [{"name":"Grid 1","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Grid 2","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Filler","type":"string","value":"#"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Digrafid Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid 1","Grid 2","Filler"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ#","ABCDEFGHIJKLMNOPQRSTUVWXYZ#","#"],
+                run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), true)
+            },
+            "Encode": {
+                args: ["Grid 1","Grid 2","Filler"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ#","ABCDEFGHIJKLMNOPQRSTUVWXYZ#","#"],
+                run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), false)
+            }
+        }
     },
     {
-        name: "ADFGVX Cipher Encode",
-        group: "dCode · Polygrammic",
-        description: "ADFGVX: the same coordinate substitution over a 6x6 square holding A-Z and 0-9, with the six labels A, D, F, G, V, X, followed by a keyword transposition. dCode's default square is the alphabet followed by the digits.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},{"name":"Fill last row with X","type":"boolean","value":true}],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, false)
-    },
-    {
-        name: "ADFGVX Cipher Decode",
-        group: "dCode · Polygrammic",
-        description: "ADFGVX decoder: undoes the transposition and maps the coordinate pairs back through the 6x6 square.",
-        args: [{"name":"Transposition keyword","type":"string","value":"CODE"},{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"},{"name":"Fill last row with X","type":"boolean","value":true}],
-        run: (input, args) => adfgRun(input, args[0], String(args[1] || "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"), "ADFGVX", args[2] !== false, true)
-    },
-    {
-        name: "Fractionated Morse Encode",
-        group: "dCode · Polygrammic",
-        description: "Fractionated Morse: the message becomes Morse with | between letters and || between words, the symbol stream is cut into trigrams of dot, dash and separator, and each trigram indexes one letter of a 27-symbol table (A-Z plus the full separator trigram). A trailing partial trigram is padded with dots.",
-        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ."}],
-        run: (input, args) => fracMorseEncode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
-    },
-    {
-        name: "Fractionated Morse Decode",
-        group: "dCode · Polygrammic",
-        description: "Fractionated Morse decoder: each letter is turned back into a trigram and the reconstructed Morse stream is read as text.",
-        args: [{"name":"Letter separator","type":"string","value":"|"},{"name":"Word separator","type":"string","value":"||"},{"name":"Pad character","type":"string","value":"."},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ."}],
-        run: (input, args) => fracMorseDecode(input, args[0] || "|", args[1] || "||", cfChar(args[2], "."), args[3])
-    },
-    {
-        name: "Tap Code Encode",
-        group: "dCode · Polygrammic",
-        description: "Tap code (knock code): each letter is two counts, the row then the column in a 5x5 square, written either as digits or as runs of dots. The default square merges K away, as dCode's example does.",
-        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row then Column (by default)","Column then Row"]}],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), false)
-    },
-    {
-        name: "Tap Code Decode",
-        group: "dCode · Polygrammic",
-        description: "Tap code decoder: runs of dots or pairs of digits are read as row and column through the same square.",
-        args: [{"name":"Square alphabet","type":"string","value":"ABCDEFGHIJLMNOPQRSTUVWXYZ"},{"name":"Format","type":"option","value":["Dots","Digits"]},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row then Column (by default)","Column then Row"]}],
-        run: (input, args) => tapRun(input, args[0], cfOption(args[1], ["Dots", "Digits"], "Dots"), args[2] == null || args[2] === "" ? " " : String(args[2]), cfOption(args[3], ["Row then Column (by default)", "Column then Row"], "Row then Column (by default)"), true)
-    },
-    {
-        name: "Polybius Square Encode",
-        group: "dCode · Polygrammic",
-        description: "Polybius square: each letter becomes its row and column numbers in a 5x5 square (1-based by default, as dCode's example uses). The square can be scrambled with a keyword and one letter is merged away.",
-        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]},{"name":"Remove characters not in the grid","type":"boolean","value":true},{"name":"Order","type":"option","value":["Line, Column (usual)","Column, Line (unusual)"]}],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), false)
-    },
-    {
-        name: "Polybius Square Decode",
-        group: "dCode · Polygrammic",
-        description: "Polybius decoder: pairs of coordinates are read back through the square.",
-        args: [{"name":"Keyword","type":"string","value":""},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Separator","type":"string","value":","},{"name":"Coordinate base","type":"option","value":["1","0"]},{"name":"Remove characters not in the grid","type":"boolean","value":true},{"name":"Order","type":"option","value":["Line, Column (usual)","Column, Line (unusual)"]}],
-        run: (input, args) => polybiusRun(input, args[0], cfMergeArg(args[1]), args[2], cfOption(args[3], ["1", "0"], "1") === "0" ? 0 : 1, args[4] !== false, cfOption(args[5], ["Line, Column (usual)", "Column, Line (unusual)"], "Line, Column (usual)"), true)
-    },
-    {
-        name: "Digrafid Cipher Encode",
-        group: "dCode · Polygrammic",
-        description: "Digrafid cipher: two 27-character grids (3x9 and 9x3) over A-Z plus #, bridged by the 3x3 numeric grid. A six-letter block is cut into three bigrams; each gives a triplet (column of the first letter, bridge number, row of the second), the triplets are read by columns, and each new triplet is turned back into two letters. The transform is its own inverse; padding is stripped on decode.",
-        args: [{"name":"Grid 1","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Grid 2","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Filler","type":"string","value":"#"}],
-        run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), false)
-    },
-    {
-        name: "Digrafid Cipher Decode",
-        group: "dCode · Polygrammic",
-        description: "Inverse Digrafid: the same self-inverse block transform is applied to the ciphertext, then the trailing padding is removed. Use the same two grids and filler as the encoder; unsupported characters become question marks.",
-        args: [{"name":"Grid 1","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Grid 2","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ#"},{"name":"Filler","type":"string","value":"#"}],
-        run: (input, args) => digrafidRun(input, args[0], args[1], cfChar(args[2], "#"), true)
-    },
-    {
-        name: "Monome-Dinome Cipher Encode",
+        name: "Monome-Dinome Cipher (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Monome-Dinome cipher: an incomplete three-row Polybius-style grid. Top-row letters are monomes (their single column digit); the two lower rows are dinomes (row-label digit followed by the column digit). The row labels come from the top row's two blanks, or from the column digits missing from Columns. `_` in a grid line stands for a space.",
-        args: [{"name":"Grid","type":"string","value":"ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*"},{"name":"Columns","type":"string","value":"0123456789"}],
-        run: (input, args) => monomeDinomeRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Inverse Monome-Dinome: the digits are read in order; a digit that is not a row label is a top-row monome, while a row label consumes the next digit as its column. `_` in the grid decodes to a space and unknown coordinates become question marks.",
+        args: [{"name":"Grid","type":"string","value":"ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*"},{"name":"Columns","type":"string","value":"0123456789"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Monome-Dinome Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid","Columns"],
+                defaults: ["ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*","0123456789"],
+                run: (input, args) => monomeDinomeRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Grid","Columns"],
+                defaults: ["ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*","0123456789"],
+                run: (input, args) => monomeDinomeRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Monome-Dinome Cipher Decode",
-        group: "dCode · Substitution",
-        description: "Inverse Monome-Dinome: the digits are read in order; a digit that is not a row label is a top-row monome, while a row label consumes the next digit as its column. `_` in the grid decodes to a space and unknown coordinates become question marks.",
-        args: [{"name":"Grid","type":"string","value":"ABC-DEF-GH\nIJKLMNOPQR\nSTUVWXYZ_*"},{"name":"Columns","type":"string","value":"0123456789"}],
-        run: (input, args) => monomeDinomeRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Jefferson Wheel Cipher Encode",
+        name: "Jefferson Wheel Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Jefferson wheel cipher: each wheel is a 26-letter permutation, the message is aligned on the wheels and the letter on another line is read. Read line 1 means the line directly below, -1 the line above. The optional wheel order is either a comma-separated permutation of 1-based wheel numbers or a keyword with one letter per wheel. Non-letters pass through and do not advance the wheels.",
-        args: [{"name":"Wheels","type":"string","value":"ABCEIGDJFVUYMHTQKZOLRXSPWN\nACDEHFIJKTLMOUVYGZNPQXRWSB\nADKOMJUBGEPHSCZINXFYQRTVWL\nAEDCBIFGJHLKMRUOQVPTNWYXZS\nAFNQUKDOPITJBRHCYSLWEMZVXG\nAGPOCIXLURNDYZHWBJSQFKVMET\nAHXJEZBNIKPVROGSYDULCFMQTW\nAIHPJOBWKCVFZLQERYNSUMGTDX\nAJDSKQOIVTZEFHGYUNLPMBXWCR\nAKELBDFJGHONMTPRQSVZUXYWIC\nALTMSXVQPNOHUWDIZYCGKRFBEJ\nAMNFLHQGCUJTBYPZKXISRDVEWO\nANCJILDHBMKGXUZTSWQYVORPFE\nAODWPKJVIUQHZCTXBLEGNYRSMF\nAPBVHIYKSGUENTCXOWFQDRLJZM\nAQJNUBTGIMWZRVLXCSHDEOKFPY\nARMYOFTHEUSZJXDPCWGQIBKLNV\nASDMCNEQBOZPLGVJRKYTFUIWXH\nATOJYLFXNGWHVCMIRBSEKUPDZQ\nAUTRZXQLYIOVBPESNHJWMDGFCK\nAVNKHRGOXEYBFSJMUDQCLZWTIP\nAWVSFDLIEBHKNRJQZGMXPUCOTY\nAXKWREVDTUFOYHMLSIQNJCPGBZ\nAYJPXMVKBQWUGLOSTECHNZFRID\nAZDNBUHYFWJLVGRCQMPSOEXTKI"},{"name":"Wheel order","type":"string","value":""},{"name":"Read line","type":"number","value":1}],
-        run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), false)
+        description: "Direction selects Encode or Decode. Inverse Jefferson wheel: the ciphertext letter is located on each wheel and the letter on the opposite line is read. Use the same wheels, wheel order and read line as the encoder; non-letters pass through unchanged.",
+        args: [{"name":"Wheels","type":"string","value":"ABCEIGDJFVUYMHTQKZOLRXSPWN\nACDEHFIJKTLMOUVYGZNPQXRWSB\nADKOMJUBGEPHSCZINXFYQRTVWL\nAEDCBIFGJHLKMRUOQVPTNWYXZS\nAFNQUKDOPITJBRHCYSLWEMZVXG\nAGPOCIXLURNDYZHWBJSQFKVMET\nAHXJEZBNIKPVROGSYDULCFMQTW\nAIHPJOBWKCVFZLQERYNSUMGTDX\nAJDSKQOIVTZEFHGYUNLPMBXWCR\nAKELBDFJGHONMTPRQSVZUXYWIC\nALTMSXVQPNOHUWDIZYCGKRFBEJ\nAMNFLHQGCUJTBYPZKXISRDVEWO\nANCJILDHBMKGXUZTSWQYVORPFE\nAODWPKJVIUQHZCTXBLEGNYRSMF\nAPBVHIYKSGUENTCXOWFQDRLJZM\nAQJNUBTGIMWZRVLXCSHDEOKFPY\nARMYOFTHEUSZJXDPCWGQIBKLNV\nASDMCNEQBOZPLGVJRKYTFUIWXH\nATOJYLFXNGWHVCMIRBSEKUPDZQ\nAUTRZXQLYIOVBPESNHJWMDGFCK\nAVNKHRGOXEYBFSJMUDQCLZWTIP\nAWVSFDLIEBHKNRJQZGMXPUCOTY\nAXKWREVDTUFOYHMLSIQNJCPGBZ\nAYJPXMVKBQWUGLOSTECHNZFRID\nAZDNBUHYFWJLVGRCQMPSOEXTKI"},{"name":"Wheel order","type":"string","value":""},{"name":"Read line","type":"number","value":1},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Jefferson Wheel Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Wheels","Wheel order","Read line"],
+                defaults: ["ABCEIGDJFVUYMHTQKZOLRXSPWN\nACDEHFIJKTLMOUVYGZNPQXRWSB\nADKOMJUBGEPHSCZINXFYQRTVWL\nAEDCBIFGJHLKMRUOQVPTNWYXZS\nAFNQUKDOPITJBRHCYSLWEMZVXG\nAGPOCIXLURNDYZHWBJSQFKVMET\nAHXJEZBNIKPVROGSYDULCFMQTW\nAIHPJOBWKCVFZLQERYNSUMGTDX\nAJDSKQOIVTZEFHGYUNLPMBXWCR\nAKELBDFJGHONMTPRQSVZUXYWIC\nALTMSXVQPNOHUWDIZYCGKRFBEJ\nAMNFLHQGCUJTBYPZKXISRDVEWO\nANCJILDHBMKGXUZTSWQYVORPFE\nAODWPKJVIUQHZCTXBLEGNYRSMF\nAPBVHIYKSGUENTCXOWFQDRLJZM\nAQJNUBTGIMWZRVLXCSHDEOKFPY\nARMYOFTHEUSZJXDPCWGQIBKLNV\nASDMCNEQBOZPLGVJRKYTFUIWXH\nATOJYLFXNGWHVCMIRBSEKUPDZQ\nAUTRZXQLYIOVBPESNHJWMDGFCK\nAVNKHRGOXEYBFSJMUDQCLZWTIP\nAWVSFDLIEBHKNRJQZGMXPUCOTY\nAXKWREVDTUFOYHMLSIQNJCPGBZ\nAYJPXMVKBQWUGLOSTECHNZFRID\nAZDNBUHYFWJLVGRCQMPSOEXTKI","",1],
+                run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), true)
+            },
+            "Encode": {
+                args: ["Wheels","Wheel order","Read line"],
+                defaults: ["ABCEIGDJFVUYMHTQKZOLRXSPWN\nACDEHFIJKTLMOUVYGZNPQXRWSB\nADKOMJUBGEPHSCZINXFYQRTVWL\nAEDCBIFGJHLKMRUOQVPTNWYXZS\nAFNQUKDOPITJBRHCYSLWEMZVXG\nAGPOCIXLURNDYZHWBJSQFKVMET\nAHXJEZBNIKPVROGSYDULCFMQTW\nAIHPJOBWKCVFZLQERYNSUMGTDX\nAJDSKQOIVTZEFHGYUNLPMBXWCR\nAKELBDFJGHONMTPRQSVZUXYWIC\nALTMSXVQPNOHUWDIZYCGKRFBEJ\nAMNFLHQGCUJTBYPZKXISRDVEWO\nANCJILDHBMKGXUZTSWQYVORPFE\nAODWPKJVIUQHZCTXBLEGNYRSMF\nAPBVHIYKSGUENTCXOWFQDRLJZM\nAQJNUBTGIMWZRVLXCSHDEOKFPY\nARMYOFTHEUSZJXDPCWGQIBKLNV\nASDMCNEQBOZPLGVJRKYTFUIWXH\nATOJYLFXNGWHVCMIRBSEKUPDZQ\nAUTRZXQLYIOVBPESNHJWMDGFCK\nAVNKHRGOXEYBFSJMUDQCLZWTIP\nAWVSFDLIEBHKNRJQZGMXPUCOTY\nAXKWREVDTUFOYHMLSIQNJCPGBZ\nAYJPXMVKBQWUGLOSTECHNZFRID\nAZDNBUHYFWJLVGRCQMPSOEXTKI","",1],
+                run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), false)
+            }
+        }
     },
     {
-        name: "Jefferson Wheel Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Inverse Jefferson wheel: the ciphertext letter is located on each wheel and the letter on the opposite line is read. Use the same wheels, wheel order and read line as the encoder; non-letters pass through unchanged.",
-        args: [{"name":"Wheels","type":"string","value":"ABCEIGDJFVUYMHTQKZOLRXSPWN\nACDEHFIJKTLMOUVYGZNPQXRWSB\nADKOMJUBGEPHSCZINXFYQRTVWL\nAEDCBIFGJHLKMRUOQVPTNWYXZS\nAFNQUKDOPITJBRHCYSLWEMZVXG\nAGPOCIXLURNDYZHWBJSQFKVMET\nAHXJEZBNIKPVROGSYDULCFMQTW\nAIHPJOBWKCVFZLQERYNSUMGTDX\nAJDSKQOIVTZEFHGYUNLPMBXWCR\nAKELBDFJGHONMTPRQSVZUXYWIC\nALTMSXVQPNOHUWDIZYCGKRFBEJ\nAMNFLHQGCUJTBYPZKXISRDVEWO\nANCJILDHBMKGXUZTSWQYVORPFE\nAODWPKJVIUQHZCTXBLEGNYRSMF\nAPBVHIYKSGUENTCXOWFQDRLJZM\nAQJNUBTGIMWZRVLXCSHDEOKFPY\nARMYOFTHEUSZJXDPCWGQIBKLNV\nASDMCNEQBOZPLGVJRKYTFUIWXH\nATOJYLFXNGWHVCMIRBSEKUPDZQ\nAUTRZXQLYIOVBPESNHJWMDGFCK\nAVNKHRGOXEYBFSJMUDQCLZWTIP\nAWVSFDLIEBHKNRJQZGMXPUCOTY\nAXKWREVDTUFOYHMLSIQNJCPGBZ\nAYJPXMVKBQWUGLOSTECHNZFRID\nAZDNBUHYFWJLVGRCQMPSOEXTKI"},{"name":"Wheel order","type":"string","value":""},{"name":"Read line","type":"number","value":1}],
-        run: (input, args) => jeffersonRun(input, args[0], args[1], cfNumber(args[2], 1), true)
-    },
-    {
-        name: "Mexican Army Wheel Encode",
+        name: "Mexican Army Wheel (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Mexican Army cipher wheel: four numeric disks of 26 slots (the fourth holds 79-99, 00 and four blanks). Positions are the four numbers under A, or letters over each disk's base number; the chosen disk gives one two-digit code per letter. Non-letters are dropped.",
-        args: [{"name":"Disk positions","type":"string","value":"01,27,53,79"},{"name":"Encoding disk","type":"option","value":["1","2","3","4"]}],
-        run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, false)
+        description: "Direction selects Encode or Decode. Inverse Mexican Army wheel: the digits are split into pairs, each pair is matched to the disk that owns it, and the letter is read back from the disk position. Unknown pairs become question marks; use the same four disk positions as the encoder.",
+        args: [{"name":"Disk positions","type":"string","value":"01,27,53,79"},{"name":"Encoding disk","type":"option","value":["1","2","3","4"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Mexican Army Wheel (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Disk positions","Encoding disk"],
+                defaults: ["01,27,53,79","1"],
+                run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, true)
+            },
+            "Encode": {
+                args: ["Disk positions","Encoding disk"],
+                defaults: ["01,27,53,79","1"],
+                run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, false)
+            }
+        }
     },
     {
-        name: "Mexican Army Wheel Decode",
+        name: "Ragbaby Cipher (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Inverse Mexican Army wheel: the digits are split into pairs, each pair is matched to the disk that owns it, and the letter is read back from the disk position. Unknown pairs become question marks; use the same four disk positions as the encoder.",
-        args: [{"name":"Disk positions","type":"string","value":"01,27,53,79"},{"name":"Encoding disk","type":"option","value":["1","2","3","4"]}],
-        run: (input, args) => mexicanRun(input, args[0], Number(cfOption(args[1], ["1", "2", "3", "4"], "1")) - 1, true)
+        description: "Direction selects Encode or Decode. Ragbaby decoder: the word offset, word number and letter position are subtracted from each letter instead of added. Use the same keyword or keyed alphabet, offsets and alphabet size as the encoder.",
+        args: [{"name":"Keyword","type":"string","value":"SECRET"},{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Word offset","type":"number","value":1},{"name":"Letter offset","type":"number","value":1},{"name":"Mode","type":"option","value":["Alphabet generated from a keyword","Use directly this alphabet"]},{"name":"Alphabet size","type":"option","value":["26 letters (A-Z)","24 letters (Original, without J and X)","36 alphanumeric characters (A-Z0-9)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Ragbaby Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword","Keyed alphabet","Word offset","Letter offset","Mode","Alphabet size"],
+                defaults: ["SECRET","ABCDEFGHIJKLMNOPQRSTUVWXYZ",1,1,"Alphabet generated from a keyword","26 letters (A-Z)"],
+                run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), true)
+            },
+            "Encode": {
+                args: ["Keyword","Keyed alphabet","Word offset","Letter offset","Mode","Alphabet size"],
+                defaults: ["SECRET","ABCDEFGHIJKLMNOPQRSTUVWXYZ",1,1,"Alphabet generated from a keyword","26 letters (A-Z)"],
+                run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), false)
+            }
+        }
     },
     {
-        name: "Ragbaby Cipher Encode",
+        name: "Grandpre Cipher (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Ragbaby cipher: every word adds the word offset to the shift and every letter position adds the letter offset, so the same letter encodes differently in every word. The alphabet can be generated from the keyword (26 letters, the original 24 without J and X, or 36 alphanumeric) or used directly; characters outside it are dropped.",
-        args: [{"name":"Keyword","type":"string","value":"SECRET"},{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Word offset","type":"number","value":1},{"name":"Letter offset","type":"number","value":1},{"name":"Mode","type":"option","value":["Alphabet generated from a keyword","Use directly this alphabet"]},{"name":"Alphabet size","type":"option","value":["26 letters (A-Z)","24 letters (Original, without J and X)","36 alphanumeric characters (A-Z0-9)"]}],
-        run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), false)
+        description: "Direction selects Encode or Decode. Grandpre decoder: each pair of labels is looked up in the grid (row label first, then column label). Decoding is exact, so this is the direction dCode's worked example pins down.",
+        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row-Column (by default)","Column-Row (rare)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Grandpre Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid","Separator","Order"],
+                defaults: ["VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"," ","Row-Column (by default)"],
+                run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), true)
+            },
+            "Encode": {
+                args: ["Grid","Separator","Order"],
+                defaults: ["VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"," ","Row-Column (by default)"],
+                run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), false)
+            }
+        }
     },
     {
-        name: "Ragbaby Cipher Decode",
+        name: "Collon Cipher (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Ragbaby decoder: the word offset, word number and letter position are subtracted from each letter instead of added. Use the same keyword or keyed alphabet, offsets and alphabet size as the encoder.",
-        args: [{"name":"Keyword","type":"string","value":"SECRET"},{"name":"Keyed alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Word offset","type":"number","value":1},{"name":"Letter offset","type":"number","value":1},{"name":"Mode","type":"option","value":["Alphabet generated from a keyword","Use directly this alphabet"]},{"name":"Alphabet size","type":"option","value":["26 letters (A-Z)","24 letters (Original, without J and X)","36 alphanumeric characters (A-Z0-9)"]}],
-        run: (input, args) => ragbabyRun(input, args[0], args[1], args[2], args[3], cfOption(args[4], ["Alphabet generated from a keyword", "Use directly this alphabet"], "Alphabet generated from a keyword"), cfOption(args[5], ["26 letters (A-Z)", "24 letters (Original, without J and X)", "36 alphanumeric characters (A-Z0-9)"], "26 letters (A-Z)"), true)
+        description: "Direction selects Encode or Decode. Collon decoder: every block of 2N ciphertext letters is halved, the first half gives the rows and the second half the columns of the grid.",
+        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2},{"name":"Coordinates in the grid","type":"option","value":["← First letter of the row - ↓ Last letter of column","→ Last letter of the row - ↓ Last letter of the column","← First letter of the row - ↑ First letter of column","→ Last letter of the row - ↑ First letter of column","↓ Last letter of the column - → Last letter of the row","↓ Last letter of column - ← First letter of the row","↑ First letter of column - → Last letter of the row","↑ First letter of column - ← First letter of the row"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Collon Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid","Block size","Coordinates in the grid"],
+                defaults: ["ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ",2,"← First letter of the row - ↓ Last letter of column"],
+                run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), true)
+            },
+            "Encode": {
+                args: ["Grid","Block size","Coordinates in the grid"],
+                defaults: ["ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ",2,"← First letter of the row - ↓ Last letter of column"],
+                run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), false)
+            }
+        }
     },
     {
-        name: "Grandpre Cipher Encode",
+        name: "Bazeries Cipher (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Grandpre cipher: every letter is replaced by the two labels of its cell in a 10x10 grid (rows and columns labelled 1-9 then 0). A letter can appear in several cells, so this recreation always takes the first one, while dCode picks among the duplicates.",
-        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row-Column (by default)","Column-Row (rare)"]}],
-        run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), false)
+        description: "Direction selects Encode or Decode. Bazeries decoder: the substitution is read back from the second square into the first, then each group is reversed again using the same group sizes.",
+        args: [{"name":"N (group sizes)","type":"string","value":"23"},{"name":"Grid 1 alphabet","type":"string","value":"ABCDEFGHIKLMNOPQRSTUVWXYZ"},{"name":"Grid 2 keyword","type":"string","value":"TWENTYTHREE"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Bazeries Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["N (group sizes)","Grid 1 alphabet","Grid 2 keyword"],
+                defaults: ["23","ABCDEFGHIKLMNOPQRSTUVWXYZ","TWENTYTHREE"],
+                run: (input, args) => bazeriesRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["N (group sizes)","Grid 1 alphabet","Grid 2 keyword"],
+                defaults: ["23","ABCDEFGHIKLMNOPQRSTUVWXYZ","TWENTYTHREE"],
+                run: (input, args) => bazeriesRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Grandpre Cipher Decode",
+        name: "Homophonic Substitution (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Grandpre decoder: each pair of labels is looked up in the grid (row label first, then column label). Decoding is exact, so this is the direction dCode's worked example pins down.",
-        args: [{"name":"Grid","type":"string","value":"VOLUPTUEUX\nINQUIETUDE\nMAJESTUEUX\nOBLIGEANCE\nUNIFORMITE\nTWICKENHAM\nINGOLSTADT\nEINSIEDELN\nRYMKIEWICZ\nSHREWSBURY"},{"name":"Separator","type":"string","value":" "},{"name":"Order","type":"option","value":["Row-Column (by default)","Column-Row (rare)"]}],
-        run: (input, args) => grandpreRun(input, args[0], args[1], cfOption(args[2], ["Row-Column (by default)", "Column-Row (rare)"], "Row-Column (by default)"), true)
+        description: "Direction selects Encode or Decode. Homophonic decoder: every number of the ciphertext is looked up in the correspondence table, which is exact because each number belongs to a single letter. The encoder's Order choice does not affect decoding.",
+        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","},{"name":"Keep case and special characters","type":"boolean","value":false},{"name":"Order","type":"option","value":["Take a random item","Keep order (1st then 2nd, etc.)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Homophonic Substitution (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Correspondence table","Separator","Keep case and special characters"],
+                defaults: ["A(45,96,17), B(37,60), C(05,88)",",",false],
+                run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", true)
+            },
+            "Encode": {
+                args: ["Correspondence table","Separator","Keep case and special characters","Order"],
+                defaults: ["A(45,96,17), B(37,60), C(05,88)",",",false,"Take a random item"],
+                run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", false, cfOption(args[3], ["Take a random item", "Keep order (1st then 2nd, etc.)"], "Keep order (1st then 2nd, etc.)"))
+            }
+        }
     },
     {
-        name: "Collon Cipher Encode",
-        group: "dCode · Substitution",
-        description: "Collon cipher: the text is cut into blocks of N letters and each block is written as the first letter of every row it uses, followed by the last letter of every column it uses.",
-        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2},{"name":"Coordinates in the grid","type":"option","value":["← First letter of the row - ↓ Last letter of column","→ Last letter of the row - ↓ Last letter of the column","← First letter of the row - ↑ First letter of column","→ Last letter of the row - ↑ First letter of column","↓ Last letter of the column - → Last letter of the row","↓ Last letter of column - ← First letter of the row","↑ First letter of column - → Last letter of the row","↑ First letter of column - ← First letter of the row"]}],
-        run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), false)
-    },
-    {
-        name: "Collon Cipher Decode",
-        group: "dCode · Substitution",
-        description: "Collon decoder: every block of 2N ciphertext letters is halved, the first half gives the rows and the second half the columns of the grid.",
-        args: [{"name":"Grid","type":"string","value":"ABCDE\nFGHIK\nLMNOP\nQRSTU\nVWXYZ"},{"name":"Block size","type":"number","value":2},{"name":"Coordinates in the grid","type":"option","value":["← First letter of the row - ↓ Last letter of column","→ Last letter of the row - ↓ Last letter of the column","← First letter of the row - ↑ First letter of column","→ Last letter of the row - ↑ First letter of column","↓ Last letter of the column - → Last letter of the row","↓ Last letter of column - ← First letter of the row","↑ First letter of column - → Last letter of the row","↑ First letter of column - ← First letter of the row"]}],
-        run: (input, args) => collonRun(input, args[0], args[1], cfOption(args[2], ["← First letter of the row - ↓ Last letter of column", "→ Last letter of the row - ↓ Last letter of the column", "← First letter of the row - ↑ First letter of column", "→ Last letter of the row - ↑ First letter of column", "↓ Last letter of the column - → Last letter of the row", "↓ Last letter of column - ← First letter of the row", "↑ First letter of column - → Last letter of the row", "↑ First letter of column - ← First letter of the row"], "← First letter of the row - ↓ Last letter of column"), true)
-    },
-    {
-        name: "Bazeries Cipher Encode",
-        group: "dCode · Substitution",
-        description: "Bazeries cipher: the message is cut into groups whose sizes cycle through the digits of N, each group is reversed, and every letter is then replaced by the letter at the same position of a second, keyword-built square.",
-        args: [{"name":"N (group sizes)","type":"string","value":"23"},{"name":"Grid 1 alphabet","type":"string","value":"ABCDEFGHIKLMNOPQRSTUVWXYZ"},{"name":"Grid 2 keyword","type":"string","value":"TWENTYTHREE"}],
-        run: (input, args) => bazeriesRun(input, args[0], args[1], args[2], false)
-    },
-    {
-        name: "Bazeries Cipher Decode",
-        group: "dCode · Substitution",
-        description: "Bazeries decoder: the substitution is read back from the second square into the first, then each group is reversed again using the same group sizes.",
-        args: [{"name":"N (group sizes)","type":"string","value":"23"},{"name":"Grid 1 alphabet","type":"string","value":"ABCDEFGHIKLMNOPQRSTUVWXYZ"},{"name":"Grid 2 keyword","type":"string","value":"TWENTYTHREE"}],
-        run: (input, args) => bazeriesRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Homophonic Substitution Encode",
-        group: "dCode · Substitution",
-        description: "Homophonic substitution: every letter of a correspondence table can have several numbers and the encoder picks one, which flattens the frequencies. Order chooses between dCode's random pick and the reproducible first number of each list.",
-        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","},{"name":"Keep case and special characters","type":"boolean","value":false},{"name":"Order","type":"option","value":["Take a random item","Keep order (1st then 2nd, etc.)"]}],
-        run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", false, cfOption(args[3], ["Take a random item", "Keep order (1st then 2nd, etc.)"], "Keep order (1st then 2nd, etc.)"))
-    },
-    {
-        name: "Homophonic Substitution Decode",
-        group: "dCode · Substitution",
-        description: "Homophonic decoder: every number of the ciphertext is looked up in the correspondence table, which is exact because each number belongs to a single letter. The encoder's Order choice does not affect decoding.",
-        args: [{"name":"Correspondence table","type":"string","value":"A(45,96,17), B(37,60), C(05,88)"},{"name":"Separator","type":"string","value":","},{"name":"Keep case and special characters","type":"boolean","value":false}],
-        run: (input, args) => homoRun(input, args[0], args[1], args[2] === true ? "Yes" : "No", true)
-    },
-    {
-        name: "Triliteral Cipher Encode",
+        name: "Triliteral Cipher (Encode/Decode)",
         group: "dCode · Fractionation",
-        description: "Triliteral cipher: every symbol of the alphabet is written as three symbols, counting in base 3. Pick one of dCode's six alphabets — Base 3 with the space at CCC or AAA, Frederici, Cardan, Vigenere or Wilkins — or Custom to use the Alphabet box; Characters used writes the triplets as A,B,C, 1,2,3 or 0,1,2. The named tables have no space, so characters outside their letters are skipped. dCode's example DCODE is ABA AAC BBC ABA ABB with Base 3 (space=CCC).",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]}],
-        run: (input, args) => triliteralRun(input, args[0], args[1], false, args[2], args[3])
+        description: "Direction selects Encode or Decode. Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs and dictionary words, which is what separates the named alphabets whose output has no spaces. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Automatic detection","Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]},{"name":"Test characters permutation","type":"boolean","value":false},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Triliteral Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet","Separator","Alphabet/Variant","Characters used","Test characters permutation"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ "," ","Automatic detection","A,B,C (default)",false],
+                run: (input, args) => triliteralRun(input, args[0], args[1], true, args[2], args[3], args[4])
+            },
+            "Encode": {
+                args: ["Alphabet","Separator","Alphabet/Variant","Characters used"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ "," ","Custom (Alphabet below)","A,B,C (default)"],
+                run: (input, args) => triliteralRun(input, args[0], args[1], false, args[2], args[3])
+            }
+        }
     },
     {
-        name: "Triliteral Cipher Decode",
-        group: "dCode · Fractionation",
-        description: "Triliteral decoder: every group of three symbols is read in base 3 and looked up in the chosen alphabet. Automatic detection tries all six dCode alphabets; Test characters permutation also tries the six symbol orders (ABC, ACB, BAC, …) and returns the reading with the best English letter pairs and dictionary words, which is what separates the named alphabets whose output has no spaces. With a named alphabet, a trigram that its table repeats (I/J, U/V or V/W) decodes to the first letter printed on dCode's page.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ "},{"name":"Separator","type":"string","value":" "},{"name":"Alphabet/Variant","type":"option","value":["Automatic detection","Custom (Alphabet below)","Base 3 (space=CCC)","Base 3 (space=AAA)","Frederici","Cardan","Vigenere","Wilkins"]},{"name":"Characters used","type":"option","value":["A,B,C (default)","1,2,3","0,1,2"]},{"name":"Test characters permutation","type":"boolean","value":false}],
-        run: (input, args) => triliteralRun(input, args[0], args[1], true, args[2], args[3], args[4])
-    },
-    {
-        name: "Slidefair Cipher Encode",
+        name: "Slidefair Cipher (Encode/Decode)",
         group: "dCode · Poly-alphabetic",
-        description: "Slidefair cipher: the message is taken in pairs and one key letter is used per pair. The second letter of the pair, shifted back by the key, becomes the first ciphertext letter, and the first letter shifted on by the key becomes the second.",
-        args: [{"name":"Key","type":"string","value":"ABC"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => slidefairRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Slidefair decoder: the two shifts are swapped, so the second ciphertext letter shifted back gives the first plaintext letter and the first ciphertext letter shifted on gives the second.",
+        args: [{"name":"Key","type":"string","value":"ABC"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"X"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Slidefair Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabet","Filler"],
+                defaults: ["ABC","ABCDEFGHIJKLMNOPQRSTUVWXYZ","X"],
+                run: (input, args) => slidefairRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Key","Alphabet","Filler"],
+                defaults: ["ABC","ABCDEFGHIJKLMNOPQRSTUVWXYZ","X"],
+                run: (input, args) => slidefairRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Slidefair Cipher Decode",
-        group: "dCode · Poly-alphabetic",
-        description: "Slidefair decoder: the two shifts are swapped, so the second ciphertext letter shifted back gives the first plaintext letter and the first ciphertext letter shifted on gives the second.",
-        args: [{"name":"Key","type":"string","value":"ABC"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Filler","type":"string","value":"X"}],
-        run: (input, args) => slidefairRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Swagman Cipher Encode",
+        name: "Swagman Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Swagman cipher: the text is padded and written down the columns of the grid, then every row is read in the order of the key numbers of that row (the key rows repeat when the message is taller than the key).",
-        args: [{"name":"Key grid","type":"string","value":"1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1"},{"name":"Null letter","type":"string","value":"X"}],
-        run: (input, args) => swagmanRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Swagman decoder: every ciphertext row is scattered back into the columns named by the key numbers and the plaintext is then read down the columns.",
+        args: [{"name":"Key grid","type":"string","value":"1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1"},{"name":"Null letter","type":"string","value":"X"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Swagman Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key grid","Null letter"],
+                defaults: ["1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1","X"],
+                run: (input, args) => swagmanRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Key grid","Null letter"],
+                defaults: ["1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1","X"],
+                run: (input, args) => swagmanRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Swagman Cipher Decode",
+        name: "Ubchi Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Swagman decoder: every ciphertext row is scattered back into the columns named by the key numbers and the plaintext is then read down the columns.",
-        args: [{"name":"Key grid","type":"string","value":"1 3 2 4\n3 4 1 2\n2 1 4 3\n4 2 3 1"},{"name":"Null letter","type":"string","value":"X"}],
-        run: (input, args) => swagmanRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Ubchi decoder: undoes both transpositions and drops the null letters that were appended between them.",
+        args: [{"name":"Keyword","type":"string","value":"UBER"},{"name":"Null letters","type":"number","value":1},{"name":"Null letter","type":"string","value":"X"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Ubchi Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword","Null letters","Null letter"],
+                defaults: ["UBER",1,"X"],
+                run: (input, args) => ubchiRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Keyword","Null letters","Null letter"],
+                defaults: ["UBER",1,"X"],
+                run: (input, args) => ubchiRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Ubchi Cipher Encode",
+        name: "Route Cipher (Encode/Decode)",
         group: "dCode · Transposition",
-        description: "Ubchi cipher (Korean, used by German agents in WWI): the text is written under the keyword and the columns are read in alphabetical order of the key, null letters are appended, and the same transposition is applied a second time.",
-        args: [{"name":"Keyword","type":"string","value":"UBER"},{"name":"Null letters","type":"number","value":1},{"name":"Null letter","type":"string","value":"X"}],
-        run: (input, args) => ubchiRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Route decoder: the ciphertext is laid along the chosen reading path and the plaintext is read in the writing direction. Use the same grid size, writing mode and reading mode as the encoder.",
+        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."},{"name":"Writing mode","type":"option","value":["Horizontal Lines from top-left","Vertical Lines from top-left"]},{"name":"Reading mode","type":"option","value":["Horizontal Route from top-left","Horizontal Lines from top-left","Vertical Route from top-left","Vertical Lines from top-left","Horizontal Route from top-right","Horizontal Lines from top-right","Vertical Route from top-right","Vertical Lines from top-right","Horizontal Route from bottom-right","Horizontal Lines from bottom-right","Vertical Route from bottom-right","Vertical Lines from bottom-right","Horizontal Route from bottom-left","Horizontal Lines from bottom-left","Vertical Route from bottom-left","Vertical Lines from bottom-left"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Route Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Columns","Rows (0 = as many as needed)","Filler","Writing mode","Reading mode"],
+                defaults: [4,3,".","Horizontal Lines from top-left","Horizontal Route from top-left"],
+                run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), true)
+            },
+            "Encode": {
+                args: ["Columns","Rows (0 = as many as needed)","Filler","Writing mode","Reading mode"],
+                defaults: [4,3,".","Horizontal Lines from top-left","Horizontal Route from top-left"],
+                run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), false)
+            }
+        }
     },
     {
-        name: "Ubchi Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Ubchi decoder: undoes both transpositions and drops the null letters that were appended between them.",
-        args: [{"name":"Keyword","type":"string","value":"UBER"},{"name":"Null letters","type":"number","value":1},{"name":"Null letter","type":"string","value":"X"}],
-        run: (input, args) => ubchiRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Route Cipher Encode",
-        group: "dCode · Transposition",
-        description: "Route cipher: the text fills the grid along horizontal or vertical lines from the top-left and the ciphertext follows one of dCode's sixteen reading paths (horizontal or vertical, straight lines or a serpentine route, from any corner). The default keeps the original serpentine-column read; the filler completes the last row.",
-        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."},{"name":"Writing mode","type":"option","value":["Horizontal Lines from top-left","Vertical Lines from top-left"]},{"name":"Reading mode","type":"option","value":["Horizontal Route from top-left","Horizontal Lines from top-left","Vertical Route from top-left","Vertical Lines from top-left","Horizontal Route from top-right","Horizontal Lines from top-right","Vertical Route from top-right","Vertical Lines from top-right","Horizontal Route from bottom-right","Horizontal Lines from bottom-right","Vertical Route from bottom-right","Vertical Lines from bottom-right","Horizontal Route from bottom-left","Horizontal Lines from bottom-left","Vertical Route from bottom-left","Vertical Lines from bottom-left"]}],
-        run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), false)
-    },
-    {
-        name: "Route Cipher Decode",
-        group: "dCode · Transposition",
-        description: "Route decoder: the ciphertext is laid along the chosen reading path and the plaintext is read in the writing direction. Use the same grid size, writing mode and reading mode as the encoder.",
-        args: [{"name":"Columns","type":"number","value":4},{"name":"Rows (0 = as many as needed)","type":"number","value":3},{"name":"Filler","type":"string","value":"."},{"name":"Writing mode","type":"option","value":["Horizontal Lines from top-left","Vertical Lines from top-left"]},{"name":"Reading mode","type":"option","value":["Horizontal Route from top-left","Horizontal Lines from top-left","Vertical Route from top-left","Vertical Lines from top-left","Horizontal Route from top-right","Horizontal Lines from top-right","Vertical Route from top-right","Vertical Lines from top-right","Horizontal Route from bottom-right","Horizontal Lines from bottom-right","Vertical Route from bottom-right","Vertical Lines from bottom-right","Horizontal Route from bottom-left","Horizontal Lines from bottom-left","Vertical Route from bottom-left","Vertical Lines from bottom-left"]}],
-        run: (input, args) => routeRun(input, args[0], args[1], args[2], cfOption(args[3], ["Horizontal Lines from top-left", "Vertical Lines from top-left"], "Horizontal Lines from top-left"), cfOption(args[4], ["Horizontal Route from top-left", "Horizontal Lines from top-left", "Vertical Route from top-left", "Vertical Lines from top-left", "Horizontal Route from top-right", "Horizontal Lines from top-right", "Vertical Route from top-right", "Vertical Lines from top-right", "Horizontal Route from bottom-right", "Horizontal Lines from bottom-right", "Vertical Route from bottom-right", "Vertical Lines from bottom-right", "Horizontal Route from bottom-left", "Horizontal Lines from bottom-left", "Vertical Route from bottom-left", "Vertical Lines from bottom-left"], "Vertical Route from top-left"), true)
-    },
-    {
-        name: "Three-Square Cipher Encode",
+        name: "Three-Square Cipher (Encode/Decode)",
         group: "dCode · Polygrammic",
-        description: "Three-square cipher: the first plaintext letter selects a column of the first square and the second letter a row of the second square; the middle square returns the ciphertext letter. The letters written around that pair are free choices, so this recreation takes the first letter of the column and of the row, while dCode picks them at random. The bigram order swaps the two lookup squares and the trigram order rearranges the three output letters.",
-        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Grid order for trigram","type":"option","value":["1,3,2 (by default)","1,2,3","2,1,3","2,3,1","3,1,2","3,2,1"]},{"name":"Letter order for bigram","type":"option","value":["1,2 (by default)","2,1"]}],
-        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], false, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
+        description: "Direction selects Encode or Decode. Three-square decoder: the trigram order says which output letter comes from which square, and the bigram order says which square holds the first and second plaintext letters. Decoding is exact, because only the row and column of the middle letter matter.",
+        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Grid order for trigram","type":"option","value":["1,3,2 (by default)","1,2,3","2,1,3","2,3,1","3,1,2","3,2,1"]},{"name":"Letter order for bigram","type":"option","value":["1,2 (by default)","2,1"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Three-Square Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword 1","Keyword 2","Keyword 3 (middle)","Merge letters","Filler","Grid order for trigram","Letter order for bigram"],
+                defaults: ["ONE","TWO","THREE","J>I","X","1,3,2 (by default)","1,2 (by default)"],
+                run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], true, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
+            },
+            "Encode": {
+                args: ["Keyword 1","Keyword 2","Keyword 3 (middle)","Merge letters","Filler","Grid order for trigram","Letter order for bigram"],
+                defaults: ["ONE","TWO","THREE","J>I","X","1,3,2 (by default)","1,2 (by default)"],
+                run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], false, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
+            }
+        }
     },
     {
-        name: "Three-Square Cipher Decode",
-        group: "dCode · Polygrammic",
-        description: "Three-square decoder: the trigram order says which output letter comes from which square, and the bigram order says which square holds the first and second plaintext letters. Decoding is exact, because only the row and column of the middle letter matter.",
-        args: [{"name":"Keyword 1","type":"string","value":"ONE"},{"name":"Keyword 2","type":"string","value":"TWO"},{"name":"Keyword 3 (middle)","type":"string","value":"THREE"},{"name":"Merge letters","type":"option","value":["J>I","I>J","V>W","W>V","Z omitted"]},{"name":"Filler","type":"string","value":"X"},{"name":"Grid order for trigram","type":"option","value":["1,3,2 (by default)","1,2,3","2,1,3","2,3,1","3,1,2","3,2,1"]},{"name":"Letter order for bigram","type":"option","value":["1,2 (by default)","2,1"]}],
-        run: (input, args) => threeSquareRun(input, args[0], args[1], args[2], cfMergeArg(args[3]), args[4], true, cfOption(args[5], ["1,3,2 (by default)", "1,2,3", "2,1,3", "2,3,1", "3,1,2", "3,2,1"], "1,3,2 (by default)"), cfOption(args[6], ["1,2 (by default)", "2,1"], "1,2 (by default)"))
-    },
-    {
-        name: "Trifid Cipher Encode",
+        name: "Trifid Cipher (Encode/Decode)",
         group: "dCode · Fractionation",
-        description: "Trifid cipher (Delastelle): a 27-character cube gives every letter three coordinates; the coordinates of a group of N letters are written as three rows, read back by columns and cut into new triplets, which name the ciphertext letters. The cube can be the 27-character alphabet or a keyed alphabet generated from a keyword; Show numeric trigrams appends the 1-based coordinate triplets on a second line.",
-        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"},{"name":"Method","type":"option","value":["Use a Keyword to generate Grids","Use the following grids"]},{"name":"Keyword","type":"string","value":"DELASTELLE"},{"name":"Show numeric trigrams","type":"boolean","value":false}],
-        run: (input, args) => trifidRun(input, args[0], args[1], false, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], args[4] === true)
+        description: "Direction selects Encode or Decode. Trifid decoder: the coordinates of a ciphertext group are read back into the three rows and every triplet names a plaintext letter. Use the same cube: the 27-character alphabet or the same keyword-generated grids.",
+        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"},{"name":"Method","type":"option","value":["Use a Keyword to generate Grids","Use the following grids"]},{"name":"Keyword","type":"string","value":"DELASTELLE"},{"name":"Show numeric trigrams","type":"boolean","value":false},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Trifid Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Group size (N)","Alphabet (27 characters)","Method","Keyword"],
+                defaults: [5,"ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Use a Keyword to generate Grids","DELASTELLE"],
+                run: (input, args) => trifidRun(input, args[0], args[1], true, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], false)
+            },
+            "Encode": {
+                args: ["Group size (N)","Alphabet (27 characters)","Method","Keyword","Show numeric trigrams"],
+                defaults: [5,"ABCDEFGHIJKLMNOPQRSTUVWXYZ_","Use a Keyword to generate Grids","DELASTELLE",false],
+                run: (input, args) => trifidRun(input, args[0], args[1], false, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], args[4] === true)
+            }
+        }
     },
     {
-        name: "Trifid Cipher Decode",
+        name: "Pollux Cipher (Encode/Decode)",
         group: "dCode · Fractionation",
-        description: "Trifid decoder: the coordinates of a ciphertext group are read back into the three rows and every triplet names a plaintext letter. Use the same cube: the 27-character alphabet or the same keyword-generated grids.",
-        args: [{"name":"Group size (N)","type":"number","value":5},{"name":"Alphabet (27 characters)","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ_"},{"name":"Method","type":"option","value":["Use a Keyword to generate Grids","Use the following grids"]},{"name":"Keyword","type":"string","value":"DELASTELLE"}],
-        run: (input, args) => trifidRun(input, args[0], args[1], true, cfOption(args[2], ["Use a Keyword to generate Grids", "Use the following grids"], "Use the following grids"), args[3], false)
+        description: "Direction selects Encode or Decode. Pollux decoder: every ciphertext character is turned back into a dot, a dash or a separator by the pools, and the Morse stream is read as letters.",
+        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]},{"name":"Dash replacement","type":"string","value":""},{"name":"Dot replacement","type":"string","value":""},{"name":"Space replacement","type":"string","value":""},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Pollux Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Character pools","Dash replacement","Dot replacement","Space replacement"],
+                defaults: ["Alphanumeric pools","","",""],
+                run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], true)
+            },
+            "Encode": {
+                args: ["Character pools","Dash replacement","Dot replacement","Space replacement"],
+                defaults: ["Alphanumeric pools","","",""],
+                run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], false)
+            }
+        }
     },
     {
-        name: "Pollux Cipher Encode",
-        group: "dCode · Fractionation",
-        description: "Pollux cipher: the text is written in Morse, then every dot, dash and letter separator is replaced by a character of its own pool. dCode draws a random character from each pool, this recreation takes the first character of the pool so the output is reproducible.",
-        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]},{"name":"Dash replacement","type":"string","value":""},{"name":"Dot replacement","type":"string","value":""},{"name":"Space replacement","type":"string","value":""}],
-        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], false)
-    },
-    {
-        name: "Pollux Cipher Decode",
-        group: "dCode · Fractionation",
-        description: "Pollux decoder: every ciphertext character is turned back into a dot, a dash or a separator by the pools, and the Morse stream is read as letters.",
-        args: [{"name":"Character pools","type":"option","value":["Alphanumeric pools","Numeric pools"]},{"name":"Dash replacement","type":"string","value":""},{"name":"Dot replacement","type":"string","value":""},{"name":"Space replacement","type":"string","value":""}],
-        run: (input, args) => polluxRun(input, cfOption(args[0], ["Alphanumeric pools", "Numeric pools"], "Alphanumeric pools"), args[1], args[2], args[3], true)
-    },
-    {
-        name: "ASCII Shift Encode",
+        name: "ASCII Shift (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "ASCII shift: every ASCII character (codes 0-127) is moved by a fixed offset, circularly, so a code past 127 returns to 0 and a negative offset moves backwards. Characters above 127 pass through unchanged.",
-        args: [{"name":"Shift","type":"number","value":1},{"name":"Mode","type":"option","value":["Use a shift (number) of","Use the character (as key)","Try all possible shifts (from 1 to 127)"]},{"name":"Character key","type":"string","value":"A"},{"name":"ASCII format","type":"option","value":["String of Printable Characters (ASCII/Unicode)","Hexadecimal 00-7F-FF","Decimal 0-127-255","Octal 000-177-377","Binary 00000000-11111111","Integer number"]}],
-        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), false)
+        description: "Direction selects Encode or Decode. Inverse ASCII shift: the same circular shift is applied with the offset negated, so decoding uses the offset that produced the ciphertext.",
+        args: [{"name":"Shift","type":"number","value":1},{"name":"Mode","type":"option","value":["Use a shift (number) of","Use the character (as key)","Try all possible shifts (from 1 to 127)"]},{"name":"Character key","type":"string","value":"A"},{"name":"ASCII format","type":"option","value":["String of Printable Characters (ASCII/Unicode)","Hexadecimal 00-7F-FF","Decimal 0-127-255","Octal 000-177-377","Binary 00000000-11111111","Integer number"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("ASCII Shift (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Shift","Mode","Character key","ASCII format"],
+                defaults: [1,"Use a shift (number) of","A","String of Printable Characters (ASCII/Unicode)"],
+                run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), true)
+            },
+            "Encode": {
+                args: ["Shift","Mode","Character key","ASCII format"],
+                defaults: [1,"Use a shift (number) of","A","String of Printable Characters (ASCII/Unicode)"],
+                run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), false)
+            }
+        }
     },
     {
-        name: "ASCII Shift Decode",
+        name: "K6 Code (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Inverse ASCII shift: the same circular shift is applied with the offset negated, so decoding uses the offset that produced the ciphertext.",
-        args: [{"name":"Shift","type":"number","value":1},{"name":"Mode","type":"option","value":["Use a shift (number) of","Use the character (as key)","Try all possible shifts (from 1 to 127)"]},{"name":"Character key","type":"string","value":"A"},{"name":"ASCII format","type":"option","value":["String of Printable Characters (ASCII/Unicode)","Hexadecimal 00-7F-FF","Decimal 0-127-255","Octal 000-177-377","Binary 00000000-11111111","Integer number"]}],
-        run: (input, args) => asciiShiftRun(input, cfNumber(args[0], 1), cfOption(args[1], ["Use a shift (number) of", "Use the character (as key)", "Try all possible shifts (from 1 to 127)"], "Use a shift (number) of"), args[2], cfOption(args[3], ["String of Printable Characters (ASCII/Unicode)", "Hexadecimal 00-7F-FF", "Decimal 0-127-255", "Octal 000-177-377", "Binary 00000000-11111111", "Integer number"], "String of Printable Characters (ASCII/Unicode)"), true)
+        description: "Direction selects Encode or Decode. Inverse K6 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
+        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("K6 Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Variant","Separator","Leading zeros"],
+                defaults: ["Increasing"," ","No"],
+                run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+            },
+            "Encode": {
+                args: ["Variant","Separator","Leading zeros"],
+                defaults: ["Increasing"," ","No"],
+                run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+            }
+        }
     },
     {
-        name: "K6 Code Encode",
+        name: "K7 Code (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "K6 code: writes each letter as a number on a scale anchored at K=6. Choose one of the four published variants: increasing or decreasing, wrapped to 1-26 or allowed to run through zero into negative numbers. The separator joins the numbers and Leading zeros pads one-digit positive values.",
-        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]}],
-        run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+        description: "Direction selects Encode or Decode. Inverse K7 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
+        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("K7 Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Variant","Separator","Leading zeros"],
+                defaults: ["Increasing"," ","No"],
+                run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+            },
+            "Encode": {
+                args: ["Variant","Separator","Leading zeros"],
+                defaults: ["Increasing"," ","No"],
+                run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+            }
+        }
     },
     {
-        name: "K6 Code Decode",
+        name: "Trithemius Ave Maria (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Inverse K6 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
-        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]}],
-        run: (input, args) => kCodeRun(input, 6, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+        description: "Direction selects Encode or Decode. Inverse Trithemius Ave Maria: matches each Latin word case-insensitively against both columns of the first Polygraphia page, or each French phrase against the French table, and writes its letter. Punctuation is passed through and unrecognised words are ignored, as the page's decoder does.",
+        args: [{"name":"Separator","type":"string","value":" "},{"name":"Variant","type":"option","value":["Latin (original)","French"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Trithemius Ave Maria (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Separator","Variant"],
+                defaults: [" ","Latin (original)"],
+                run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), true)
+            },
+            "Encode": {
+                args: ["Separator","Variant"],
+                defaults: [" ","Latin (original)"],
+                run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), false)
+            }
+        }
     },
     {
-        name: "K7 Code Encode",
+        name: "Base100 (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "K7 code: the K6 scale moved one step, anchored at K=7, with the same four published variants. The separator joins the numbers and Leading zeros pads one-digit positive values.",
-        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]}],
-        run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", false)
+        description: "Direction selects Encode or Decode. Inverse Base100: subtracts U+1F3F7 from each emoji in the range to recover the bytes, ignores other characters, and decodes the bytes as UTF-8. Invalid UTF-8 is reported rather than corrupted.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Base100 (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => base100Run(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => base100Run(input, false)
+            }
+        }
     },
     {
-        name: "K7 Code Decode",
+        name: "Keyboard Change (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Inverse K7 code: splits the numbers on the separator and turns each one back into its letter under the chosen variant. Unknown numbers become question marks.",
-        args: [{"name":"Variant","type":"option","value":["Increasing","Increasing (negative values)","Decreasing","Decreasing (negative values)"]},{"name":"Separator","type":"string","value":" "},{"name":"Leading zeros","type":"option","value":["No","Yes"]}],
-        run: (input, args) => kCodeRun(input, 7, ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"].indexOf(cfOption(args[0], ["Increasing", "Increasing (negative values)", "Decreasing", "Decreasing (negative values)"], "Increasing")) + 1, args[1], cfOption(args[2], ["No", "Yes"], "No") === "Yes", true)
+        description: "Direction selects Encode or Decode. Inverse keyboard layout change: applies the same positional substitution with the source and target layouts reversed; case is preserved and non-letters pass through. BEPO's printed string includes its accented keys.",
+        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Keyboard Change (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["From layout","To layout"],
+                defaults: ["QWERTY","QWERTY"],
+                run: (input, args) => keyboardChangeRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["From layout","To layout"],
+                defaults: ["QWERTY","QWERTY"],
+                run: (input, args) => keyboardChangeRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Trithemius Ave Maria Encode",
+        name: "Keyboard Shift (Encode/Decode)",
         group: "dCode · Substitution",
-        description: "Trithemius Ave Maria: replaces each letter with one of two Latin words from the first page of the Polygraphia, alternating the two columns so the result reads as a litany. The French variant uses the one-phrase-per-letter table printed on the same dCode page. The alphabet has no J, V or W; they fold to I and U. Non-letters are not encoded.",
-        args: [{"name":"Separator","type":"string","value":" "},{"name":"Variant","type":"option","value":["Latin (original)","French"]}],
-        run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), false)
-    },
-    {
-        name: "Trithemius Ave Maria Decode",
-        group: "dCode · Substitution",
-        description: "Inverse Trithemius Ave Maria: matches each Latin word case-insensitively against both columns of the first Polygraphia page, or each French phrase against the French table, and writes its letter. Punctuation is passed through and unrecognised words are ignored, as the page's decoder does.",
-        args: [{"name":"Separator","type":"string","value":" "},{"name":"Variant","type":"option","value":["Latin (original)","French"]}],
-        run: (input, args) => aveMariaRun(input, args[0], cfOption(args[1], ["Latin (original)", "French"], "Latin (original)"), true)
-    },
-    {
-        name: "Base100 Encode",
-        group: "dCode · Substitution",
-        description: "Base100 (Base💯): encodes the text as UTF-8 and represents every byte as one emoji, adding the byte value to U+1F3F7 (the range U+1F3F7..U+1F4F6). A Unicode character can therefore produce several emoji.",
-        args: [],
-        run: (input) => base100Run(input, false)
-    },
-    {
-        name: "Base100 Decode",
-        group: "dCode · Substitution",
-        description: "Inverse Base100: subtracts U+1F3F7 from each emoji in the range to recover the bytes, ignores other characters, and decodes the bytes as UTF-8. Invalid UTF-8 is reported rather than corrupted.",
-        args: [],
-        run: (input) => base100Run(input, true)
-    },
-    {
-        name: "Keyboard Change Encode",
-        group: "dCode · Substitution",
-        description: "Keyboard layout change: maps each letter to the same position in another printed layout, as if the same physical key were pressed under a different layout. QWERTY, QWERTZ, AZERTY, DVORAK and BEPO are supported; case is preserved and non-letters pass through. BEPO's printed string includes its accented keys.",
-        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]}],
-        run: (input, args) => keyboardChangeRun(input, args[0], args[1], false)
-    },
-    {
-        name: "Keyboard Change Decode",
-        group: "dCode · Substitution",
-        description: "Inverse keyboard layout change: applies the same positional substitution with the source and target layouts reversed; case is preserved and non-letters pass through. BEPO's printed string includes its accented keys.",
-        args: [{"name":"From layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]},{"name":"To layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","BEPO","ABC…XYZ (Alphabet)","Case change (abc⇆ABC)"]}],
-        run: (input, args) => keyboardChangeRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Keyboard Shift Encode",
-        group: "dCode · Substitution",
-        description: "Keyboard shift: replaces each key with its neighbour on the chosen physical layout (QWERTY, QWERTZ, AZERTY, DVORAK, Colemak). Besides the four fixed directions, the shift can alternate left/right or up/down, rotate a quarter turn after every character, and move one to five keys per step. Left/right can wrap within a row; up/down wrap through the letter rows (skipping the digit row) and keep the character's index. Case is preserved.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","Colemak"]},{"name":"Direction","type":"option","value":["Right →","Left ←","Up ↑","Bottom ↓","Alternately Right then Left →,←","Alternately Left then Right ←,→","Alternately Up then Down ↑↓","Alternately Down then Up ↓↑","Right + Clockwise rotation →↻","Left + Clockwise rotation ←↻","Up + Clockwise rotation ↑↻","Bottom + Clockwise rotation ↓↻","Right + Anti-Clockwise rotation →↺","Left + Anti-Clockwise rotation ←↺","Up + Anti-Clockwise rotation ↑↺","Bottom + Anti-Clockwise rotation ↓↺"]},{"name":"Step","type":"number","value":1},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]},{"name":"Use only alphanumeric characters","type":"boolean","value":false}],
-        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", false)
-    },
-    {
-        name: "Keyboard Shift Decode",
-        group: "dCode · Substitution",
-        description: "Inverse keyboard shift: applies the opposite movement on the same layout, keeping the same alternating/rotating direction pattern, step and wrap rule; case is preserved and non-letters pass through.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","Colemak"]},{"name":"Direction","type":"option","value":["Right →","Left ←","Up ↑","Bottom ↓","Alternately Right then Left →,←","Alternately Left then Right ←,→","Alternately Up then Down ↑↓","Alternately Down then Up ↓↑","Right + Clockwise rotation →↻","Left + Clockwise rotation ←↻","Up + Clockwise rotation ↑↻","Bottom + Clockwise rotation ↓↻","Right + Anti-Clockwise rotation →↺","Left + Anti-Clockwise rotation ←↺","Up + Anti-Clockwise rotation ↑↺","Bottom + Anti-Clockwise rotation ↓↺"]},{"name":"Step","type":"number","value":1},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]},{"name":"Use only alphanumeric characters","type":"boolean","value":false}],
-        run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", true)
+        description: "Direction selects Encode or Decode. Inverse keyboard shift: applies the opposite movement on the same layout, keeping the same alternating/rotating direction pattern, step and wrap rule; case is preserved and non-letters pass through.",
+        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY","DVORAK","Colemak"]},{"name":"Shift direction","type":"option","value":["Right →","Left ←","Up ↑","Bottom ↓","Alternately Right then Left →,←","Alternately Left then Right ←,→","Alternately Up then Down ↑↓","Alternately Down then Up ↓↑","Right + Clockwise rotation →↻","Left + Clockwise rotation ←↻","Up + Clockwise rotation ↑↻","Bottom + Clockwise rotation ↓↻","Right + Anti-Clockwise rotation →↺","Left + Anti-Clockwise rotation ←↺","Up + Anti-Clockwise rotation ↑↺","Bottom + Anti-Clockwise rotation ↓↺"]},{"name":"Step","type":"number","value":1},{"name":"Wrap at row ends","type":"option","value":["Yes","No"]},{"name":"Use only alphanumeric characters","type":"boolean","value":false},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Keyboard Shift (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Layout","Shift direction","Step","Wrap at row ends","Use only alphanumeric characters"],
+                defaults: ["QWERTY","Right →",1,"Yes",false],
+                run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", true)
+            },
+            "Encode": {
+                args: ["Layout","Shift direction","Step","Wrap at row ends","Use only alphanumeric characters"],
+                defaults: ["QWERTY","Right →",1,"Yes",false],
+                run: (input, args) => keyboardShiftRun(input, args[0], args[1], args[2], args[3], args[4] === true ? "Yes" : "No", false)
+            }
+        }
     },
     {
         name: "Albam Cipher",
@@ -6561,214 +7017,319 @@ var CF_SPECS = [
         run: (input, args) => kamasutraRun(input, args[0])
     },
     {
-        name: "Pizzini Cipher Encode",
+        name: "Pizzini Cipher (Encode/Decode)",
         group: "CacheSleuth · Substitution",
-        description: "Pizzini cipher: A is numbered 4, B is 5, and so on through Z as 29, following the Italian note cipher. Numbers are written with no separator, exactly as the CacheSleuth tool produces them; non-letters pass through.",
-        args: [],
-        run: (input) => pizziniRun(input, false)
+        description: "Direction selects Encode or Decode. Pizzini decoder: reads the concatenated numbers back to letters. A leading 1 or 2 consumes the next digit before the lookup, which is how values 10-29 remain unambiguous without separators.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Pizzini Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => pizziniRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => pizziniRun(input, false)
+            }
+        }
     },
     {
-        name: "Pizzini Cipher Decode",
+        name: "Scream Cipher (Encode/Decode)",
         group: "CacheSleuth · Substitution",
-        description: "Pizzini decoder: reads the concatenated numbers back to letters. A leading 1 or 2 consumes the next digit before the lookup, which is how values 10-29 remain unambiguous without separators.",
-        args: [],
-        run: (input) => pizziniRun(input, true)
+        description: "Direction selects Encode or Decode. Scream decoder: accepts precomposed accented A characters or an A followed by a separate combining mark, then maps each mark back to its letter. A plain A is A, Ⱥ is Z, and lowercase marks decode to lowercase letters.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Scream Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => screamRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => screamRun(input, false)
+            }
+        }
     },
     {
-        name: "Scream Cipher Encode",
+        name: "Keyboard Cipher (Encode/Decode)",
         group: "CacheSleuth · Substitution",
-        description: "Scream cipher from xkcd #3054: every letter becomes an A wearing its own diacritic, so B is Ȧ, E is Á and Z is Ⱥ. Letters are upper-cased and non-letters are copied through; output is normalized to precomposed characters.",
-        args: [],
-        run: (input) => screamRun(input, false)
+        description: "Direction selects Encode or Decode. Keyboard decoder: maps the letter keys of the chosen layout back onto A-Z. Use the same layout that produced the ciphertext; non-letters are unchanged.",
+        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Keyboard Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Layout"],
+                defaults: ["QWERTY"],
+                run: (input, args) => keyboardRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Layout"],
+                defaults: ["QWERTY"],
+                run: (input, args) => keyboardRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Scream Cipher Decode",
-        group: "CacheSleuth · Substitution",
-        description: "Scream decoder: accepts precomposed accented A characters or an A followed by a separate combining mark, then maps each mark back to its letter. A plain A is A, Ⱥ is Z, and lowercase marks decode to lowercase letters.",
-        args: [],
-        run: (input) => screamRun(input, true)
-    },
-    {
-        name: "Keyboard Cipher Encode",
-        group: "CacheSleuth · Substitution",
-        description: "Keyboard cipher: maps A-Z onto the first twenty-six letter keys of a QWERTY, QWERTZ or AZERTY keyboard, so with QWERTY A becomes Q, B becomes W, and so on. Output is lower-case and non-letters are unchanged.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]}],
-        run: (input, args) => keyboardRun(input, args[0], false)
-    },
-    {
-        name: "Keyboard Cipher Decode",
-        group: "CacheSleuth · Substitution",
-        description: "Keyboard decoder: maps the letter keys of the chosen layout back onto A-Z. Use the same layout that produced the ciphertext; non-letters are unchanged.",
-        args: [{"name":"Layout","type":"option","value":["QWERTY","QWERTZ","AZERTY"]}],
-        run: (input, args) => keyboardRun(input, args[0], true)
-    },
-    {
-        name: "Additive Cipher Encode",
+        name: "Additive Cipher (Encode/Decode)",
         group: "CacheSleuth · Poly-alphabetic",
-        description: "Additive cipher: every letter is shifted forward by a fixed numeric key modulo the alphabet, with A counted as zero. It is the general Caesar shift with a configurable alphabet; non-letters are copied through.",
-        args: [{"name":"Key","type":"number","value":16},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => additiveRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Additive decoder: subtracts the numeric key modulo the alphabet instead of adding it. Use the same alphabet and key as the encoder; non-letters are copied through.",
+        args: [{"name":"Key","type":"number","value":16},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Additive Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key","Alphabet"],
+                defaults: [16,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => additiveRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Key","Alphabet"],
+                defaults: [16,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => additiveRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Additive Cipher Decode",
+        name: "Keyed Caesar Cipher (Encode/Decode)",
         group: "CacheSleuth · Poly-alphabetic",
-        description: "Additive decoder: subtracts the numeric key modulo the alphabet instead of adding it. Use the same alphabet and key as the encoder; non-letters are copied through.",
-        args: [{"name":"Key","type":"number","value":16},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => additiveRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Keyed Caesar decoder: looks each ciphertext letter up in the rotated keyed alphabet and returns the matching standard-alphabet letter. Use the same keyword, shift and alphabet as the encoder.",
+        args: [{"name":"Shift","type":"number","value":13},{"name":"Keyword","type":"string","value":"CACHE"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Keyed Caesar Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Shift","Keyword","Alphabet"],
+                defaults: [13,"CACHE","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => keyedCaesarRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Shift","Keyword","Alphabet"],
+                defaults: [13,"CACHE","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => keyedCaesarRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Keyed Caesar Cipher Encode",
+        name: "Running Key Cipher (Encode/Decode)",
         group: "CacheSleuth · Poly-alphabetic",
-        description: "Keyed Caesar: the keyword's unique letters move to the front of the alphabet, the rest follow in order, and that keyed alphabet is rotated right by the shift before substitution. Case and non-letters are preserved.",
-        args: [{"name":"Shift","type":"number","value":13},{"name":"Keyword","type":"string","value":"CACHE"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => keyedCaesarRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Running key decoder: subtracts the passage letter at each position. The key must be at least as long as the message; a short passage is rejected rather than silently repeated.",
+        args: [{"name":"Running key","type":"text","value":"THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Running Key Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Running key","Alphabet"],
+                defaults: ["THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => runningKeyRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Running key","Alphabet"],
+                defaults: ["THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG","ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                run: (input, args) => runningKeyRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Keyed Caesar Cipher Decode",
-        group: "CacheSleuth · Poly-alphabetic",
-        description: "Keyed Caesar decoder: looks each ciphertext letter up in the rotated keyed alphabet and returns the matching standard-alphabet letter. Use the same keyword, shift and alphabet as the encoder.",
-        args: [{"name":"Shift","type":"number","value":13},{"name":"Keyword","type":"string","value":"CACHE"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => keyedCaesarRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Running Key Cipher Encode",
-        group: "CacheSleuth · Poly-alphabetic",
-        description: "Running key cipher: a Vigenere addition where the key is a passage of natural text instead of a repeated word. The passage must cover every letter of the message; non-letters pass through and do not consume key.",
-        args: [{"name":"Running key","type":"text","value":"THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => runningKeyRun(input, args[0], args[1], false)
-    },
-    {
-        name: "Running Key Cipher Decode",
-        group: "CacheSleuth · Poly-alphabetic",
-        description: "Running key decoder: subtracts the passage letter at each position. The key must be at least as long as the message; a short passage is rejected rather than silently repeated.",
-        args: [{"name":"Running key","type":"text","value":"THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG"},{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"}],
-        run: (input, args) => runningKeyRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Digraph Number Encode",
+        name: "Digraph Number (Encode/Decode)",
         group: "CacheSleuth · Substitution",
-        description: "Digraph numbers: every pair of letters is numbered in an alphabet-by-alphabet grid, with AA=1 and ZZ=676 by default. Dashes join pairs into one word and pipes separate words, so DOGS becomes 93-175.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Numbering","type":"option","value":["AA = 1","AA = 0"]},{"name":"Reading order","type":"option","value":["Row first","Column first"]}],
-        run: (input, args) => digraphNumberRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Digraph number decoder: turns each number back into a letter pair using the chosen alphabet, numbering and reading order. A dash joins pairs into a word, a pipe separates words, and an out-of-range value becomes ??.",
+        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Numbering","type":"option","value":["AA = 1","AA = 0"]},{"name":"Reading order","type":"option","value":["Row first","Column first"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Digraph Number (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet","Numbering","Reading order"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ","AA = 1","Row first"],
+                run: (input, args) => digraphNumberRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Alphabet","Numbering","Reading order"],
+                defaults: ["ABCDEFGHIJKLMNOPQRSTUVWXYZ","AA = 1","Row first"],
+                run: (input, args) => digraphNumberRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Digraph Number Decode",
-        group: "CacheSleuth · Substitution",
-        description: "Digraph number decoder: turns each number back into a letter pair using the chosen alphabet, numbering and reading order. A dash joins pairs into a word, a pipe separates words, and an out-of-range value becomes ??.",
-        args: [{"name":"Alphabet","type":"string","value":"ABCDEFGHIJKLMNOPQRSTUVWXYZ"},{"name":"Numbering","type":"option","value":["AA = 1","AA = 0"]},{"name":"Reading order","type":"option","value":["Row first","Column first"]}],
-        run: (input, args) => digraphNumberRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Numeric Homophonic Encode",
+        name: "Numeric Homophonic (Encode/Decode)",
         group: "CacheSleuth · Fractionation",
-        description: "Numeric homophonic substitution: each letter can own several numeric tokens, and the encoder writes the first token in its list so runs are reproducible. Write one letter per line as A: 04 24 55; leading zeros are significant.",
-        args: [{"name":"Key (letter: tokens)","type":"text","value":"A: 01\nB: 02\nC: 03\nD: 04\nE: 05\nF: 06\nG: 07\nH: 08\nI: 09\nJ: 10\nK: 11\nL: 12\nM: 13\nN: 14\nO: 15\nP: 16\nQ: 17\nR: 18\nS: 19\nT: 20\nU: 21\nV: 22\nW: 23\nX: 24\nY: 25\nZ: 26"},{"name":"Token separator","type":"option","value":["Space","Comma","Newline"]},{"name":"Mark word gaps","type":"boolean","value":true}],
-        run: (input, args) => numericHomophonicRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Numeric homophonic decoder: matches each numeric token exactly to its letter, so 04 and 4 are different values. A slash marks a word gap; unknown tokens become question marks rather than failing the whole run.",
+        args: [{"name":"Key (letter: tokens)","type":"text","value":"A: 01\nB: 02\nC: 03\nD: 04\nE: 05\nF: 06\nG: 07\nH: 08\nI: 09\nJ: 10\nK: 11\nL: 12\nM: 13\nN: 14\nO: 15\nP: 16\nQ: 17\nR: 18\nS: 19\nT: 20\nU: 21\nV: 22\nW: 23\nX: 24\nY: 25\nZ: 26"},{"name":"Token separator","type":"option","value":["Space","Comma","Newline"]},{"name":"Mark word gaps","type":"boolean","value":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Numeric Homophonic (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key (letter: tokens)","Token separator","Mark word gaps"],
+                defaults: ["A: 01\nB: 02\nC: 03\nD: 04\nE: 05\nF: 06\nG: 07\nH: 08\nI: 09\nJ: 10\nK: 11\nL: 12\nM: 13\nN: 14\nO: 15\nP: 16\nQ: 17\nR: 18\nS: 19\nT: 20\nU: 21\nV: 22\nW: 23\nX: 24\nY: 25\nZ: 26","Space",true],
+                run: (input, args) => numericHomophonicRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Key (letter: tokens)","Token separator","Mark word gaps"],
+                defaults: ["A: 01\nB: 02\nC: 03\nD: 04\nE: 05\nF: 06\nG: 07\nH: 08\nI: 09\nJ: 10\nK: 11\nL: 12\nM: 13\nN: 14\nO: 15\nP: 16\nQ: 17\nR: 18\nS: 19\nT: 20\nU: 21\nV: 22\nW: 23\nX: 24\nY: 25\nZ: 26","Space",true],
+                run: (input, args) => numericHomophonicRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Numeric Homophonic Decode",
-        group: "CacheSleuth · Fractionation",
-        description: "Numeric homophonic decoder: matches each numeric token exactly to its letter, so 04 and 4 are different values. A slash marks a word gap; unknown tokens become question marks rather than failing the whole run.",
-        args: [{"name":"Key (letter: tokens)","type":"text","value":"A: 01\nB: 02\nC: 03\nD: 04\nE: 05\nF: 06\nG: 07\nH: 08\nI: 09\nJ: 10\nK: 11\nL: 12\nM: 13\nN: 14\nO: 15\nP: 16\nQ: 17\nR: 18\nS: 19\nT: 20\nU: 21\nV: 22\nW: 23\nX: 24\nY: 25\nZ: 26"},{"name":"Token separator","type":"option","value":["Space","Comma","Newline"]},{"name":"Mark word gaps","type":"boolean","value":true}],
-        run: (input, args) => numericHomophonicRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Double Transposition Encode",
+        name: "Double Transposition (Encode/Decode)",
         group: "CacheSleuth · Transposition",
-        description: "Double transposition: deals the text into irregular columns under a keyword, reads the columns in keyword order, then repeats the whole transposition with a second keyword. Spaces and punctuation stay in the text; if the second keyword is blank the first is reused.",
-        args: [{"name":"Keyword #1","type":"string","value":"CACHE"},{"name":"Keyword #2","type":"string","value":"SLEUTH"}],
-        run: (input, args) => doubleTranspositionRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Double transposition decoder: unscrambles the second keyword's columns first, then the first keyword's, using the same irregular column lengths as the encoder. It is deterministic, so no padding is added or removed.",
+        args: [{"name":"Keyword #1","type":"string","value":"CACHE"},{"name":"Keyword #2","type":"string","value":"SLEUTH"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Double Transposition (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keyword #1","Keyword #2"],
+                defaults: ["CACHE","SLEUTH"],
+                run: (input, args) => doubleTranspositionRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Keyword #1","Keyword #2"],
+                defaults: ["CACHE","SLEUTH"],
+                run: (input, args) => doubleTranspositionRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Double Transposition Decode",
+        name: "Rotation Grid (Encode/Decode)",
         group: "CacheSleuth · Transposition",
-        description: "Double transposition decoder: unscrambles the second keyword's columns first, then the first keyword's, using the same irregular column lengths as the encoder. It is deterministic, so no padding is added or removed.",
-        args: [{"name":"Keyword #1","type":"string","value":"CACHE"},{"name":"Keyword #2","type":"string","value":"SLEUTH"}],
-        run: (input, args) => doubleTranspositionRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Rotation grid decoder: rotates the ciphertext the opposite way and reads the rows back. The ciphertext must fill whole columns, because the pad character is not guessed or removed.",
+        args: [{"name":"Rotation direction","type":"option","value":["Left (-90°)","Right (90°)"]},{"name":"Columns","type":"number","value":8},{"name":"Pad character","type":"string","value":"X"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Rotation Grid (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Rotation direction","Columns","Pad character"],
+                defaults: ["Left (-90°)",8,"X"],
+                run: (input, args) => rotationGridRun(input, csRotationDirection(args[0]), args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Rotation direction","Columns","Pad character"],
+                defaults: ["Left (-90°)",8,"X"],
+                run: (input, args) => rotationGridRun(input, csRotationDirection(args[0]), args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Rotation Grid Encode",
+        name: "Burrows-Wheeler (Encode/Decode)",
         group: "CacheSleuth · Transposition",
-        description: "Rotation grid: writes the text into rows of the chosen width, rotates the grid ninety degrees left or right, then reads it back out. Spaces rotate with the letters and newlines are kept at their original positions; the last row is padded to fill the grid.",
-        args: [{"name":"Direction","type":"option","value":["Left (-90°)","Right (90°)"]},{"name":"Columns","type":"number","value":8},{"name":"Pad character","type":"string","value":"X"}],
-        run: (input, args) => rotationGridRun(input, csRotationDirection(args[0]), args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Burrows-Wheeler decoder: rebuilds the rotation table from the last column and finds the row ending in the end-of-file character. The ciphertext must contain that marker exactly once.",
+        args: [{"name":"EOF character","type":"string","value":"$"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Burrows-Wheeler (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["EOF character"],
+                defaults: ["$"],
+                run: (input, args) => burrowsWheelerRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["EOF character"],
+                defaults: ["$"],
+                run: (input, args) => burrowsWheelerRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Rotation Grid Decode",
-        group: "CacheSleuth · Transposition",
-        description: "Rotation grid decoder: rotates the ciphertext the opposite way and reads the rows back. The ciphertext must fill whole columns, because the pad character is not guessed or removed.",
-        args: [{"name":"Direction","type":"option","value":["Left (-90°)","Right (90°)"]},{"name":"Columns","type":"number","value":8},{"name":"Pad character","type":"string","value":"X"}],
-        run: (input, args) => rotationGridRun(input, csRotationDirection(args[0]), args[1], args[2], true)
-    },
-    {
-        name: "Burrows-Wheeler Encode",
-        group: "CacheSleuth · Transposition",
-        description: "Burrows-Wheeler transform: appends a unique end-of-file character, sorts every rotation of the text, and returns the last column. The marker is what lets the decoder rebuild the original without a stored row index.",
-        args: [{"name":"EOF character","type":"string","value":"$"}],
-        run: (input, args) => burrowsWheelerRun(input, args[0], false)
-    },
-    {
-        name: "Burrows-Wheeler Decode",
-        group: "CacheSleuth · Transposition",
-        description: "Burrows-Wheeler decoder: rebuilds the rotation table from the last column and finds the row ending in the end-of-file character. The ciphertext must contain that marker exactly once.",
-        args: [{"name":"EOF character","type":"string","value":"$"}],
-        run: (input, args) => burrowsWheelerRun(input, args[0], true)
-    },
-    {
-        name: "Morbit Cipher Encode",
+        name: "Morbit Cipher (Encode/Decode)",
         group: "CacheSleuth · Fractionation",
-        description: "Morbit cipher: writes the text in Morse with x between letters and xx between words, pairs the symbols, and replaces each pair with a digit from the ranked nine-letter key. Output is grouped in fives for readability.",
-        args: [{"name":"Key","type":"string","value":"SECRETKEY"}],
-        run: (input, args) => morbitRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Morbit decoder: maps each digit back to its Morse pair, rebuilds the x-separated stream, and reads the letters. The same nine-letter key or 1-9 digit permutation must be used.",
+        args: [{"name":"Key","type":"string","value":"SECRETKEY"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Morbit Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Key"],
+                defaults: ["SECRETKEY"],
+                run: (input, args) => morbitRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Key"],
+                defaults: ["SECRETKEY"],
+                run: (input, args) => morbitRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Morbit Cipher Decode",
+        name: "Nihilist Cipher (Encode/Decode)",
         group: "CacheSleuth · Fractionation",
-        description: "Morbit decoder: maps each digit back to its Morse pair, rebuilds the x-separated stream, and reads the letters. The same nine-letter key or 1-9 digit permutation must be used.",
-        args: [{"name":"Key","type":"string","value":"SECRETKEY"}],
-        run: (input, args) => morbitRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Nihilist decoder: subtracts the additive keyword's Polybius numbers from each ciphertext number, then looks the result up in the shared square. Unknown values become question marks.",
+        args: [{"name":"Additive keyword","type":"string","value":"RUSSIAN"},{"name":"Polybius keyword","type":"string","value":"KEYWORD"},{"name":"Grid","type":"option","value":["5x5","6x6"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Nihilist Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Additive keyword","Polybius keyword","Grid"],
+                defaults: ["RUSSIAN","KEYWORD","5x5"],
+                run: (input, args) => nihilistRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Additive keyword","Polybius keyword","Grid"],
+                defaults: ["RUSSIAN","KEYWORD","5x5"],
+                run: (input, args) => nihilistRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Nihilist Cipher Encode",
+        name: "Straddle Checkerboard (Encode/Decode)",
         group: "CacheSleuth · Fractionation",
-        description: "Nihilist cipher: a Polybius square built from one keyword numbers the message and a second, additive keyword; the two row-column numbers are added to produce each ciphertext number. The 5x5 mode merges I and J, while 6x6 includes digits.",
-        args: [{"name":"Additive keyword","type":"string","value":"RUSSIAN"},{"name":"Polybius keyword","type":"string","value":"KEYWORD"},{"name":"Grid","type":"option","value":["5x5","6x6"]}],
-        run: (input, args) => nihilistRun(input, args[0], args[1], args[2], false)
+        description: "Direction selects Encode or Decode. Straddling checkerboard decoder: a spare digit consumes the next digit for a two-digit cell; every other digit is a one-digit cell. Use the same alphabet and spare positions as the encoder.",
+        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING"},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Straddle Checkerboard (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet key","Spare digit 1","Spare digit 2"],
+                defaults: ["GEOCACHING",2,6],
+                run: (input, args) => straddleRun(input, args[0], args[1], args[2], true)
+            },
+            "Encode": {
+                args: ["Alphabet key","Spare digit 1","Spare digit 2"],
+                defaults: ["GEOCACHING",2,6],
+                run: (input, args) => straddleRun(input, args[0], args[1], args[2], false)
+            }
+        }
     },
     {
-        name: "Nihilist Cipher Decode",
+        name: "VIC Cipher (Encode/Decode)",
         group: "CacheSleuth · Fractionation",
-        description: "Nihilist decoder: subtracts the additive keyword's Polybius numbers from each ciphertext number, then looks the result up in the shared square. Unknown values become question marks.",
-        args: [{"name":"Additive keyword","type":"string","value":"RUSSIAN"},{"name":"Polybius keyword","type":"string","value":"KEYWORD"},{"name":"Grid","type":"option","value":["5x5","6x6"]}],
-        run: (input, args) => nihilistRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "Straddle Checkerboard Encode",
-        group: "CacheSleuth · Fractionation",
-        description: "Straddling checkerboard: eight letters take one top-row digit, ten take a spare digit plus a second digit, and eight take the other spare digit plus a second digit. The two spare digits are removed from the top row so the stream stays decodable.",
-        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING"},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6}],
-        run: (input, args) => straddleRun(input, args[0], args[1], args[2], false)
-    },
-    {
-        name: "Straddle Checkerboard Decode",
-        group: "CacheSleuth · Fractionation",
-        description: "Straddling checkerboard decoder: a spare digit consumes the next digit for a two-digit cell; every other digit is a one-digit cell. Use the same alphabet and spare positions as the encoder.",
-        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING"},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6}],
-        run: (input, args) => straddleRun(input, args[0], args[1], args[2], true)
-    },
-    {
-        name: "VIC Cipher Encode",
-        group: "CacheSleuth · Fractionation",
-        description: "VIC cipher: the A-Z plus / and . alphabet is written into a straddling checkerboard, an optional numeric key is added digit by digit modulo ten, and an optional conventional columnar transposition reads the digits by rows at the block width and out by columns in key order. Digit keys rank 0 last; letters rank alphabetically. Leave the transposition key empty for CacheSleuth's checkerboard-only stage.",
-        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING/."},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6},{"name":"Numeric key","type":"string","value":"314159"},{"name":"Transposition key","type":"string","value":""},{"name":"Block width","type":"number","value":0}],
-        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], false)
-    },
-    {
-        name: "VIC Cipher Decode",
-        group: "CacheSleuth · Fractionation",
-        description: "VIC decoder: undoes the columnar transposition by reading the columns back in key order, subtracts the numeric key digit by digit, then reads the straddling checkerboard. Use the same alphabet, spare positions, numeric key, transposition key and block width as the encoder.",
-        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING/."},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6},{"name":"Numeric key","type":"string","value":"314159"},{"name":"Transposition key","type":"string","value":""},{"name":"Block width","type":"number","value":0}],
-        run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], true)
+        description: "Direction selects Encode or Decode. VIC decoder: undoes the columnar transposition by reading the columns back in key order, subtracts the numeric key digit by digit, then reads the straddling checkerboard. Use the same alphabet, spare positions, numeric key, transposition key and block width as the encoder.",
+        args: [{"name":"Alphabet key","type":"string","value":"GEOCACHING/."},{"name":"Spare digit 1","type":"number","value":2},{"name":"Spare digit 2","type":"number","value":6},{"name":"Numeric key","type":"string","value":"314159"},{"name":"Transposition key","type":"string","value":""},{"name":"Block width","type":"number","value":0},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("VIC Cipher (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet key","Spare digit 1","Spare digit 2","Numeric key","Transposition key","Block width"],
+                defaults: ["GEOCACHING/.",2,6,"314159","",0],
+                run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], true)
+            },
+            "Encode": {
+                args: ["Alphabet key","Spare digit 1","Spare digit 2","Numeric key","Transposition key","Block width"],
+                defaults: ["GEOCACHING/.",2,6,"314159","",0],
+                run: (input, args) => vicRun(input, args[0], args[1], args[2], args[3], args[4], args[5], false)
+            }
+        }
     },
     {
         name: "Book Cipher Decode",
@@ -6778,158 +7339,235 @@ var CF_SPECS = [
         run: (input, args) => bookCipherRun(input, args[0], args[1], args[2], args[3], args[4])
     },
     {
-        name: "One Time Pad Encode",
+        name: "One Time Pad (Encode/Decode)",
         group: "CacheSleuth · Poly-alphabetic",
-        description: "One-time pad in Vigenère style: each letter is shifted by the key letter at the same position, over an optional keyed alphabet. The key must be at least as long as the number of letters in the message; non-letters are preserved and do not consume the key.",
-        args: [{"name":"Alphabet key","type":"string","value":""},{"name":"Encryption key","type":"string","value":""}],
-        run: (input, args) => oneTimePadRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Inverse one-time pad: subtracts each key letter's shift from the ciphertext letter over the same keyed alphabet. Use the full pad that produced the ciphertext; a pad shorter than the message is reported.",
+        args: [{"name":"Alphabet key","type":"string","value":""},{"name":"Encryption key","type":"string","value":""},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("One Time Pad (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet key","Encryption key"],
+                defaults: ["",""],
+                run: (input, args) => oneTimePadRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Alphabet key","Encryption key"],
+                defaults: ["",""],
+                run: (input, args) => oneTimePadRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "One Time Pad Decode",
-        group: "CacheSleuth · Poly-alphabetic",
-        description: "Inverse one-time pad: subtracts each key letter's shift from the ciphertext letter over the same keyed alphabet. Use the full pad that produced the ciphertext; a pad shorter than the message is reported.",
-        args: [{"name":"Alphabet key","type":"string","value":""},{"name":"Encryption key","type":"string","value":""}],
-        run: (input, args) => oneTimePadRun(input, args[0], args[1], true)
-    },
-    {
-        name: "Rot Special Encode",
+        name: "Rot Special (Encode/Decode)",
         group: "CacheSleuth · Substitution",
-        description: "Rot Special: shifts each letter by an increasing amount, the first by 1, the second by 2, and so on, so AAAA becomes BCDE and ABCD becomes BDFH. Keep non-letters passes spaces and punctuation through without advancing the counter; otherwise they are dropped.",
-        args: [{"name":"Keep non-letters","type":"boolean","value":true}],
-        run: (input, args) => rotSpecialRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Inverse Rot Special: subtracts the same increasing shifts (1, 2, 3, ...) from each letter to recover the plaintext, with the same non-letter handling as the encoder.",
+        args: [{"name":"Keep non-letters","type":"boolean","value":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Rot Special (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Keep non-letters"],
+                defaults: [true],
+                run: (input, args) => rotSpecialRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Keep non-letters"],
+                defaults: [true],
+                run: (input, args) => rotSpecialRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Rot Special Decode",
-        group: "CacheSleuth · Substitution",
-        description: "Inverse Rot Special: subtracts the same increasing shifts (1, 2, 3, ...) from each letter to recover the plaintext, with the same non-letter handling as the encoder.",
-        args: [{"name":"Keep non-letters","type":"boolean","value":true}],
-        run: (input, args) => rotSpecialRun(input, args[0], true)
-    },
-    {
-        name: "Abaddon Code Encode",
+        name: "Abaddon Code (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Abaddon code: A-Z and space each become a three-character group drawn from the carrier symbols (¥, µ and þ by default). The carrier must be three distinct non-whitespace symbols; unknown characters become question marks.",
-        args: [{"name":"Carrier","type":"string","value":"¥µþ"}],
-        run: (input, args) => csAbaddonRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Abaddon decoder: reads whitespace-separated three-symbol groups back to A-Z, with the carrier's first-second-second group as space. An unrecognised group becomes a question mark.",
+        args: [{"name":"Carrier","type":"string","value":"¥µþ"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Abaddon Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Carrier"],
+                defaults: ["¥µþ"],
+                run: (input, args) => csAbaddonRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Carrier"],
+                defaults: ["¥µþ"],
+                run: (input, args) => csAbaddonRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Abaddon Code Decode",
+        name: "Backslash Code (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Abaddon decoder: reads whitespace-separated three-symbol groups back to A-Z, with the carrier's first-second-second group as space. An unrecognised group becomes a question mark.",
-        args: [{"name":"Carrier","type":"string","value":"¥µþ"}],
-        run: (input, args) => csAbaddonRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Backslash decoder: reads the continuous stream three carrier symbols at a time. Whitespace is ignored; an unknown triple becomes a question mark.",
+        args: [{"name":"Carrier","type":"string","value":"|/\\"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Backslash Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Carrier"],
+                defaults: ["|/\\"],
+                run: (input, args) => csBackslashRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Carrier"],
+                defaults: ["|/\\"],
+                run: (input, args) => csBackslashRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Backslash Code Encode",
+        name: "Chinese Code (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Backslash code: every letter becomes three symbols from its carrier (|, / and \\ by default), written as one continuous stream. The carrier must be three distinct non-whitespace symbols; spaces and unsupported characters are dropped.",
-        args: [{"name":"Carrier","type":"string","value":"|/\\"}],
-        run: (input, args) => csBackslashRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Chinese code decoder: reads whitespace-separated dash-and-pipe groups back to letters. An unknown group becomes a question mark.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Chinese Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csChineseRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csChineseRun(input, false)
+            }
+        }
     },
     {
-        name: "Backslash Code Decode",
+        name: "Slash and Pipe (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Backslash decoder: reads the continuous stream three carrier symbols at a time. Whitespace is ignored; an unknown triple becomes a question mark.",
-        args: [{"name":"Carrier","type":"string","value":"|/\\"}],
-        run: (input, args) => csBackslashRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Slash-and-pipe decoder: reads space-separated symbol groups. Unknown groups become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Slash and Pipe (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csSlashPipeRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csSlashPipeRun(input, false)
+            }
+        }
     },
     {
-        name: "Chinese Code Encode",
+        name: "Spirit DVD (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Chinese code: each letter is a spaced group of dashes and pipes, from - for A through ||------ for Z. Spaces and unsupported characters are dropped.",
-        args: [],
-        run: (input) => csChineseRun(input, false)
+        description: "Direction selects Encode or Decode. Spirit DVD decoder: greedily matches the longest known line-and-pipe pattern. Whitespace is ignored; an unmatched symbol becomes a question mark.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Spirit DVD (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csSpiritRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csSpiritRun(input, false)
+            }
+        }
     },
     {
-        name: "Chinese Code Decode",
+        name: "Decabit (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Chinese code decoder: reads whitespace-separated dash-and-pipe groups back to letters. An unknown group becomes a question mark.",
-        args: [],
-        run: (input) => csChineseRun(input, true)
+        description: "Direction selects Encode or Decode. Decabit decoder: reads space-separated ten-character + and - groups back to A-Z or 0-9. Unknown groups become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Decabit (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csDecabitRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csDecabitRun(input, false)
+            }
+        }
     },
     {
-        name: "Slash and Pipe Encode",
+        name: "DTMF (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Slash-and-pipe code: each letter is a group of one to four slash, pipe and backslash symbols, spaced apart. Spaces and unsupported characters are dropped.",
-        args: [],
-        run: (input) => csSlashPipeRun(input, false)
+        description: "Direction selects Encode or Decode. DTMF decoder: reads frequency pairs row first and maps them back to 0-9, A-D, * and #. An unknown pair becomes a question mark.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("DTMF (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csDtmfRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csDtmfRun(input, false)
+            }
+        }
     },
     {
-        name: "Slash and Pipe Decode",
+        name: "Quadoo (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Slash-and-pipe decoder: reads space-separated symbol groups. Unknown groups become question marks.",
-        args: [],
-        run: (input) => csSlashPipeRun(input, true)
+        description: "Direction selects Encode or Decode. Quadoo decoder: reads space-separated segment-label sets back to letters. Unknown sets become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Quadoo (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csQuadooRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csQuadooRun(input, false)
+            }
+        }
     },
     {
-        name: "Spirit DVD Encode",
+        name: "Seven-Segment Display (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Spirit DVD code: a variable-length line-and-pipe alphabet, written as one stream. Spaces and unsupported characters are dropped.",
-        args: [],
-        run: (input) => csSpiritRun(input, false)
-    },
-    {
-        name: "Spirit DVD Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Spirit DVD decoder: greedily matches the longest known line-and-pipe pattern. Whitespace is ignored; an unmatched symbol becomes a question mark.",
-        args: [],
-        run: (input) => csSpiritRun(input, true)
-    },
-    {
-        name: "Decabit Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Decabit code: every letter and digit becomes a ten-character + or - pattern. Groups are separated by spaces; unsupported characters are dropped.",
-        args: [],
-        run: (input) => csDecabitRun(input, false)
-    },
-    {
-        name: "Decabit Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Decabit decoder: reads space-separated ten-character + and - groups back to A-Z or 0-9. Unknown groups become question marks.",
-        args: [],
-        run: (input) => csDecabitRun(input, true)
-    },
-    {
-        name: "DTMF Encode",
-        group: "CacheSleuth · Code tools",
-        description: "DTMF encoder: maps the sixteen phone-keypad characters to their low and high frequency pair, row first, separated by spaces.",
-        args: [],
-        run: (input) => csDtmfRun(input, false)
-    },
-    {
-        name: "DTMF Decode",
-        group: "CacheSleuth · Code tools",
-        description: "DTMF decoder: reads frequency pairs row first and maps them back to 0-9, A-D, * and #. An unknown pair becomes a question mark.",
-        args: [],
-        run: (input) => csDtmfRun(input, true)
-    },
-    {
-        name: "Quadoo Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Quadoo: each letter is a spaced set of the nine segment labels that light up; A is 25, B is 1235, and so on. Spaces and unsupported characters are dropped.",
-        args: [],
-        run: (input) => csQuadooRun(input, false)
-    },
-    {
-        name: "Quadoo Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Quadoo decoder: reads space-separated segment-label sets back to letters. Unknown sets become question marks.",
-        args: [],
-        run: (input) => csQuadooRun(input, true)
-    },
-    {
-        name: "Seven-Segment Display Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Segment display encoder: each supported letter or digit becomes the spaced set of lit segments for the chosen 7-, 9-, 14- or 16-segment display. The 9-segment display has no representation for some letters, which are dropped; spaces are ignored.",
-        args: [{"name":"Segments","type":"option","value":["7 segments","9 segments","14 segments","16 segments"]}],
-        run: (input, args) => csSegmentRun(input, args[0], false)
-    },
-    {
-        name: "Seven-Segment Display Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Segment display decoder: reads space-separated segment sets back to characters for the chosen 7-, 9-, 14- or 16-segment display. Labels may be in any order; unknown sets become question marks.",
-        args: [{"name":"Segments","type":"option","value":["7 segments","9 segments","14 segments","16 segments"]}],
-        run: (input, args) => csSegmentRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Segment display decoder: reads space-separated segment sets back to characters for the chosen 7-, 9-, 14- or 16-segment display. Labels may be in any order; unknown sets become question marks.",
+        args: [{"name":"Segments","type":"option","value":["7 segments","9 segments","14 segments","16 segments"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Seven-Segment Display (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Segments"],
+                defaults: ["7 segments"],
+                run: (input, args) => csSegmentRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Segments"],
+                defaults: ["7 segments"],
+                run: (input, args) => csSegmentRun(input, args[0], false)
+            }
+        }
     },
     {
         name: "Letters to Numbers",
@@ -6960,60 +7598,88 @@ var CF_SPECS = [
         run: (input) => csDvorakRun(input, true)
     },
     {
-        name: "Qwerty Coordinates Encode",
+        name: "Qwerty Coordinates (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Qwerty coordinates: each letter becomes its key position, with the start row chosen here. For example A is 22 when the letter rows start at 1.",
-        args: [{"name":"Start row","type":"option","value":["Start at letters","Start at numbers","Start at functions"]}],
-        run: (input, args) => csQwertyCoordRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Qwerty coordinate decoder: reads row-and-column numbers back to letters. Use the same start row as the encoder.",
+        args: [{"name":"Start row","type":"option","value":["Start at letters","Start at numbers","Start at functions"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Qwerty Coordinates (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Start row"],
+                defaults: ["Start at letters"],
+                run: (input, args) => csQwertyCoordRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Start row"],
+                defaults: ["Start at letters"],
+                run: (input, args) => csQwertyCoordRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Qwerty Coordinates Decode",
+        name: "Qwerty Shifter (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Qwerty coordinate decoder: reads row-and-column numbers back to letters. Use the same start row as the encoder.",
-        args: [{"name":"Start row","type":"option","value":["Start at letters","Start at numbers","Start at functions"]}],
-        run: (input, args) => csQwertyCoordRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Qwerty shifter decoder: shifts the characters the opposite way. Use the same direction and amount as the encoder.",
+        args: [{"name":"Shift direction","type":"option","value":["Right","Left"]},{"name":"Amount","type":"number","value":1},{"name":"Keyboard","type":"option","value":["A-Z and 0-9","Include punctuation"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Qwerty Shifter (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Shift direction","Amount","Keyboard"],
+                defaults: ["Right",1,"A-Z and 0-9"],
+                run: (input, args) => csQwertyShiftRun(input, args[0], args[1], args[2] === "Include punctuation", true)
+            },
+            "Encode": {
+                args: ["Shift direction","Amount","Keyboard"],
+                defaults: ["Right",1,"A-Z and 0-9"],
+                run: (input, args) => csQwertyShiftRun(input, args[0], args[1], args[2] === "Include punctuation", false)
+            }
+        }
     },
     {
-        name: "Qwerty Shifter Encode",
+        name: "Vanity (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Qwerty shifter: moves each character one or more places along the QWERTY key row order, wrapping at the end. Letters and digits are handled; punctuation is optional.",
-        args: [{"name":"Direction","type":"option","value":["Right","Left"]},{"name":"Amount","type":"number","value":1},{"name":"Keyboard","type":"option","value":["A-Z and 0-9","Include punctuation"]}],
-        run: (input, args) => csQwertyShiftRun(input, args[0], args[1], args[2] === "Include punctuation", false)
+        description: "Direction selects Encode or Decode. Vanity decoder: reads keypad presses back to letters using the chosen mode. A lone 0 becomes a space.",
+        args: [{"name":"Mode","type":"option","value":["Repeated key presses","Key + position","T9 keys only"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Vanity (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Mode"],
+                defaults: ["Repeated key presses"],
+                run: (input, args) => csVanityRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Mode"],
+                defaults: ["Repeated key presses"],
+                run: (input, args) => csVanityRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Qwerty Shifter Decode",
+        name: "Beghilos (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Qwerty shifter decoder: shifts the characters the opposite way. Use the same direction and amount as the encoder.",
-        args: [{"name":"Direction","type":"option","value":["Right","Left"]},{"name":"Amount","type":"number","value":1},{"name":"Keyboard","type":"option","value":["A-Z and 0-9","Include punctuation"]}],
-        run: (input, args) => csQwertyShiftRun(input, args[0], args[1], args[2] === "Include punctuation", true)
-    },
-    {
-        name: "Vanity Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Vanity phone code: letters become keypad presses. Repeated key presses repeats the digit, Key + position writes key and position, and T9 keys writes only the digit. Space becomes 0.",
-        args: [{"name":"Mode","type":"option","value":["Repeated key presses","Key + position","T9 keys only"]}],
-        run: (input, args) => csVanityRun(input, args[0], false)
-    },
-    {
-        name: "Vanity Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Vanity decoder: reads keypad presses back to letters using the chosen mode. A lone 0 becomes a space.",
-        args: [{"name":"Mode","type":"option","value":["Repeated key presses","Key + position","T9 keys only"]}],
-        run: (input, args) => csVanityRun(input, args[0], true)
-    },
-    {
-        name: "Beghilos Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Calculator spelling: B, E, G, H, I, L, O and S become 8, 3, 9, 4, 1, 7, 0 and 5, then the whole string is reversed so it reads on an upside-down calculator. Unsupported letters become question marks.",
-        args: [],
-        run: (input) => csBeghilosRun(input, false)
-    },
-    {
-        name: "Beghilos Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Calculator spelling decoder: reverses the number and maps its digits back to letters. 9 becomes G and 6 becomes g, matching the tool.",
-        args: [],
-        run: (input) => csBeghilosRun(input, true)
+        description: "Direction selects Encode or Decode. Calculator spelling decoder: reverses the number and maps its digits back to letters. 9 becomes G and 6 becomes g, matching the tool.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Beghilos (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csBeghilosRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csBeghilosRun(input, false)
+            }
+        }
     },
     {
         name: "Upside-Down Text Flip",
@@ -7030,18 +7696,25 @@ var CF_SPECS = [
         run: (input) => csUpsideDownRun(input, true)
     },
     {
-        name: "Zalgo Text Encode",
+        name: "Zalgo Text (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Zalgo text: stacks Unicode combining marks over each non-space character. Mild, Medium and Wild choose how many marks are added; the result is deterministic.",
-        args: [{"name":"Intensity","type":"option","value":["mild","medium","wild"]}],
-        run: (input, args) => csZalgoRun(input, args[0], false)
-    },
-    {
-        name: "Zalgo Text Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Zalgo cleaner: removes combining marks and leaves the base characters behind.",
-        args: [],
-        run: (input) => csZalgoRun(input, "medium", true)
+        description: "Direction selects Encode or Decode. Zalgo cleaner: removes combining marks and leaves the base characters behind.",
+        args: [{"name":"Intensity","type":"option","value":["mild","medium","wild"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Zalgo Text (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csZalgoRun(input, "medium", true)
+            },
+            "Encode": {
+                args: ["Intensity"],
+                defaults: ["mild"],
+                run: (input, args) => csZalgoRun(input, args[0], false)
+            }
+        }
     },
     {
         name: "Enclosed Areas",
@@ -7051,214 +7724,319 @@ var CF_SPECS = [
         run: (input, args) => csEnclosedAreasRun(input, args[0])
     },
     {
-        name: "Spelling Alphabet Encode",
+        name: "Spelling Alphabet (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Replaces each letter with its spelling-alphabet word. NATO/ICAO is the default, with APCO/Police, US Joint Army/Navy, Able Baker, Western Union, RAF, Dutch, German, Swedish and the official Cyrillic Russian alphabet also included. A space becomes (space).",
-        args: [{"name":"Alphabet","type":"option","value":["NATO / ICAO","APCO / Police","US Joint Army/Navy","Able Baker","Western Union","RAF","Dutch","German","Swedish","Russian"]}],
-        run: (input, args) => csSpellingRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. Reads spelling-alphabet words back to letters, including Cyrillic Russian and multi-word names such as New York or Иван краткий. Case and hyphens are ignored, the common spellings Alpha/Juliett/Juliet/Whisky/X-ray/Xray are accepted, hyphen-separated words decode, and (space) becomes a space.",
+        args: [{"name":"Alphabet","type":"option","value":["NATO / ICAO","APCO / Police","US Joint Army/Navy","Able Baker","Western Union","RAF","Dutch","German","Swedish","Russian"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Spelling Alphabet (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Alphabet"],
+                defaults: ["NATO / ICAO"],
+                run: (input, args) => csSpellingRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Alphabet"],
+                defaults: ["NATO / ICAO"],
+                run: (input, args) => csSpellingRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Spelling Alphabet Decode",
+        name: "Baudot (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Reads spelling-alphabet words back to letters, including Cyrillic Russian and multi-word names such as New York or Иван краткий. Case and hyphens are ignored, the common spellings Alpha/Juliett/Juliet/Whisky/X-ray/Xray are accepted, hyphen-separated words decode, and (space) becomes a space.",
-        args: [{"name":"Alphabet","type":"option","value":["NATO / ICAO","APCO / Police","US Joint Army/Navy","Able Baker","Western Union","RAF","Dutch","German","Swedish","Russian"]}],
-        run: (input, args) => csSpellingRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Reads groups of five bits as Baudot, honouring the letters and figures shift codes. Use the same variant as the encoder.",
+        args: [{"name":"Variant","type":"option","value":["Baudot-Murray (ITA2)","Baudot (ITA1)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Baudot (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Variant"],
+                defaults: ["Baudot-Murray (ITA2)"],
+                run: (input, args) => csBaudotRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Variant"],
+                defaults: ["Baudot-Murray (ITA2)"],
+                run: (input, args) => csBaudotRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Baudot Encode",
+        name: "GoldBug (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Baudot telegraph code: writes the five-bit ITA2 (Baudot-Murray) code for each character, switching to figures for digits and punctuation and back to letters for text. ITA1 is also available. Unsupported characters are dropped.",
-        args: [{"name":"Variant","type":"option","value":["Baudot-Murray (ITA2)","Baudot (ITA1)"]}],
-        run: (input, args) => csBaudotRun(input, args[0], false)
+        description: "Direction selects Encode or Decode. GoldBug decoder: reads the 26 symbols back to lowercase letters. Spaces separate cipher groups and are preserved.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("GoldBug (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csGoldbugRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csGoldbugRun(input, false)
+            }
+        }
     },
     {
-        name: "Baudot Decode",
+        name: "Hodor (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Reads groups of five bits as Baudot, honouring the letters and figures shift codes. Use the same variant as the encoder.",
-        args: [{"name":"Variant","type":"option","value":["Baudot-Murray (ITA2)","Baudot (ITA1)"]}],
-        run: (input, args) => csBaudotRun(input, args[0], true)
+        description: "Direction selects Encode or Decode. Hodor decoder: reads the Hodor words back to letters. Words are separated by whitespace and unrecognised words are ignored.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Hodor (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csHodorRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csHodorRun(input, false)
+            }
+        }
     },
     {
-        name: "GoldBug Encode",
+        name: "Nak Nak (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "GoldBug code: each lowercase letter is replaced by one of 26 symbols (5 2 - † 8 ... [). Case is ignored on encode, and characters outside A-Z pass through.",
-        args: [],
-        run: (input) => csGoldbugRun(input, false)
+        description: "Direction selects Encode or Decode. Nak Nak decoder: reads pairs of Nak words as hexadecimal digits and rebuilds the original characters. Unknown words are reported in [?brackets?].",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Nak Nak (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNakRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNakRun(input, false)
+            }
+        }
     },
     {
-        name: "GoldBug Decode",
+        name: "Navajo Code Talkers (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "GoldBug decoder: reads the 26 symbols back to lowercase letters. Spaces separate cipher groups and are preserved.",
-        args: [],
-        run: (input) => csGoldbugRun(input, true)
+        description: "Direction selects Encode or Decode. Navajo code-talker decoder: matches any of the published words for each letter. A double space becomes a word gap; a newline is kept.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Navajo Code Talkers (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNavajoRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNavajoRun(input, false)
+            }
+        }
     },
     {
-        name: "Hodor Encode",
+        name: "Tap / Knock Code (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Hodor text: each letter becomes a Hodor word (HODOR, Hodor!, hodor? and so on). The original tool strips existing H, O, D and R letters before encoding; this recreation does the same.",
-        args: [],
-        run: (input) => csHodorRun(input, false)
+        description: "Direction selects Encode or Decode. Tap or knock decoder: reads number pairs or dot groups back to letters. Use the same format and grid as the encoder.",
+        args: [{"name":"Format","type":"option","value":["Numbers","Dots"]},{"name":"Grid","type":"option","value":["5 x 5 (A-Z, C/K)","6 x 6 (A-Z, 0-9)"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Tap / Knock Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Format","Grid"],
+                defaults: ["Numbers","5 x 5 (A-Z, C/K)"],
+                run: (input, args) => csTapRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Format","Grid"],
+                defaults: ["Numbers","5 x 5 (A-Z, C/K)"],
+                run: (input, args) => csTapRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
-        name: "Hodor Decode",
+        name: "Number Pad Lines (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Hodor decoder: reads the Hodor words back to letters. Words are separated by whitespace and unrecognised words are ignored.",
-        args: [],
-        run: (input) => csHodorRun(input, true)
+        description: "Direction selects Encode or Decode. Number-pad line decoder: reads the key paths back to letters and digits. Tokens that are already plain letters or digits pass through; unknown paths become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Number Pad Lines (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNumberPadRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csNumberPadRun(input, false)
+            }
+        }
     },
     {
-        name: "Nak Nak Encode",
+        name: "Brainfuck & Ook! (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Nak Nak: turns each UTF-16 code unit into two hexadecimal digits, then writes each digit as a Nak word. The result is a space-separated stream.",
-        args: [],
-        run: (input) => csNakRun(input, false)
+        description: "Direction selects Encode or Decode. Runs a Brainfuck, Ook! or short Ook! program and returns its output. Input commands (,) read from empty input, so they produce zero bytes.",
+        args: [{"name":"Mode","type":"option","value":["Brainfuck","Ook!","Short Ook!"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Brainfuck & Ook! (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Mode"],
+                defaults: ["Brainfuck"],
+                run: (input, args) => csBfOokRun(input, args[0], true)
+            },
+            "Encode": {
+                args: ["Mode"],
+                defaults: ["Brainfuck"],
+                run: (input, args) => csBfOokRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Nak Nak Decode",
+        name: "Cow (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Nak Nak decoder: reads pairs of Nak words as hexadecimal digits and rebuilds the original characters. Unknown words are reported in [?brackets?].",
-        args: [],
-        run: (input) => csNakRun(input, true)
+        description: "Direction selects Encode or Decode. Cow interpreter: runs a Cow program and returns everything it prints. The twelve commands handle tape movement, arithmetic, loops, I/O and the two storage registers.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Cow (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csCowDecode(input)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csCowEncode(input)
+            }
+        }
     },
     {
-        name: "Navajo Code Talkers Encode",
+        name: "Clock Code (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Navajo code-talker alphabet: each letter becomes the first Navajo word for it (Wol-La-Chee for A, Shush for B, and so on). Non-letters pass through, with a double space marking a word gap.",
-        args: [],
-        run: (input) => csNavajoRun(input, false)
+        description: "Direction selects Encode or Decode. Clock code decoder: reads colon-separated clock values back to letters and turns 00 into a space. Unknown values are left in the output as text.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Clock Code (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csClockRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csClockRun(input, false)
+            }
+        }
     },
     {
-        name: "Navajo Code Talkers Decode",
+        name: "Five Needle Telegraph (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Navajo code-talker decoder: matches any of the published words for each letter. A double space becomes a word gap; a newline is kept.",
-        args: [],
-        run: (input) => csNavajoRun(input, true)
+        description: "Direction selects Encode or Decode. Five-needle telegraph decoder: reads groups of five slash, pipe and backslash symbols back to letters. Unknown groups become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Five Needle Telegraph (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csFiveNeedleRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csFiveNeedleRun(input, false)
+            }
+        }
     },
     {
-        name: "Tap / Knock Code Encode",
+        name: "Kenny (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Tap or knock code: maps letters (and digits in the 6 x 6 grid) to row-column pairs. Numbers writes 11 23, Dots writes . ..; choose the grid used by the message.",
-        args: [{"name":"Format","type":"option","value":["Numbers","Dots"]},{"name":"Grid","type":"option","value":["5 x 5 (A-Z, C/K)","6 x 6 (A-Z, 0-9)"]}],
-        run: (input, args) => csTapRun(input, args[0], args[1], false)
+        description: "Direction selects Encode or Decode. Kenny decoder: reads runs of three m, f and p syllables back to letters. Characters outside the code are preserved and unknown groups become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Kenny (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csKennyRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csKennyRun(input, false)
+            }
+        }
     },
     {
-        name: "Tap / Knock Code Decode",
+        name: "Leet (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Tap or knock decoder: reads number pairs or dot groups back to letters. Use the same format and grid as the encoder.",
-        args: [{"name":"Format","type":"option","value":["Numbers","Dots"]},{"name":"Grid","type":"option","value":["5 x 5 (A-Z, C/K)","6 x 6 (A-Z, 0-9)"]}],
-        run: (input, args) => csTapRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Leet decoder: reads numbers, symbols and HTML entities back to uppercase letters. Leet is ambiguous, so this takes the longest matching symbol and its preferred letter.",
+        args: [{"name":"Style","type":"option","value":["Light","Classic","Advanced","HTML-safe"]},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Leet (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csLeetRun(input, "Advanced", true)
+            },
+            "Encode": {
+                args: ["Style"],
+                defaults: ["Light"],
+                run: (input, args) => csLeetRun(input, args[0], false)
+            }
+        }
     },
     {
-        name: "Number Pad Lines Encode",
+        name: "Morse (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Number-pad line code: traces each letter or digit on a phone keypad and writes the keys it passes through, from 7295 for A through 793146 for 9. Spaces are dropped.",
-        args: [],
-        run: (input) => csNumberPadRun(input, false)
-    },
-    {
-        name: "Number Pad Lines Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Number-pad line decoder: reads the key paths back to letters and digits. Tokens that are already plain letters or digits pass through; unknown paths become question marks.",
-        args: [],
-        run: (input) => csNumberPadRun(input, true)
-    },
-    {
-        name: "Brainfuck & Ook! Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Compiles text to a Brainfuck program, or writes that program in Ook! or short Ook! notation. Each byte is emitted from a fresh cell, so the result runs in any standard interpreter.",
-        args: [{"name":"Mode","type":"option","value":["Brainfuck","Ook!","Short Ook!"]}],
-        run: (input, args) => csBfOokRun(input, args[0], false)
-    },
-    {
-        name: "Brainfuck & Ook! Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Runs a Brainfuck, Ook! or short Ook! program and returns its output. Input commands (,) read from empty input, so they produce zero bytes.",
-        args: [{"name":"Mode","type":"option","value":["Brainfuck","Ook!","Short Ook!"]}],
-        run: (input, args) => csBfOokRun(input, args[0], true)
-    },
-    {
-        name: "Cow Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Cow language: compiles text into a Cow program built from the twelve moo commands. It is the same generated code shape as the CacheSleuth tool and prints the original text when run.",
-        args: [],
-        run: (input) => csCowEncode(input)
-    },
-    {
-        name: "Cow Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Cow interpreter: runs a Cow program and returns everything it prints. The twelve commands handle tape movement, arithmetic, loops, I/O and the two storage registers.",
-        args: [],
-        run: (input) => csCowDecode(input)
-    },
-    {
-        name: "Clock Code Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Clock code: A is AM, B through Y are the hours 1-24, Z is PM and a word gap is 00. Values are separated by colons, so ABC becomes AM:1:2.",
-        args: [],
-        run: (input) => csClockRun(input, false)
-    },
-    {
-        name: "Clock Code Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Clock code decoder: reads colon-separated clock values back to letters and turns 00 into a space. Unknown values are left in the output as text.",
-        args: [],
-        run: (input) => csClockRun(input, true)
-    },
-    {
-        name: "Five Needle Telegraph Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Cooke and Wheatstone five-needle telegraph: each letter becomes a five-symbol group of slashes and pipes. C, J, Q, V, X and Z are not in the alphabet and are dropped.",
-        args: [],
-        run: (input) => csFiveNeedleRun(input, false)
-    },
-    {
-        name: "Five Needle Telegraph Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Five-needle telegraph decoder: reads groups of five slash, pipe and backslash symbols back to letters. Unknown groups become question marks.",
-        args: [],
-        run: (input) => csFiveNeedleRun(input, true)
-    },
-    {
-        name: "Kenny Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Kenny code: turns each letter into a three-syllable m/f/p word, from mmm for A through ffp for Z. Letters are written as one continuous stream; other characters pass through.",
-        args: [],
-        run: (input) => csKennyRun(input, false)
-    },
-    {
-        name: "Kenny Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Kenny decoder: reads runs of three m, f and p syllables back to letters. Characters outside the code are preserved and unknown groups become question marks.",
-        args: [],
-        run: (input) => csKennyRun(input, true)
-    },
-    {
-        name: "Leet Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Leet or visual substitution: replaces letters with lookalike numbers and symbols. Light maps the six classic letters, Classic adds more, Advanced covers A-Z, and HTML-safe avoids angle brackets.",
-        args: [{"name":"Style","type":"option","value":["Light","Classic","Advanced","HTML-safe"]}],
-        run: (input, args) => csLeetRun(input, args[0], false)
-    },
-    {
-        name: "Leet Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Leet decoder: reads numbers, symbols and HTML entities back to uppercase letters. Leet is ambiguous, so this takes the longest matching symbol and its preferred letter.",
-        args: [],
-        run: (input) => csLeetRun(input, "Advanced", true)
-    },
-    {
-        name: "Morse Encode",
-        group: "CacheSleuth · Code tools",
-        description: "International Morse: letters are separated by the chosen separator and words by a doubled separator. The puzzle variants can reverse the stream, swap dots and dashes, or do both.",
-        args: [{"name":"Variant","type":"option","value":["Standard","Reverse sequence","Swap dots and dashes","Reverse and swap"]},{"name":"Separator","type":"string","value":"/"}],
-        run: (input, args) => csMorseRun(input, args[0], args[1], false)
-    },
-    {
-        name: "Morse Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Morse decoder: reads the chosen separator as a letter gap and a doubled separator as a word gap, then applies the same puzzle variant as the encoder.",
-        args: [{"name":"Variant","type":"option","value":["Standard","Reverse sequence","Swap dots and dashes","Reverse and swap"]},{"name":"Separator","type":"string","value":"/"}],
-        run: (input, args) => csMorseRun(input, args[0], args[1], true)
+        description: "Direction selects Encode or Decode. Morse decoder: reads the chosen separator as a letter gap and a doubled separator as a word gap, then applies the same puzzle variant as the encoder.",
+        args: [{"name":"Variant","type":"option","value":["Standard","Reverse sequence","Swap dots and dashes","Reverse and swap"]},{"name":"Separator","type":"string","value":"/"},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Morse (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Variant","Separator"],
+                defaults: ["Standard","/"],
+                run: (input, args) => csMorseRun(input, args[0], args[1], true)
+            },
+            "Encode": {
+                args: ["Variant","Separator"],
+                defaults: ["Standard","/"],
+                run: (input, args) => csMorseRun(input, args[0], args[1], false)
+            }
+        }
     },
     {
         name: "UnMorse Decode",
@@ -7268,88 +8046,130 @@ var CF_SPECS = [
         run: (input, args) => csUnmorseRun(input, args[0], args[1], args[2])
     },
     {
-        name: "PLANET Barcode Encode",
+        name: "PLANET Barcode (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "PLANET postal barcode: strips everything but digits, maps each digit to five short or tall bars, and frames the result with tall start and stop bars written as I.",
-        args: [],
-        run: (input) => csPlanetCodeRun(input, false)
+        description: "Direction selects Encode or Decode. PLANET barcode decoder: accepts i/I, . and |, or 0 and 1 as the two bar symbols, removes the frame and reads each five-bar group back to a digit.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("PLANET Barcode (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPlanetCodeRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPlanetCodeRun(input, false)
+            }
+        }
     },
     {
-        name: "PLANET Barcode Decode",
+        name: "POSTNET Barcode (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "PLANET barcode decoder: accepts i/I, . and |, or 0 and 1 as the two bar symbols, removes the frame and reads each five-bar group back to a digit.",
-        args: [],
-        run: (input) => csPlanetCodeRun(input, true)
+        description: "Direction selects Encode or Decode. POSTNET barcode decoder: normalises the two bar symbols, strips the start and stop bars and maps every five bars back to its digit. Non-digits are ignored.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("POSTNET Barcode (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPostnetCodeRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPostnetCodeRun(input, false)
+            }
+        }
     },
     {
-        name: "POSTNET Barcode Encode",
+        name: "Punycode (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "POSTNET postal barcode: keeps only digits, maps each one to the POSTNET five-bar pattern, and frames the barcode with tall I bars at both ends.",
-        args: [],
-        run: (input) => csPostnetCodeRun(input, false)
+        description: "Direction selects Encode or Decode. Punycode decoder: converts every xn-- domain label back to Unicode. Labels without the prefix are left as they are; a bad label is reported on its own line.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Punycode (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPunycodeRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csPunycodeRun(input, false)
+            }
+        }
     },
     {
-        name: "POSTNET Barcode Decode",
+        name: "TAPIR Substitution (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "POSTNET barcode decoder: normalises the two bar symbols, strips the start and stop bars and maps every five bars back to its digit. Non-digits are ignored.",
-        args: [],
-        run: (input) => csPostnetCodeRun(input, true)
+        description: "Direction selects Encode or Decode. TAPIR decoder: reads the digit stream two at a time, using the single-digit letters when needed and switching modes on 82 and 81. Unknown codes become question marks.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("TAPIR Substitution (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csTapirRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csTapirRun(input, false)
+            }
+        }
     },
     {
-        name: "Punycode Encode",
+        name: "Tomtom (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Punycode (RFC 3492): converts each domain label containing a non-ASCII character to its xn-- form. ASCII labels are left alone and each line is handled separately.",
-        args: [],
-        run: (input) => csPunycodeRun(input, false)
+        description: "Direction selects Encode or Decode. Tomtom decoder: reads space-separated slash and backslash groups, matching the longest known pattern first. Unrecognised characters are passed through.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("Tomtom (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: [],
+                defaults: [],
+                run: (input) => csTomtomRun(input, true)
+            },
+            "Encode": {
+                args: [],
+                defaults: [],
+                run: (input) => csTomtomRun(input, false)
+            }
+        }
     },
     {
-        name: "Punycode Decode",
+        name: "MIC Yellow Dots (Encode/Decode)",
         group: "CacheSleuth · Code tools",
-        description: "Punycode decoder: converts every xn-- domain label back to Unicode. Labels without the prefix are left as they are; a bad label is reported on its own line.",
-        args: [],
-        run: (input) => csPunycodeRun(input, true)
-    },
-    {
-        name: "TAPIR Substitution Encode",
-        group: "CacheSleuth · Code tools",
-        description: "TAPIR substitution table: A, E, I, N and R use one digit, other letters use two, and 82 switches into digit and punctuation mode until 81. The digit stream is grouped in fives.",
-        args: [],
-        run: (input) => csTapirRun(input, false)
-    },
-    {
-        name: "TAPIR Substitution Decode",
-        group: "CacheSleuth · Code tools",
-        description: "TAPIR decoder: reads the digit stream two at a time, using the single-digit letters when needed and switching modes on 82 and 81. Unknown codes become question marks.",
-        args: [],
-        run: (input) => csTapirRun(input, true)
-    },
-    {
-        name: "Tomtom Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Tomtom drum code: maps A-Z to slash and backslash patterns, from / for A through the longest pattern for Z, with a space between letters. Other characters are dropped.",
-        args: [],
-        run: (input) => csTomtomRun(input, false)
-    },
-    {
-        name: "Tomtom Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Tomtom decoder: reads space-separated slash and backslash groups, matching the longest known pattern first. Unrecognised characters are passed through.",
-        args: [],
-        run: (input) => csTomtomRun(input, true)
-    },
-    {
-        name: "MIC Yellow Dots Encode",
-        group: "CacheSleuth · Code tools",
-        description: "Draws the Xerox DocuColor Machine Identification Code grid from the print fields: date and time plus the up-to-8-digit serial number, with odd row and column parity filled in. The output is eight lines of 15 characters, `o` for a dot and `.` for a blank.",
-        args: [{"name":"Year","type":"number","value":2005},{"name":"Month","type":"number","value":10},{"name":"Day","type":"number","value":17},{"name":"Hour","type":"number","value":14},{"name":"Minute","type":"number","value":23},{"name":"Serial number","type":"string","value":"21052857"},{"name":"Column 15","type":"number","value":0}],
-        run: (input, args) => micEncodeRun(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
-    },
-    {
-        name: "MIC Yellow Dots Decode",
-        group: "CacheSleuth · Code tools",
-        description: "Decodes a 15x8 Xerox DocuColor tracking grid (`o`, `x`, `1`, `#`, `*`, `@` or `●` is a dot; anything else is empty). Checks odd row and column parity, then reads the date, time, serial number and the EFF column table. Mirror and Flip orient a reflected or upside-down grid.",
-        args: [{"name":"Grid","type":"text","value":""},{"name":"Mirror","type":"boolean","value":false},{"name":"Flip","type":"boolean","value":false}],
-        run: (input, args) => micDecodeRun(args[0] || input, args[1], args[2])
+        description: "Direction selects Encode or Decode. Decodes a 15x8 Xerox DocuColor tracking grid (`o`, `x`, `1`, `#`, `*`, `@` or `●` is a dot; anything else is empty). Checks odd row and column parity, then reads the date, time, serial number and the EFF column table. Mirror and Flip orient a reflected or upside-down grid.",
+        args: [{"name":"Grid","type":"text","value":""},{"name":"Mirror","type":"boolean","value":false},{"name":"Flip","type":"boolean","value":false},{"name":"Year","type":"number","value":2005},{"name":"Month","type":"number","value":10},{"name":"Day","type":"number","value":17},{"name":"Hour","type":"number","value":14},{"name":"Minute","type":"number","value":23},{"name":"Serial number","type":"string","value":"21052857"},{"name":"Column 15","type":"number","value":0},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        run: function (input, args) {
+            return cfRunDirection("MIC Yellow Dots (Encode/Decode)", input, args);
+        },
+        directions: {
+            "Decode": {
+                args: ["Grid","Mirror","Flip"],
+                defaults: ["",false,false],
+                run: (input, args) => micDecodeRun(args[0] || input, args[1], args[2])
+            },
+            "Encode": {
+                args: ["Year","Month","Day","Hour","Minute","Serial number","Column 15"],
+                defaults: [2005,10,17,14,23,"21052857",0],
+                run: (input, args) => micEncodeRun(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+            }
+        }
     },
     {
         name: "Magic",
@@ -7359,6 +8179,386 @@ var CF_SPECS = [
         run: (input, args) => input
     }
 ];
+var CF_BUILTIN_SPECS = [
+    {
+        name: "A1Z26 Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Converts alphabet order numbers into their corresponding alphabet character. e.g. 1 becomes a and 2 becomes b.",
+        args: [{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"A1Z26 Cipher Decode","module":"Ciphers","inputType":"string","outputType":"string","args":["Delimiter"],"defaults":["Space"]},"Encode":{"op":"A1Z26 Cipher Encode","module":"Ciphers","inputType":"string","outputType":"string","args":["Delimiter"],"defaults":["Space"]}}
+    },
+    {
+        name: "AMF (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Action Message Format (AMF) is a binary format used to serialize object graphs such as ActionScript objects and XML, or send messages between an Adobe Flash client and a remote service, usually a Flash Media Server or third party alternatives.",
+        args: [{"name":"Format","type":"option","value":["AMF0","AMF3"],"defaultIndex":1,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"AMF Decode","module":"Encodings","inputType":"ArrayBuffer","outputType":"JSON","args":["Format"],"defaults":["AMF3"]},"Encode":{"op":"AMF Encode","module":"Encodings","inputType":"JSON","outputType":"ArrayBuffer","args":["Format"],"defaults":["AMF3"]}}
+    },
+    {
+        name: "Affine Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. The Affine cipher is a type of monoalphabetic substitution cipher. To decrypt, each letter in an alphabet is mapped to its numeric equivalent, decrypted by a mathematical function, and converted back to a letter.",
+        args: [{"name":"a","type":"number","value":1,"integer":false,"allowEmpty":true},{"name":"b","type":"number","value":0,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Affine Cipher Decode","module":"Ciphers","inputType":"string","outputType":"string","args":["a","b"],"defaults":[1,0]},"Encode":{"op":"Affine Cipher Encode","module":"Ciphers","inputType":"string","outputType":"string","args":["a","b"],"defaults":[1,0]}}
+    },
+    {
+        name: "Bacon Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Bacon's cipher or the Baconian cipher is a method of steganography devised by Francis Bacon in 1605. A message is concealed in the presentation of text, rather than its content.",
+        args: [{"name":"Alphabet","type":"option","value":["Standard (I=J and U=V)","Complete"],"integer":false,"allowEmpty":true},{"name":"Translation","type":"option","value":["0/1","A/B","Case","A-M/N-Z first letter"],"integer":false,"allowEmpty":true},{"name":"Invert Translation","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Keep extra characters","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Bacon Cipher Decode","module":"Default","inputType":"string","outputType":"string","args":["Alphabet","Translation","Invert Translation"],"defaults":["Standard (I=J and U=V)","0/1",false]},"Encode":{"op":"Bacon Cipher Encode","module":"Default","inputType":"string","outputType":"string","args":["Alphabet","Translation","Keep extra characters","Invert Translation"],"defaults":["Standard (I=J and U=V)","0/1",false,false]}}
+    },
+    {
+        name: "Bifid Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. The Bifid cipher is a cipher which uses a Polybius square in conjunction with transposition, which can be fairly difficult to decipher without knowing the alphabet keyword.",
+        args: [{"name":"Keyword","type":"string","value":"","integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Bifid Cipher Decode","module":"Ciphers","inputType":"string","outputType":"string","args":["Keyword"],"defaults":[""]},"Encode":{"op":"Bifid Cipher Encode","module":"Ciphers","inputType":"string","outputType":"string","args":["Keyword"],"defaults":[""]}}
+    },
+    {
+        name: "CBOR (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Concise Binary Object Representation (CBOR) is a binary data serialization format loosely based on JSON. Like JSON it allows the transmission of data objects that contain name–value pairs, but in a more concise manner. This increases processing and transfer speeds at the cost of human readability. It is defined in IETF RFC 8949.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"CBOR Decode","module":"Serialise","inputType":"ArrayBuffer","outputType":"JSON","args":[],"defaults":[]},"Encode":{"op":"CBOR Encode","module":"Serialise","inputType":"JSON","outputType":"ArrayBuffer","args":[],"defaults":[]}}
+    },
+    {
+        name: "Cetacean Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decode Cetacean Cipher input. e.g. EEEEEEEEEeeEeEEEEEEEEEEEEeeEeEEe becomes hi",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Cetacean Cipher Decode","module":"Ciphers","inputType":"string","outputType":"string","args":[],"defaults":[]},"Encode":{"op":"Cetacean Cipher Encode","module":"Ciphers","inputType":"string","outputType":"string","args":[],"defaults":[]}}
+    },
+    {
+        name: "Citrix CTX1 (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decodes strings in a Citrix CTX1 password format to plaintext.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Citrix CTX1 Decode","module":"Encodings","inputType":"ArrayBuffer","outputType":"string","args":[],"defaults":[]},"Encode":{"op":"Citrix CTX1 Encode","module":"Encodings","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "NetBIOS Name (Encode/Decode)",
+        description: "Direction selects Encode or Decode. NetBIOS names as seen across the client interface to NetBIOS are exactly 16 bytes long. Within the NetBIOS-over-TCP protocols, a longer representation is used. There are two levels of encoding. The first level maps a NetBIOS name into a domain system name. The second level maps the domain system name into the 'compressed' representation required for interaction with the domain name",
+        args: [{"name":"Offset","type":"number","value":65,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Decode NetBIOS Name","module":"Default","inputType":"byteArray","outputType":"byteArray","args":["Offset"],"defaults":[65]},"Encode":{"op":"Encode NetBIOS Name","module":"Default","inputType":"byteArray","outputType":"byteArray","args":["Offset"],"defaults":[65]}}
+    },
+    {
+        name: "text (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decodes text from the chosen character encoding. Supported charsets are: • UTF-8 (65001) • UTF-7 (65000) • UTF-16LE (1200) • UTF-16BE (1201) • UTF-32LE (12000) • UTF-32BE (12001) • IBM EBCDIC International (500) • IBM EBCDIC US-Canada (37) • IBM EBCDIC Multilingual/ROECE (Latin 2) (870) • IBM EBCDIC Greek Modern (875) • IBM EBCDIC French (1010) • IBM EBCDIC Turkish (Latin 5) (1026)",
+        args: [{"name":"Encoding","type":"option","value":["UTF-8 (65001)","UTF-7 (65000)","UTF-16LE (1200)","UTF-16BE (1201)","UTF-32LE (12000)","UTF-32BE (12001)","IBM EBCDIC International (500)","IBM EBCDIC US-Canada (37)","IBM EBCDIC Multilingual/ROECE (Latin 2) (870)","IBM EBCDIC Greek Modern (875)","IBM EBCDIC French (1010)","IBM EBCDIC Turkish (Latin 5) (1026)","IBM EBCDIC Latin 1/Open System (1047)","IBM EBCDIC Lao (1132/1133/1341)","IBM EBCDIC US-Canada (037 + Euro symbol) (1140)","IBM EBCDIC Germany (20273 + Euro symbol) (1141)","IBM EBCDIC Denmark-Norway (20277 + Euro symbol) (1142)","IBM EBCDIC Finland-Sweden (20278 + Euro symbol) (1143)","IBM EBCDIC Italy (20280 + Euro symbol) (1144)","IBM EBCDIC Latin America-Spain (20284 + Euro symbol) (1145)","IBM EBCDIC United Kingdom (20285 + Euro symbol) (1146)","IBM EBCDIC France (20297 + Euro symbol) (1147)","IBM EBCDIC International (500 + Euro symbol) (1148)","IBM EBCDIC Icelandic (20871 + Euro symbol) (1149)","IBM EBCDIC Germany (20273)","IBM EBCDIC Denmark-Norway (20277)","IBM EBCDIC Finland-Sweden (20278)","IBM EBCDIC Italy (20280)","IBM EBCDIC Latin America-Spain (20284)","IBM EBCDIC United Kingdom (20285)","IBM EBCDIC Japanese Katakana Extended (20290)","IBM EBCDIC France (20297)","IBM EBCDIC Arabic (20420)","IBM EBCDIC Greek (20423)","IBM EBCDIC Hebrew (20424)","IBM EBCDIC Korean Extended (20833)","IBM EBCDIC Thai (20838)","IBM EBCDIC Icelandic (20871)","IBM EBCDIC Cyrillic Russian (20880)","IBM EBCDIC Turkish (20905)","IBM EBCDIC Latin 1/Open System (1047 + Euro symbol) (20924)","IBM EBCDIC Cyrillic Serbian-Bulgarian (21025)","OEM United States (437)","OEM Greek (formerly 437G); Greek (DOS) (737)","OEM Baltic; Baltic (DOS) (775)","OEM Russian; Cyrillic + Euro symbol (808)","OEM Multilingual Latin 1; Western European (DOS) (850)","OEM Latin 2; Central European (DOS) (852)","OEM Cyrillic (primarily Russian) (855)","OEM Turkish; Turkish (DOS) (857)","OEM Multilingual Latin 1 + Euro symbol (858)","OEM Portuguese; Portuguese (DOS) (860)","OEM Icelandic; Icelandic (DOS) (861)","OEM Hebrew; Hebrew (DOS) (862)","OEM French Canadian; French Canadian (DOS) (863)","OEM Arabic; Arabic (864) (864)","OEM Nordic; Nordic (DOS) (865)","OEM Russian; Cyrillic (DOS) (866)","OEM Modern Greek; Greek, Modern (DOS) (869)","OEM Cyrillic (primarily Russian) + Euro Symbol (872)","Windows-874 Thai (874)","Windows-1250 Central European (1250)","Windows-1251 Cyrillic (1251)","Windows-1252 Latin (1252)","Windows-1253 Greek (1253)","Windows-1254 Turkish (1254)","Windows-1255 Hebrew (1255)","Windows-1256 Arabic (1256)","Windows-1257 Baltic (1257)","Windows-1258 Vietnam (1258)","ISO-8859-1 Latin 1 Western European (28591)","ISO-8859-2 Latin 2 Central European (28592)","ISO-8859-3 Latin 3 South European (28593)","ISO-8859-4 Latin 4 North European (28594)","ISO-8859-5 Latin/Cyrillic (28595)","ISO-8859-6 Latin/Arabic (28596)","ISO-8859-7 Latin/Greek (28597)","ISO-8859-8 Latin/Hebrew (28598)","ISO 8859-8 Hebrew (ISO-Logical) (38598)","ISO-8859-9 Latin 5 Turkish (28599)","ISO-8859-10 Latin 6 Nordic (28600)","ISO-8859-11 Latin/Thai (28601)","ISO-8859-13 Latin 7 Baltic Rim (28603)","ISO-8859-14 Latin 8 Celtic (28604)","ISO-8859-15 Latin 9 (28605)","ISO-8859-16 Latin 10 (28606)","ISO 2022 JIS Japanese with no halfwidth Katakana (50220)","ISO 2022 JIS Japanese with halfwidth Katakana (50221)","ISO 2022 Japanese JIS X 0201-1989 (1 byte Kana-SO/SI) (50222)","ISO 2022 Korean (50225)","ISO 2022 Simplified Chinese (50227)","ISO 6937 Non-Spacing Accent (20269)","EUC Japanese (51932)","EUC Simplified Chinese (51936)","EUC Korean (51949)","ISCII Devanagari (57002)","ISCII Bengali (57003)","ISCII Tamil (57004)","ISCII Telugu (57005)","ISCII Assamese (57006)","ISCII Oriya (57007)","ISCII Kannada (57008)","ISCII Malayalam (57009)","ISCII Gujarati (57010)","ISCII Punjabi (57011)","Japanese Shift-JIS (932)","Simplified Chinese GBK (936)","Korean (949)","Traditional Chinese Big5 (950)","US-ASCII (7-bit) (20127)","Simplified Chinese GB2312 (20936)","KOI8-R Russian Cyrillic (20866)","KOI8-U Ukrainian Cyrillic (21866)","Mazovia (Polish) MS-DOS (620)","Arabic (ASMO 708) (708)","Arabic (Transparent ASMO); Arabic (DOS) (720)","Kamenický (Czech) MS-DOS (895)","Korean (Johab) (1361)","MAC Roman (10000)","Japanese (Mac) (10001)","MAC Traditional Chinese (Big5) (10002)","Korean (Mac) (10003)","Arabic (Mac) (10004)","Hebrew (Mac) (10005)","Greek (Mac) (10006)","Cyrillic (Mac) (10007)","MAC Simplified Chinese (GB 2312) (10008)","Romanian (Mac) (10010)","Ukrainian (Mac) (10017)","Thai (Mac) (10021)","MAC Latin 2 (Central European) (10029)","Icelandic (Mac) (10079)","Turkish (Mac) (10081)","Croatian (Mac) (10082)","CNS Taiwan (Chinese Traditional) (20000)","TCA Taiwan (20001)","ETEN Taiwan (Chinese Traditional) (20002)","IBM5550 Taiwan (20003)","TeleText Taiwan (20004)","Wang Taiwan (20005)","Western European IA5 (IRV International Alphabet 5) (20105)","IA5 German (7-bit) (20106)","IA5 Swedish (7-bit) (20107)","IA5 Norwegian (7-bit) (20108)","T.61 (20261)","Japanese (JIS 0208-1990 and 0212-1990) (20932)","Korean Wansung (20949)","Extended/Ext Alpha Lowercase (21027)","Europa 3 (29001)","Atari ST/TT (47451)","HZ-GB2312 Simplified Chinese (52936)","Simplified Chinese GB18030 (54936)"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Decode text","module":"Encodings","inputType":"ArrayBuffer","outputType":"string","args":["Encoding"],"defaults":["UTF-8 (65001)"]},"Encode":{"op":"Encode text","module":"Encodings","inputType":"string","outputType":"ArrayBuffer","args":["Encoding"],"defaults":["UTF-8 (65001)"]}}
+    },
+    {
+        name: "BCD (To/From)",
+        description: "Direction selects To or From. Binary-Coded Decimal (BCD) is a class of binary encodings of decimal numbers where each decimal digit is represented by a fixed number of bits, usually four or eight. Special bit patterns are sometimes used for a sign.",
+        args: [{"name":"Scheme","type":"option","value":["8 4 2 1","7 4 2 1","4 2 2 1","2 4 2 1","8 4 -2 -1","Excess-3","IBM 8 4 2 1"],"integer":false,"allowEmpty":true},{"name":"Packed","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Signed","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Input format","type":"option","value":["Nibbles","Bytes","Raw"],"integer":false,"allowEmpty":true},{"name":"Output format","type":"option","value":["Nibbles","Bytes","Raw"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To BCD","module":"Default","inputType":"BigNumber","outputType":"string","args":["Scheme","Packed","Signed","Output format"],"defaults":["8 4 2 1",true,false,"Nibbles"]},"From":{"op":"From BCD","module":"Default","inputType":"string","outputType":"BigNumber","args":["Scheme","Packed","Signed","Input format"],"defaults":["8 4 2 1",true,false,"Nibbles"]}}
+    },
+    {
+        name: "Base (To/From)",
+        description: "Direction selects To or From. Converts a number to decimal from a given numerical base.",
+        args: [{"name":"Radix","type":"number","value":36,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base","module":"Default","inputType":"BigNumber","outputType":"string","args":["Radix"],"defaults":[36]},"From":{"op":"From Base","module":"Default","inputType":"string","outputType":"BigNumber","args":["Radix"],"defaults":[36]}}
+    },
+    {
+        name: "Base32 (To/From)",
+        description: "Direction selects To or From. Base32 is a notation for encoding arbitrary byte data using a restricted set of symbols that can be conveniently used by humans and processed by computers. It uses a smaller set of characters than Base64, usually the uppercase alphabet and the numbers 2 to 7.",
+        args: [{"name":"Alphabet","type":"editableOption","value":[{"name":"Standard","value":"A-Z2-7="},{"name":"Hex Extended","value":"0-9A-V="}],"integer":false,"allowEmpty":true},{"name":"Remove non-alphabet chars","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base32","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet"],"defaults":["A-Z2-7="]},"From":{"op":"From Base32","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet","Remove non-alphabet chars"],"defaults":["A-Z2-7=",true]}}
+    },
+    {
+        name: "Base45 (To/From)",
+        description: "Direction selects To or From. Base45 is a notation for encoding arbitrary byte data using a restricted set of symbols that can be conveniently used by humans and processed by computers. The high number base results in shorter strings than with the decimal or hexadecimal system. Base45 is optimized for usage with QR codes.",
+        args: [{"name":"Alphabet","type":"string","value":"0-9A-Z $%*+\\-./:","integer":false,"allowEmpty":true},{"name":"Remove non-alphabet chars","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base45","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet"],"defaults":["0-9A-Z $%*+\\-./:"]},"From":{"op":"From Base45","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet","Remove non-alphabet chars"],"defaults":["0-9A-Z $%*+\\-./:",true]}}
+    },
+    {
+        name: "Base58 (To/From)",
+        description: "Direction selects To or From. Base58 (similar to Base64) is a notation for encoding arbitrary byte data. It differs from Base64 by removing easily misread characters (i.e. l, I, 0 and O) to improve human readability. This operation decodes data from an ASCII string (with an alphabet of your choosing, presets included) back into its raw form. e.g. StV1DL6CwTryKyV becomes hello world Base58 is commonly used in cryptocu",
+        args: [{"name":"Alphabet","type":"editableOption","value":[{"name":"Bitcoin","value":"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"},{"name":"Ripple","value":"rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz"}],"integer":false,"allowEmpty":true},{"name":"Remove non-alphabet chars","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base58","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet"],"defaults":["123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"]},"From":{"op":"From Base58","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet","Remove non-alphabet chars"],"defaults":["123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz",true]}}
+    },
+    {
+        name: "Base62 (To/From)",
+        description: "Direction selects To or From. Base62 is a notation for encoding arbitrary byte data using a restricted set of symbols that can be conveniently used by humans and processed by computers. The high number base results in shorter strings than with the decimal or hexadecimal system.",
+        args: [{"name":"Alphabet","type":"string","value":"0-9A-Za-z","integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base62","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet"],"defaults":["0-9A-Za-z"]},"From":{"op":"From Base62","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet"],"defaults":["0-9A-Za-z"]}}
+    },
+    {
+        name: "Base64 (To/From)",
+        description: "Direction selects To or From. Base64 is a notation for encoding arbitrary byte data using a restricted set of symbols that can be conveniently used by humans and processed by computers. This operation decodes data from an ASCII Base64 string back into its raw format. e.g. aGVsbG8= becomes hello",
+        args: [{"name":"Alphabet","type":"editableOption","value":[{"name":"Standard (RFC 4648): A-Za-z0-9+/=","value":"A-Za-z0-9+/="},{"name":"URL safe (RFC 4648 §5): A-Za-z0-9-_","value":"A-Za-z0-9-_"},{"name":"Filename safe: A-Za-z0-9+-=","value":"A-Za-z0-9+\\-="},{"name":"itoa64: ./0-9A-Za-z=","value":"./0-9A-Za-z="},{"name":"XML: A-Za-z0-9_.","value":"A-Za-z0-9_."},{"name":"y64: A-Za-z0-9._-","value":"A-Za-z0-9._-"},{"name":"z64: 0-9a-zA-Z+/=","value":"0-9a-zA-Z+/="},{"name":"Radix-64 (RFC 4880): 0-9A-Za-z+/=","value":"0-9A-Za-z+/="},{"name":"Uuencoding: [space]-_","value":" -_"},{"name":"Xxencoding: +-0-9A-Za-z","value":"+\\-0-9A-Za-z"},{"name":"BinHex: !-,-0-689@A-NP-VX-Z[`a-fh-mp-r","value":"!-,-0-689@A-NP-VX-Z[`a-fh-mp-r"},{"name":"ROT13: N-ZA-Mn-za-m0-9+/=","value":"N-ZA-Mn-za-m0-9+/="},{"name":"UNIX crypt: ./0-9A-Za-z","value":"./0-9A-Za-z"},{"name":"Atom128: /128GhIoPQROSTeUbADfgHijKLM+n0pFWXY456xyzB7=39VaqrstJklmNuZvwcdEC","value":"/128GhIoPQROSTeUbADfgHijKLM+n0pFWXY456xyzB7=39VaqrstJklmNuZvwcdEC"},{"name":"Megan35: 3GHIJKLMNOPQRSTUb=cdefghijklmnopWXYZ/12+406789VaqrstuvwxyzABCDEF5","value":"3GHIJKLMNOPQRSTUb=cdefghijklmnopWXYZ/12+406789VaqrstuvwxyzABCDEF5"},{"name":"Zong22: ZKj9n+yf0wDVX1s/5YbdxSo=ILaUpPBCHg8uvNO4klm6iJGhQ7eFrWczAMEq3RTt2","value":"ZKj9n+yf0wDVX1s/5YbdxSo=ILaUpPBCHg8uvNO4klm6iJGhQ7eFrWczAMEq3RTt2"},{"name":"Hazz15: HNO4klm6ij9n+J2hyf0gzA8uvwDEq3X1Q7ZKeFrWcVTts/MRGYbdxSo=ILaUpPBC5","value":"HNO4klm6ij9n+J2hyf0gzA8uvwDEq3X1Q7ZKeFrWcVTts/MRGYbdxSo=ILaUpPBC5"}],"integer":false,"allowEmpty":true},{"name":"Remove non-alphabet chars","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Strict mode","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base64","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet"],"defaults":["A-Za-z0-9+/="]},"From":{"op":"From Base64","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet","Remove non-alphabet chars","Strict mode"],"defaults":["A-Za-z0-9+/=",true,false]}}
+    },
+    {
+        name: "Base85 (To/From)",
+        description: "Direction selects To or From. Base85 (also called Ascii85) is a notation for encoding arbitrary byte data. It is usually more efficient that Base64. This operation decodes data from an ASCII string (with an alphabet of your choosing, presets included). e.g. BOu!rD]j7BEbo7 becomes hello world Base85 is commonly used in Adobe's PostScript and PDF file formats.",
+        args: [{"name":"Alphabet","type":"editableOption","value":[{"name":"Standard","value":"!-u"},{"name":"Z85 (ZeroMQ)","value":"0-9a-zA-Z.\\-:+=^!/*?&<>()[]{}@%$#"},{"name":"IPv6","value":"0-9A-Za-z!#$%&()*+\\-;<=>?@^_`{|}~"}],"integer":false,"allowEmpty":true},{"name":"Remove non-alphabet chars","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"All-zero group char","type":"binaryShortString","value":"z","maxLength":1,"integer":false,"allowEmpty":true},{"name":"Include delimiter","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base85","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Alphabet","Include delimiter"],"defaults":["!-u",false]},"From":{"op":"From Base85","module":"Default","inputType":"string","outputType":"byteArray","args":["Alphabet","Remove non-alphabet chars","All-zero group char"],"defaults":["!-u",true,"z"]}}
+    },
+    {
+        name: "Base92 (To/From)",
+        description: "Direction selects To or From. Base92 is a notation for encoding arbitrary byte data using a restricted set of symbols that can be conveniently used by humans and processed by computers.",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Base92","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]},"From":{"op":"From Base92","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "Bech32 (To/From)",
+        description: "Direction selects To or From. Bech32 is an encoding scheme primarily used for Bitcoin SegWit addresses (BIP-0173). It uses a 32-character alphabet that excludes easily confused characters (1, b, i, o) and includes a checksum for error detection. Bech32m (BIP-0350) is an updated version used for Bitcoin Taproot addresses. Auto-detect will attempt Bech32 first, then Bech32m if the checksum fails. Output format options ",
+        args: [{"name":"Encoding","type":"option","value":["Auto-detect","Bech32","Bech32m"],"integer":false,"allowEmpty":true},{"name":"Output Format","type":"option","value":["Raw","Hex","Bitcoin scriptPubKey","HRP: Hex","JSON"],"integer":false,"allowEmpty":true},{"name":"Human-Readable Part (HRP)","type":"string","value":"bc","integer":false,"allowEmpty":true},{"name":"Input Format","type":"option","value":["Raw bytes","Hex"],"integer":false,"allowEmpty":true},{"name":"Mode","type":"option","value":["Generic","Bitcoin SegWit"],"integer":false,"allowEmpty":true},{"name":"Witness Version","type":"number","value":0,"hint":"SegWit witness version (0-16). Only used in Bitcoin SegWit mode.","integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Bech32","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Human-Readable Part (HRP)","Encoding","Input Format","Mode","Witness Version"],"defaults":["bc","Bech32","Raw bytes","Generic",0]},"From":{"op":"From Bech32","module":"Default","inputType":"string","outputType":"string","args":["Encoding","Output Format"],"defaults":["Auto-detect","Raw"]}}
+    },
+    {
+        name: "Binary (To/From)",
+        description: "Direction selects To or From. Converts a binary string back into its raw form. e.g. 01001000 01101001 becomes Hi",
+        args: [{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF","None"],"integer":false,"allowEmpty":true},{"name":"Byte Length","type":"number","value":8,"min":1,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Binary","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Delimiter","Byte Length"],"defaults":["Space",8]},"From":{"op":"From Binary","module":"Default","inputType":"string","outputType":"byteArray","args":["Delimiter","Byte Length"],"defaults":["Space",8]}}
+    },
+    {
+        name: "Braille (To/From)",
+        description: "Direction selects To or From. Converts six-dot braille symbols to text.",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Braille","module":"Default","inputType":"string","outputType":"string","args":[],"defaults":[]},"From":{"op":"From Braille","module":"Default","inputType":"string","outputType":"string","args":[],"defaults":[]}}
+    },
+    {
+        name: "COBS (To/From)",
+        description: "Direction selects To or From. Decodes COBS encoded bytes",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To COBS","module":"Default","inputType":"byteArray","outputType":"byteArray","args":[],"defaults":[]},"From":{"op":"From COBS","module":"Default","inputType":"byteArray","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "Case Insensitive Regex (To/From)",
+        description: "Direction selects To or From. Converts a case-insensitive regex string to a case sensitive regex string (no guarantee on it being the proper original casing) in case the i flag wasn't available at the time but now is, or you need it to be case-sensitive again. e.g. [mM][oO][zZ][iI][lL][lL][aA]/[0-9].[0-9] .* becomes Mozilla/[0-9].[0-9] .*",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Case Insensitive Regex","module":"Default","inputType":"string","outputType":"string","args":[],"defaults":[]},"From":{"op":"From Case Insensitive Regex","module":"Default","inputType":"string","outputType":"string","args":[],"defaults":[]}}
+    },
+    {
+        name: "Charcode (To/From)",
+        description: "Direction selects To or From. Converts unicode character codes back into text. e.g. 0393 03b5 03b9 03ac 20 03c3 03bf 03c5 becomes Γειά σου",
+        args: [{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF"],"integer":false,"allowEmpty":true},{"name":"Base","type":"number","value":16,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Charcode","module":"Default","inputType":"string","outputType":"string","args":["Delimiter","Base"],"defaults":["Space",16]},"From":{"op":"From Charcode","module":"Default","inputType":"string","outputType":"ArrayBuffer","args":["Delimiter","Base"],"defaults":["Space",16]}}
+    },
+    {
+        name: "Decimal (To/From)",
+        description: "Direction selects To or From. Converts the data from an ordinal integer array back into its raw form. e.g. 72 101 108 108 111 becomes Hello",
+        args: [{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF","Auto"],"integer":false,"allowEmpty":true},{"name":"Support signed values","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Decimal","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Delimiter","Support signed values"],"defaults":["Space",false]},"From":{"op":"From Decimal","module":"Default","inputType":"string","outputType":"byteArray","args":["Delimiter","Support signed values"],"defaults":["Space",false]}}
+    },
+    {
+        name: "Float (To/From)",
+        description: "Direction selects To or From. Convert from IEEE754 Floating Point Numbers",
+        args: [{"name":"Endianness","type":"option","value":["Big Endian","Little Endian"],"integer":false,"allowEmpty":true},{"name":"Size","type":"option","value":["Float (4 bytes)","Double (8 bytes)"],"integer":false,"allowEmpty":true},{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Float","module":"Default","inputType":"byteArray","outputType":"string","args":["Endianness","Size","Delimiter"],"defaults":["Big Endian","Float (4 bytes)","Space"]},"From":{"op":"From Float","module":"Default","inputType":"string","outputType":"byteArray","args":["Endianness","Size","Delimiter"],"defaults":["Big Endian","Float (4 bytes)","Space"]}}
+    },
+    {
+        name: "HTML Entity (To/From)",
+        description: "Direction selects To or From. Converts HTML entities back to characters e.g. &amp; becomes &",
+        args: [{"name":"Convert all characters","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Convert to","type":"option","value":["Named entities","Numeric entities","Hex entities"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To HTML Entity","module":"Encodings","inputType":"string","outputType":"string","args":["Convert all characters","Convert to"],"defaults":[false,"Named entities"]},"From":{"op":"From HTML Entity","module":"Encodings","inputType":"string","outputType":"string","args":[],"defaults":[]}}
+    },
+    {
+        name: "Hex (To/From)",
+        description: "Direction selects To or From. Converts a hexadecimal byte string back into its raw value. e.g. ce 93 ce b5 ce b9 ce ac 20 cf 83 ce bf cf 85 0a becomes the UTF-8 encoded string Γειά σου",
+        args: [{"name":"Delimiter","type":"option","value":["Auto","Space","Percent","Comma","Semi-colon","Colon","Line feed","CRLF","0x","0x with comma","\\x","None"],"integer":false,"allowEmpty":true},{"name":"Bytes per line","type":"number","value":0,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Hex","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Delimiter","Bytes per line"],"defaults":["Space",0]},"From":{"op":"From Hex","module":"Default","inputType":"string","outputType":"byteArray","args":["Delimiter"],"defaults":["Auto"]}}
+    },
+    {
+        name: "Hex Content (To/From)",
+        description: "Direction selects To or From. Translates hexadecimal bytes in text back to raw bytes. This format is used by SNORT for representing hex within ASCII text. e.g. foo|3d|bar becomes foo=bar.",
+        args: [{"name":"Convert","type":"option","value":["Only special chars","Only special chars including spaces","All chars"],"integer":false,"allowEmpty":true},{"name":"Print spaces between bytes","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Hex Content","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Convert","Print spaces between bytes"],"defaults":["Only special chars",false]},"From":{"op":"From Hex Content","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "Hexdump (To/From)",
+        description: "Direction selects To or From. Attempts to convert a hexdump back into raw data. This operation supports many different hexdump variations, but probably not all. Make sure you verify that the data it gives you is correct before continuing analysis.",
+        args: [{"name":"Width","type":"number","value":16,"min":1,"max":65536,"integer":false,"allowEmpty":true},{"name":"Upper case hex","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Include final length","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"UNIX format","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Hexdump","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Width","Upper case hex","Include final length","UNIX format"],"defaults":[16,false,false,false]},"From":{"op":"From Hexdump","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "MessagePack (To/From)",
+        description: "Direction selects To or From. Converts MessagePack encoded data to JSON. MessagePack is a computer data interchange format. It is a binary form for representing simple data structures like arrays and associative arrays.",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To MessagePack","module":"Code","inputType":"JSON","outputType":"ArrayBuffer","args":[],"defaults":[]},"From":{"op":"From MessagePack","module":"Code","inputType":"ArrayBuffer","outputType":"JSON","args":[],"defaults":[]}}
+    },
+    {
+        name: "Modhex (To/From)",
+        description: "Direction selects To or From. Converts a modhex byte string back into its raw value.",
+        args: [{"name":"Delimiter","type":"option","value":["Auto","Space","Percent","Comma","Semi-colon","Colon","Line feed","CRLF","None"],"integer":false,"allowEmpty":true},{"name":"Bytes per line","type":"number","value":0,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Modhex","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":["Delimiter","Bytes per line"],"defaults":["Space",0]},"From":{"op":"From Modhex","module":"Default","inputType":"string","outputType":"byteArray","args":["Delimiter"],"defaults":["Auto"]}}
+    },
+    {
+        name: "Morse Code (To/From)",
+        description: "Direction selects To or From. Translates Morse Code into (upper case) alphanumeric characters.",
+        args: [{"name":"Letter delimiter","type":"option","value":["Space","Line feed","CRLF","Forward slash","Backslash","Comma","Semi-colon","Colon"],"integer":false,"allowEmpty":true},{"name":"Word delimiter","type":"option","value":["Line feed","CRLF","Forward slash","Backslash","Comma","Semi-colon","Colon"],"integer":false,"allowEmpty":true},{"name":"Format options","type":"option","value":["-/.","_/.","Dash/Dot","DASH/DOT","dash/dot"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Morse Code","module":"Default","inputType":"string","outputType":"string","args":["Format options","Letter delimiter","Word delimiter"],"defaults":["-/.","Space","Line feed"]},"From":{"op":"From Morse Code","module":"Default","inputType":"string","outputType":"string","args":["Letter delimiter","Word delimiter"],"defaults":["Space","Line feed"]}}
+    },
+    {
+        name: "Octal (To/From)",
+        description: "Direction selects To or From. Converts an octal byte string back into its raw value. e.g. 316 223 316 265 316 271 316 254 40 317 203 316 277 317 205 becomes the UTF-8 encoded string Γειά σου",
+        args: [{"name":"Delimiter","type":"option","value":["Space","Comma","Semi-colon","Colon","Line feed","CRLF"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Octal","module":"Default","inputType":"byteArray","outputType":"string","args":["Delimiter"],"defaults":["Space"]},"From":{"op":"From Octal","module":"Default","inputType":"string","outputType":"byteArray","args":["Delimiter"],"defaults":["Space"]}}
+    },
+    {
+        name: "Punycode (To/From)",
+        description: "Direction selects To or From. Punycode is a way to represent Unicode with the limited character subset of ASCII supported by the Domain Name System. e.g. mnchen-3ya decodes to münchen",
+        args: [{"name":"Internationalised domain name","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Punycode","module":"Encodings","inputType":"string","outputType":"string","args":["Internationalised domain name"],"defaults":[false]},"From":{"op":"From Punycode","module":"Encodings","inputType":"string","outputType":"string","args":["Internationalised domain name"],"defaults":[false]}}
+    },
+    {
+        name: "Quoted Printable (To/From)",
+        description: "Direction selects To or From. Converts QP-encoded text back to standard text. This format is a content transfer encoding common in email messages. e.g. The quoted-printable encoded string hello=20world becomes hello world",
+        args: [{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To Quoted Printable","module":"Default","inputType":"ArrayBuffer","outputType":"string","args":[],"defaults":[]},"From":{"op":"From Quoted Printable","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "UNIX Timestamp (To/From)",
+        description: "Direction selects To or From. Converts a UNIX timestamp to a datetime string. e.g. 978346800 becomes Mon 1 January 2001 11:00:00 UTC A UNIX timestamp is a 32-bit value representing the number of seconds since January 1, 1970 UTC (the UNIX epoch).",
+        args: [{"name":"Units","type":"option","value":["Seconds (s)","Milliseconds (ms)","Microseconds (μs)","Nanoseconds (ns)"],"integer":false,"allowEmpty":true},{"name":"Treat as UTC","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Show parsed datetime","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["From","To"],"defaultIndex":0}],
+        defaultDirection: "From",
+        targets: {"To":{"op":"To UNIX Timestamp","module":"Default","inputType":"string","outputType":"string","args":["Units","Treat as UTC","Show parsed datetime"],"defaults":["Seconds (s)",true,true]},"From":{"op":"From UNIX Timestamp","module":"Default","inputType":"number","outputType":"string","args":["Units"],"defaults":["Seconds (s)"]}}
+    },
+    {
+        name: "Protobuf (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decodes any Protobuf encoded data to a JSON representation of the data using the field number as the field key. If a .proto schema is defined, the encoded data will be decoded with reference to the schema. Only one message instance will be decoded. Show Unknown Fields When a schema is used, this option shows fields that are present in the input data but not defined in the schema. S",
+        args: [{"name":"Schema (.proto text)","type":"text","value":"","hint":"Drag and drop is enabled on this ingredient","rows":8,"integer":false,"allowEmpty":true},{"name":"Show Unknown Fields","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Show Types","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Protobuf Decode","module":"Protobuf","inputType":"ArrayBuffer","outputType":"JSON","args":["Schema (.proto text)","Show Unknown Fields","Show Types"],"defaults":["",false,false]},"Encode":{"op":"Protobuf Encode","module":"Protobuf","inputType":"JSON","outputType":"ArrayBuffer","args":["Schema (.proto text)"],"defaults":[""]}}
+    },
+    {
+        name: "Rail Fence Cipher (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decodes Strings that were created using the Rail fence Cipher provided a key and an offset",
+        args: [{"name":"Key","type":"number","value":2,"integer":false,"allowEmpty":true},{"name":"Offset","type":"number","value":0,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Rail Fence Cipher Decode","module":"Ciphers","inputType":"string","outputType":"string","args":["Key","Offset"],"defaults":[2,0]},"Encode":{"op":"Rail Fence Cipher Encode","module":"Ciphers","inputType":"string","outputType":"string","args":["Key","Offset"],"defaults":[2,0]}}
+    },
+    {
+        name: "Rison (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Rison, a data serialization format optimized for compactness in URIs. Rison is a slight variation of JSON that looks vastly superior after URI encoding. Rison still expresses exactly the same set of data structures as JSON, so data can be translated back and forth without loss or guesswork.",
+        args: [{"name":"Decode Option","type":"editableOption","value":["Decode","Decode Object","Decode Array"],"integer":false,"allowEmpty":true},{"name":"Encode Option","type":"option","value":["Encode","Encode Object","Encode Array","Encode URI"],"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Rison Decode","module":"Encodings","inputType":"string","outputType":"JSON","args":["Decode Option"],"defaults":["Decode"]},"Encode":{"op":"Rison Encode","module":"Encodings","inputType":"JSON","outputType":"string","args":["Encode Option"],"defaults":["Encode"]}}
+    },
+    {
+        name: "URL (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Converts URI/URL percent-encoded characters back to their raw values. e.g. %3d becomes =",
+        args: [{"name":"Treat \"+\" as space","type":"boolean","value":true,"integer":false,"allowEmpty":true},{"name":"Encode all special chars","type":"boolean","value":false,"integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"URL Decode","module":"URL","inputType":"string","outputType":"string","args":["Treat \"+\" as space"],"defaults":[true]},"Encode":{"op":"URL Encode","module":"URL","inputType":"byteArray","outputType":"string","args":["Encode all special chars"],"defaults":[false]}}
+    },
+    {
+        name: "VarInt (Encode/Decode)",
+        description: "Direction selects Encode or Decode. Decodes a VarInt encoded integer. VarInt is an efficient way of encoding variable length integers and is commonly used with Protobuf.",
+        args: [{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"VarInt Decode","module":"Default","inputType":"byteArray","outputType":"string","args":[],"defaults":[]},"Encode":{"op":"VarInt Encode","module":"Default","inputType":"string","outputType":"byteArray","args":[],"defaults":[]}}
+    },
+    {
+        name: "Vigenère (Encode/Decode)",
+        description: "Direction selects Encode or Decode. The Vigenere cipher is a method of encrypting alphabetic text by using a series of different Caesar ciphers based on the letters of a keyword. It is a simple form of polyalphabetic substitution.",
+        args: [{"name":"Key","type":"string","value":"","integer":false,"allowEmpty":true},{"name":"Direction","type":"option","value":["Decode","Encode"],"defaultIndex":0}],
+        defaultDirection: "Decode",
+        targets: {"Decode":{"op":"Vigenère Decode","module":"Ciphers","inputType":"string","outputType":"string","args":["Key"],"defaults":[""]},"Encode":{"op":"Vigenère Encode","module":"Ciphers","inputType":"string","outputType":"string","args":["Key"],"defaults":[""]}}
+    }
+];
+var CF_SPEC_BY_NAME = {};
+var CF_BUILTIN_BY_NAME = {};
+for (var cfSpecIndex = 0; cfSpecIndex < CF_SPECS.length; cfSpecIndex++) {
+    CF_SPEC_BY_NAME[CF_SPECS[cfSpecIndex].name] = CF_SPECS[cfSpecIndex];
+}
+for (var cfBuiltinIndex = 0; cfBuiltinIndex < CF_BUILTIN_SPECS.length; cfBuiltinIndex++) {
+    CF_BUILTIN_BY_NAME[CF_BUILTIN_SPECS[cfBuiltinIndex].name] = CF_BUILTIN_SPECS[cfBuiltinIndex];
+}
+function cfRunDirection(name, input, args) {
+    var spec = CF_SPEC_BY_NAME[name];
+    if (!spec || !spec.directions) return null;
+    var list = args || [];
+    var count = spec.args.length;
+    var raw = list.length >= count ? list[count - 1] : "";
+    var direction = raw === "Encode" ? "Encode" : raw === "Decode" ? "Decode" : "Decode";
+    var target = spec.directions[direction] || spec.directions.Decode;
+    var out = [];
+    for (var j = 0; j < target.args.length; j++) {
+        var argName = target.args[j];
+        var idx = -1;
+        for (var i = 0; i < spec.args.length - 1; i++) {
+            if (spec.args[i].name === argName) { idx = i; break; }
+        }
+        var value = idx >= 0 ? list[idx] : undefined;
+        if (value === undefined || value === null) {
+            value = idx >= 0 ? cfArgDefault(spec.args[idx]) : (target.defaults ? target.defaults[j] : undefined);
+        }
+        out.push(value);
+    }
+    return target.run(String(input == null ? "" : input), out);
+}
+function cfDirectionFor(spec, list) {
+    var count = spec.args.length;
+    var raw = list && list.length >= count ? list[count - 1] : "";
+    if (raw && spec.targets && spec.targets[raw]) return raw;
+    return spec.defaultDirection;
+}
+function cfTarget(spec, direction) {
+    var target = spec.targets[direction] || spec.targets[spec.defaultDirection];
+    var modules = (self.OpModules = self.OpModules || {});
+    var mod = modules[target.module];
+    var cls = mod && mod[target.op];
+    if (typeof cls !== "function") {
+        throw new Error("The " + target.module + " module is required for " + spec.name + " (" + target.op + ").");
+    }
+    return {target: target, instance: new cls()};
+}
+function cfMappedArgs(spec, target, list) {
+    var out = [];
+    var names = target.args || [];
+    for (var j = 0; j < names.length; j++) {
+        var idx = -1;
+        for (var i = 0; i < spec.args.length; i++) {
+            if (spec.args[i].name === names[j]) { idx = i; break; }
+        }
+        var value = idx >= 0 && list ? list[idx] : undefined;
+        if (value === undefined || value === null) {
+            value = target.defaults && target.defaults[j] !== undefined ? target.defaults[j] : (idx >= 0 ? cfArgDefault(spec.args[idx]) : undefined);
+        }
+        out.push(value);
+    }
+    return out;
+}
+function cfRunBuiltin(spec, input, args) {
+    var list = args || [];
+    var direction = cfDirectionFor(spec, list);
+    var resolved = cfTarget(spec, direction);
+    var mapped = cfMappedArgs(spec, resolved.target, list);
+    return resolved.instance.run(input, mapped);
+}
 var CF_REGISTRY = (self.OpModules = self.OpModules || {});
 var CF_CONFIG = (self.OperationConfig = self.OperationConfig || {});
 // Inherit the engine's own Operation base class when it is present, so
@@ -7395,6 +8595,65 @@ function cfMakeClass(spec) {
         }
     };
 }
+function cfMakeBuiltinClass(spec) {
+    return class CipherFlowMergedOp extends CF_Base {
+        constructor() {
+            super();
+            this.name = spec.name;
+            this.module = CF_MODULE;
+            this.description = spec.description;
+            this.args = spec.args;
+        }
+        cfDirection() {
+            return cfDirectionFor(spec, this.ingValues || []);
+        }
+        get inputType() {
+            var target = spec.targets[this.cfDirection()] || spec.targets[spec.defaultDirection];
+            return target.inputType;
+        }
+        get outputType() {
+            var target = spec.targets[this.cfDirection()] || spec.targets[spec.defaultDirection];
+            return target.outputType;
+        }
+        get presentType() {
+            var target = spec.targets[this.cfDirection()] || spec.targets[spec.defaultDirection];
+            return target.outputType;
+        }
+        run(input, args) {
+            return cfRunBuiltin(spec, input, args || this.ingValues || []);
+        }
+        present(data, args) {
+            var list = args || this.ingValues || [];
+            var direction = cfDirectionFor(spec, list);
+            var resolved = cfTarget(spec, direction);
+            var mapped = cfMappedArgs(spec, resolved.target, list);
+            if (resolved.instance && typeof resolved.instance.present === "function") {
+                return resolved.instance.present(data, mapped);
+            }
+            return data;
+        }
+        highlight(pos, args) {
+            var list = args || this.ingValues || [];
+            var direction = cfDirectionFor(spec, list);
+            var resolved = cfTarget(spec, direction);
+            var mapped = cfMappedArgs(spec, resolved.target, list);
+            if (resolved.instance && typeof resolved.instance.highlight === "function") {
+                return resolved.instance.highlight(pos, mapped);
+            }
+            return false;
+        }
+        highlightReverse(pos, args) {
+            var list = args || this.ingValues || [];
+            var direction = cfDirectionFor(spec, list);
+            var resolved = cfTarget(spec, direction);
+            var mapped = cfMappedArgs(spec, resolved.target, list);
+            if (resolved.instance && typeof resolved.instance.highlightReverse === "function") {
+                return resolved.instance.highlightReverse(pos, mapped);
+            }
+            return false;
+        }
+    };
+}
 var CF_CLASSES = {};
 for (var s = 0; s < CF_SPECS.length; s++) {
     var spec = CF_SPECS[s];
@@ -7406,6 +8665,20 @@ for (var s = 0; s < CF_SPECS.length; s++) {
         inputType: "string",
         outputType: "string",
         args: spec.args,
+        flowControl: false
+    };
+}
+for (var b = 0; b < CF_BUILTIN_SPECS.length; b++) {
+    var bspec = CF_BUILTIN_SPECS[b];
+    CF_CLASSES[bspec.name] = cfMakeBuiltinClass(bspec);
+    var btarget = bspec.targets[bspec.defaultDirection] || bspec.targets[Object.keys(bspec.targets)[0]];
+    CF_CONFIG[bspec.name] = {
+        module: CF_MODULE,
+        name: bspec.name,
+        description: bspec.description,
+        inputType: btarget.inputType,
+        outputType: btarget.outputType,
+        args: bspec.args,
         flowControl: false
     };
 }

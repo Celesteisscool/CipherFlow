@@ -1,26 +1,22 @@
 ---
 name: ship-cipherflow
-description: Use only when the user explicitly asks to ship, push, or publish CipherFlow. Encodes the release-type question, version bump, rebuild, commit, and push rules.
+description: Use only when the user explicitly asks to ship, push, or publish CipherFlow. Encodes the default z version bump unless another release type is asked for, rebuild, commit, and push rules.
 ---
 
 # Ship CipherFlow
 
-"Ship", "push", and "publish" all mean the same release task: ask which release this is, bump the version, rebuild, commit source plus the rebuilt `index.html`, `Advanced/index.html` and `Simple/index.html`, and push. Do nothing else as part of the request — no unrelated fixes, refactors, reports, or polish.
+"Ship", "push", and "publish" all mean the same release task: bump the version, rebuild, commit source plus the rebuilt `index.html`, `Advanced/index.html` and `Simple/index.html`, and push. Do nothing else as part of the request — no unrelated fixes, refactors, reports, or polish.
 
-## 1. Ask the version question first
+## 1. Choose the version
 
-Before editing `package.json` or staging anything, ask:
+Default to a z commit (average/WIP) unless the user asks for another release type. Do not ask the release question by default. If the request names proud, good, or new feature/small update, use that; otherwise use average/WIP.
 
-> Which release is this: proud, good, new feature/small update, or average/WIP?
-
-Wait for the answer. If the request already names one of the four release types, use that answer instead of asking again.
-
-| Answer | New version |
+| Release type | New version |
 | --- | --- |
 | proud | `(w+1).0.0.0` |
 | good | `w.(x+1).0.0` |
 | new feature / small update | `w.x.(y+1).0` |
-| average / WIP | `w.x.y.(z+1)` |
+| average / WIP (default) | `w.x.y.(z+1)` |
 
 The release number is the top-level `"version"` in `package.json`, always `w.x.y.z`. The build writes it into the rebuilt pages. Never edit the number in a built page directly.
 
@@ -69,4 +65,3 @@ Then push. That completes a shipping request; do not add release tags, changelog
 - The worktree has unrelated changes that would end up in the release commit.
 - The build fails for a reason the generated inputs cannot fix.
 - The version in `package.json` is not `w.x.y.z`.
-- The user has not answered the release-type question.

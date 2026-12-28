@@ -1389,6 +1389,23 @@ select.control { padding-right: 4px; }
     font-weight: 600;
 }
 .seg button.on { background: color-mix(in srgb, var(--node-accent) 14%, transparent); color: color-mix(in srgb, var(--node-accent) 82%, var(--ink)); }
+/* Decode/Encode on a stego card: the Simple page's mode switch, at full card width. */
+.seg.direction-switch {
+    display: flex;
+    height: 30px;
+    padding: 2px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+}
+.seg.direction-switch button {
+    flex: 1 1 0;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+}
+.seg.direction-switch button.on { background: var(--accent); color: var(--on-accent); }
 .preview { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
 /* Output bodies keep a minimum height and centre their content, so short results sit
  * in the middle of the node instead of hugging a corner. */

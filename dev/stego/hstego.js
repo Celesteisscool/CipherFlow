@@ -933,6 +933,234 @@ var CF_HSTEGO = (function () {
         return extractPlanes(jpeg.planes, password, options, jpegChannelCapacity, jpeg);
     }
 
+    /* ------------------------------------------------------ hide direction */
+    function randomBytes(count) {
+        var out = new Uint8Array(count);
+        var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+        if (source && typeof source.getRandomValues === "function") {
+            source.getRandomValues(out);
+        } else {
+            for (var i = 0; i < count; i++) out[i] = Math.floor(Math.random() * 256);
+        }
+        return out;
+    }
+
+    // AES-EAX encryption: the same MAC-then-CTR construction eaxDecrypt reverses.
+    function eaxEncrypt(key, nonce, plaintext) {
+        key = toBytes(key);
+        nonce = toBytes(nonce);
+        plaintext = toBytes(plaintext);
+        if (key.length !== 32) fail("AES-EAX needs a 32-byte key.");
+        if (nonce.length !== BLOCK) fail("the EAX nonce is not 16 bytes.");
+        var rounds = aesRounds(key);
+        var nonceMac = cmacWithRounds(rounds, concatBytes(domainBlock(0), nonce));
+        var ciphertext = ctrCrypt(rounds, nonceMac, plaintext);
+        var headerMac = cmacWithRounds(rounds, domainBlock(1));
+        var ciphertextMac = cmacWithRounds(rounds, concatBytes(domainBlock(2), ciphertext));
+        var tag = new Uint8Array(BLOCK);
+        for (var i = 0; i < BLOCK; i++) tag[i] = nonceMac[i] ^ headerMac[i] ^ ciphertextMac[i];
+        return {ciphertext: ciphertext, tag: tag};
+    }
+
+    // The STC embed, greedily: every syndrome row owns its own block of columns and the
+    // matrix's first row bit is always set, so flipping a block's first column fixes that
+    // row and touches only the rows that come after it.
+    function stcEmbedBits(vector, messageBits, matrixHeight) {
+        var M = messageBits ? messageBits.length : 0;
+        var source = toBytes(vector);
+        if (!M) return new Uint8Array(source);
+        if (matrixHeight == null) matrixHeight = 10;
+        if (!Number.isInteger(matrixHeight) || matrixHeight < 2 || matrixHeight > 31) {
+            fail("invalid STC constraint height " + matrixHeight + ".");
+        }
+        var n = source.length;
+        if (n < M) fail("the STC message is longer than its cover vector.");
+
+        var invalpha = n / M;
+        var shorter = Math.floor(invalpha);
+        var longer = Math.ceil(invalpha);
+        var columnsShort = getMatrix(shorter, matrixHeight);
+        var columnsLong = getMatrix(longer, matrixHeight);
+        var widths = new Uint32Array(M);
+        var longMatrix = new Uint8Array(M);
+        var heights = new Uint32Array(M);
+        var starts = new Uint32Array(M);
+        var worm = 0;
+        var i, j;
+        for (i = 0; i < M; i++) {
+            if (worm + longer <= (i + 1) * invalpha + 0.5) {
+                longMatrix[i] = 1;
+                widths[i] = longer;
+                worm += longer;
+            } else {
+                widths[i] = shorter;
+                worm += shorter;
+            }
+        }
+
+        var y = new Uint8Array(n);
+        for (i = 0; i < n; i++) y[i] = source[i] ? 1 : 0;
+        var bits = new Uint8Array(M + matrixHeight);
+        var index = 0;
+        var height = matrixHeight;
+        for (var s = 0; s < M; s++) {
+            starts[s] = index;
+            heights[s] = height;
+            var columns = longMatrix[s] ? columnsLong : columnsShort;
+            for (var k = 0; k < widths[s] && index < n; k++, index++) {
+                if (!y[index]) continue;
+                var column = columns[k];
+                for (j = 0; j < height; j++) bits[s + j] ^= (column >> j) & 1;
+            }
+            if (M - s <= matrixHeight) height--;
+        }
+
+        for (s = 0; s < M; s++) {
+            if (bits[s] === (messageBits[s] & 1)) continue;
+            var columns2 = longMatrix[s] ? columnsLong : columnsShort;
+            // The first column of a block usually carries the row bit, but one width does
+            // not, so take the first column that does.
+            var pick = -1;
+            for (var k2 = 0; k2 < widths[s] && starts[s] + k2 < n; k2++) {
+                if (columns2[k2] & 1) {
+                    pick = k2;
+                    break;
+                }
+            }
+            if (pick < 0) fail("the STC cover vector is too short for its message.");
+            y[starts[s] + pick] ^= 1;
+            var fix = columns2[pick];
+            for (j = 0; j < heights[s]; j++) bits[s + j] ^= (fix >> j) & 1;
+        }
+        return y;
+    }
+
+    // The two-layer embed the extractor reads with stcUnhide: layer 2 (bit 1) carries the
+    // first half of the message and layer 1 (bit 0) the rest, each through its own
+    // permutation of the channel.
+    function stcMlEmbed(values, messageBits, matrixHeight) {
+        var n = values.length;
+        var total = messageBits.length;
+        var secondLayer = Math.floor(total / 2);
+        var layers = [
+            {bit: 1, message: messageBits.subarray(0, secondLayer)},
+            {bit: 0, message: messageBits.subarray(secondLayer)}
+        ];
+        for (var layer = 0; layer < layers.length; layer++) {
+            var message = layers[layer].message;
+            if (!message.length) continue;
+            var perm = randperm(n, message.length);
+            var plane = new Uint8Array(n);
+            var i;
+            // The extractor builds plane[perm[i]] from the stego sample at i, so the cover
+            // plane to embed into is built the same way round.
+            for (i = 0; i < n; i++) plane[perm[i]] = (values[i] >> layers[layer].bit) & 1;
+            var embedded = stcEmbedBits(plane, message, matrixHeight || 10);
+            for (i = 0; i < n; i++) {
+                var bit = embedded[perm[i]] & 1;
+                values[i] = (values[i] & ~(1 << layers[layer].bit)) | (bit << layers[layer].bit);
+            }
+        }
+        return values;
+    }
+
+    // Embed a run of message bits into one channel, shuffled by the password seed the way
+    // the extractor shuffles it, starting `skip` samples in.
+    function embedChannel(channel, seed, skip, messageBits, limit) {
+        if (!messageBits.length) return;
+        var order = pythonRandom(seed).shuffle(channel.length);
+        var shuffled = new Uint8Array(channel.length);
+        var i;
+        for (i = 0; i < channel.length; i++) shuffled[i] = channel[order[i]];
+        var vector = limit ? shuffled.subarray(skip, skip + limit) : shuffled.subarray(skip);
+        stcMlEmbed(vector, messageBits, 10);
+        for (i = 0; i < channel.length; i++) channel[order[i]] = shuffled[i];
+    }
+
+    async function zlibDeflate(bytes) {
+        if (typeof CompressionStream !== "function") {
+            fail("this browser cannot compress the HC1 payload (CompressionStream is missing).");
+        }
+        var stream = new Blob([toBytes(bytes)]).stream().pipeThrough(new CompressionStream("deflate"));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    // The whole spatial hide: decode the cover's planes, protect the payload as HC1 and an
+    // EAX container, embed the 40-byte header into channel 0's first 640 shuffled pixels
+    // and the ciphertext across the channels by capacity. The caller turns the planes back
+    // into a PNG; returns {width, height, planes}.
+    async function hideSpatial(input, password, payload) {
+        var image = await CF_HSTEGO_IMAGE.decodeSpatial(toBytes(input));
+        if (!image.planes || !image.planes.length) fail("the image has no colour channels.");
+        var planes = [];
+        for (var p = 0; p < image.planes.length; p++) planes.push(new Uint8Array(image.planes[p]));
+
+        var data = toBytes(payload);
+        var compressed = await zlibDeflate(data);
+        var plain = new Uint8Array(12 + compressed.length);
+        plain.set(CIPHER_MAGIC, 0);
+        var size = data.length;
+        for (var b = 0; b < 8; b++) plain[4 + b] = Math.floor(size / Math.pow(2, 8 * (7 - b))) & 0xff;
+        plain.set(compressed, 12);
+
+        var session = await createSession(password);
+        var seed = seedFromBytes(await session.deriveSeed());
+        var salt = randomBytes(BLOCK);
+        var payloadKey = await session.derivePayloadKey(salt);
+        var nonce = randomBytes(BLOCK);
+        var enc = eaxEncrypt(payloadKey, nonce, plain);
+        var cipherBlock = new Uint8Array(3 * BLOCK + enc.ciphertext.length);
+        cipherBlock.set(salt, 0);
+        cipherBlock.set(nonce, BLOCK);
+        cipherBlock.set(enc.tag, 2 * BLOCK);
+        cipherBlock.set(enc.ciphertext, 3 * BLOCK);
+
+        var headerPlain = new Uint8Array(8);
+        headerPlain.set(HEADER_MAGIC, 0);
+        var total = cipherBlock.length;
+        headerPlain[4] = (total >>> 24) & 0xff;
+        headerPlain[5] = (total >>> 16) & 0xff;
+        headerPlain[6] = (total >>> 8) & 0xff;
+        headerPlain[7] = total & 0xff;
+        var headerKey = await session.deriveHeaderKey();
+        var headerNonce = randomBytes(BLOCK);
+        var headerEnc = eaxEncrypt(headerKey, headerNonce, headerPlain);
+        var header = new Uint8Array(HEADER_SIZE);
+        header.set(headerNonce, 0);
+        header.set(headerEnc.tag, BLOCK);
+        header.set(headerEnc.ciphertext, 2 * BLOCK);
+
+        var capacities = [];
+        for (var c = 0; c < planes.length; c++) capacities.push(spatialChannelCapacity(planes[c].length));
+        var chunks = splitLengthsByCapacity(cipherBlock.length, effectivePayloadCapacities(capacities));
+        if (planes[0].length < HEADER_COVER_LEN) {
+            fail("the cover is too small for the HStego header (its first channel needs 640 pixels).");
+        }
+        // The header uses exactly the first 640 shuffled samples of channel 0, the same
+        // slice unhideHeader reads, so its vector length must not be the whole channel.
+        embedChannel(planes[0], seed, 0, bytesToBits(header), HEADER_COVER_LEN);
+        var at = 0;
+        for (c = 0; c < planes.length; c++) {
+            var chunk = chunks[c];
+            if (!chunk) continue;
+            var bits = bytesToBits(cipherBlock.subarray(at, at + chunk));
+            embedChannel(planes[c], seed, c === 0 ? HEADER_COVER_LEN : 0, bits);
+            at += chunk;
+        }
+        return {width: image.width, height: image.height, planes: planes};
+    }
+
+    // The extractor packs its syndrome bits least-significant bit of each byte first
+    // (packBits), so the message bits are laid out the same way.
+    function bytesToBits(bytes) {
+        var list = toBytes(bytes);
+        var out = new Uint8Array(list.length * 8);
+        for (var i = 0; i < list.length; i++) {
+            for (var b = 0; b < 8; b++) out[i * 8 + b] = (list[i] >> b) & 1;
+        }
+        return out;
+    }
+
     return {
         constants: {
             HEADER_SIZE: HEADER_SIZE,
@@ -959,6 +1187,12 @@ var CF_HSTEGO = (function () {
         jpegChannelCapacity: jpegChannelCapacity,
         splitLengthsByCapacity: splitLengthsByCapacity,
         extractSpatial: extractSpatial,
+        hideSpatial: hideSpatial,
+        stcEmbedBits: stcEmbedBits,
+        embedChannel: embedChannel,
+        stcMlEmbed: stcMlEmbed,
+        unhideHeader: unhideHeader,
+        shuffledChannel: shuffledChannel,
         extractJpeg: extractJpeg
     };
 })();

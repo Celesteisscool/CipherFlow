@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import zlib from "node:zlib";
-import {MODULE_NAME as DCODE_MODULE, allChecks as dcodeChecks, allOps as dcodeOps, allPairs as dcodePairs} from "./dcode/payload.mjs";
+import {MODULE_NAME as DCODE_MODULE, allChecks as dcodeChecks, allLegacy as dcodeLegacy, allOps as dcodeOps, allPairs as dcodePairs} from "./dcode/payload.mjs";
 import {MODULE_NAME as STEGO_MODULE, allOps as stegoOps} from "./stego/payload.mjs";
 
 const CONFIG = JSON.parse(fs.readFileSync("node_modules/cyberchef/src/core/config/OperationConfig.json", "utf8"));
@@ -12,13 +12,157 @@ const VERSION = JSON.parse(fs.readFileSync("node_modules/cyberchef/package.json"
  * and rendered exactly like the built-in ones. They live in their own worker module
  * (dev/dcode/payload.mjs generates it) and their own palette categories. */
 const DCODE = dcodeOps();
+const DCODE_LEGACY = dcodeLegacy();
 const STEGO = stegoOps();
-/* A recreated operation that reuses a built-in name (Magic) replaces it outright,
- * so the palette must not keep listing the original under its old category. */
 const dcodeNames = new Set(DCODE.map(spec => spec.name));
 const stegoNames = new Set(STEGO.map(spec => spec.name));
+const dcodeOldNames = new Set(Object.keys(DCODE_LEGACY));
+
+/* Encode/Decode and To/From pairs are collapsed into one catalogue entry each. The
+ * direction is still a trailing Direction switch, and every old name is recorded as a
+ * legacy alias so old graphs and recipes resolve to the merged node. */
+const RAW_CAT_OF = new Map();
+for (const cat of CATEGORIES) for (const op of cat.ops) if (!RAW_CAT_OF.has(op)) RAW_CAT_OF.set(op, cat.name);
+
+function argDefaultValue(arg) {
+    const value = arg && arg.value;
+    if (Array.isArray(value)) {
+        const idx = Number.isInteger(arg.defaultIndex) ? arg.defaultIndex : 0;
+        const selected = value[idx] ?? value[0];
+        return selected && typeof selected === "object" ? (selected.value ?? selected.name ?? "") : (selected ?? "");
+    }
+    return value;
+}
+function pairInfo(name) {
+    const word = (w, other) => new RegExp("\\b" + w + "\\b").test(name) && !new RegExp("\\b" + other + "\\b").test(name);
+    if (word("To", "From")) return {kind: "tofrom", direction: "To", partner: name.replace(/\bTo\b/, "From")};
+    if (word("From", "To")) return {kind: "tofrom", direction: "From", partner: name.replace(/\bFrom\b/, "To")};
+    if (word("Encode", "Decode")) return {kind: "encode", direction: "Encode", partner: name.replace(/\bEncode\b/, "Decode")};
+    if (word("Decode", "Encode")) return {kind: "encode", direction: "Decode", partner: name.replace(/\bDecode\b/, "Encode")};
+    return null;
+}
+function mergeBuiltinArgs(defaultArgs, otherArgs) {
+    const out = [];
+    const byName = new Map();
+    for (const arg of defaultArgs || []) {
+        const copy = JSON.parse(JSON.stringify(arg));
+        out.push(copy);
+        byName.set(copy.name, copy);
+    }
+    for (const arg of otherArgs || []) {
+        const existing = byName.get(arg.name);
+        if (!existing) {
+            const copy = JSON.parse(JSON.stringify(arg));
+            out.push(copy);
+            byName.set(copy.name, copy);
+        } else if (existing.type === "option" && Array.isArray(existing.value) && Array.isArray(arg.value)) {
+            const seen = new Set(existing.value.map(v => JSON.stringify(v)));
+            for (const value of arg.value) {
+                const key = JSON.stringify(value);
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    existing.value.push(JSON.parse(JSON.stringify(value)));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+const BUILTIN_MERGED = [];
+const builtinOldNames = new Set();
+const builtinLegacy = {};
+{
+    const allNames = new Set(Object.keys(CONFIG));
+    const consumed = new Set();
+    for (const name of Object.keys(CONFIG)) {
+        if (consumed.has(name) || dcodeOldNames.has(name) || dcodeNames.has(name)) continue;
+        const info = pairInfo(name);
+        if (!info || !allNames.has(info.partner) || dcodeOldNames.has(info.partner) || dcodeNames.has(info.partner)) continue;
+        const partner = info.partner;
+        if (consumed.has(partner)) continue;
+        consumed.add(name);
+        consumed.add(partner);
+        const entries = [name, partner];
+        const tofrom = info.kind === "tofrom";
+        const toName = tofrom ? entries.find(n => /^To\b/.test(n)) : null;
+        const fromName = tofrom ? entries.find(n => /^From\b/.test(n)) : null;
+        const encodeName = tofrom ? null : entries.find(n => /\bEncode\b/.test(n));
+        const decodeName = tofrom ? null : entries.find(n => /\bDecode\b/.test(n));
+        if ((tofrom && (!toName || !fromName)) || (!tofrom && (!encodeName || !decodeName))) continue;
+        const dirEntries = tofrom
+            ? [["To", toName], ["From", fromName]]
+            : [["Decode", decodeName], ["Encode", encodeName]];
+        const defaultDirection = tofrom ? "From" : "Decode";
+        const defaultName = tofrom ? fromName : decodeName;
+        const otherName = tofrom ? toName : encodeName;
+        const tool = tofrom
+            ? defaultName.replace(/^From\s+/, "").trim()
+            : defaultName.replace(/\bDecode\b/, "").replace(/\s+/g, " ").trim();
+        const mergedName = `${tool} (${tofrom ? "To/From" : "Encode/Decode"})`;
+        const defaultMeta = CONFIG[defaultName];
+        const otherMeta = CONFIG[otherName];
+        const mergedArgs = mergeBuiltinArgs(defaultMeta.args || [], otherMeta.args || []);
+        mergedArgs.push(tofrom
+            ? {name: "Direction", type: "option", value: ["From", "To"], defaultIndex: 0}
+            : {name: "Direction", type: "option", value: ["Decode", "Encode"], defaultIndex: 0});
+        const targets = {};
+        for (const [dir, oldName] of dirEntries) {
+            const raw = CONFIG[oldName];
+            const args = raw.args || [];
+            targets[dir] = {
+                op: oldName,
+                module: raw.module,
+                inputType: raw.inputType,
+                outputType: raw.outputType,
+                args: args.map(arg => arg.name),
+                defaults: args.map(argDefaultValue)
+            };
+            builtinOldNames.add(oldName);
+            builtinLegacy[oldName] = {
+                op: mergedName,
+                direction: dir,
+                args: args.map(arg => arg.name)
+            };
+        }
+        const requires = [...new Set(dirEntries.map(([, oldName]) => CONFIG[oldName].module).filter(mod => mod && mod !== "Default"))];
+        const category = RAW_CAT_OF.get(defaultName) || RAW_CAT_OF.get(otherName) || "Other";
+        BUILTIN_MERGED.push({
+            name: mergedName,
+            description: `Direction selects ${tofrom ? "To or From" : "Encode or Decode"}. ${defaultMeta.description || otherMeta.description || ""}`.trim(),
+            inputType: defaultMeta.inputType,
+            outputType: defaultMeta.outputType,
+            args: mergedArgs,
+            defaultDirection,
+            targets,
+            requires,
+            category
+        });
+    }
+}
+for (const oldName of [...builtinOldNames, ...dcodeOldNames]) delete CONFIG[oldName];
+for (const spec of BUILTIN_MERGED) {
+    CONFIG[spec.name] = {
+        module: DCODE_MODULE,
+        description: spec.description,
+        inputType: spec.inputType,
+        outputType: spec.outputType,
+        flowControl: false,
+        source: "",
+        args: spec.args,
+        targets: spec.targets,
+        defaultDirection: spec.defaultDirection,
+        requires: spec.requires
+    };
+    RAW_CAT_OF.set(spec.name, spec.category);
+}
+const LEGACY = {...DCODE_LEGACY, ...builtinLegacy};
+
+/* A recreated operation that reuses a built-in name (Magic) replaces it outright,
+ * so the palette must not keep listing the original under its old category. Paired
+ * old names disappear from the palette too: their merged nodes take their place. */
 for (const category of CATEGORIES) {
-    category.ops = category.ops.filter(op => !dcodeNames.has(op) && !stegoNames.has(op));
+    category.ops = category.ops.filter(op => !dcodeNames.has(op) && !stegoNames.has(op) && !builtinOldNames.has(op) && !dcodeOldNames.has(op));
 }
 /* dCode and CacheSleuth describe the same families of cipher, so the package files them
  * together under the family name alone (Substitution, Transposition, …) instead of one set of
@@ -35,6 +179,19 @@ function categoryFor(spec) {
 }
 
 for (const spec of DCODE) {
+    const directions = {};
+    if (spec.directions) {
+        for (const [dir, info] of Object.entries(spec.directions)) {
+            directions[dir] = {
+                op: info.op,
+                module: DCODE_MODULE,
+                inputType: "string",
+                outputType: "string",
+                args: info.args,
+                defaults: info.defaults
+            };
+        }
+    }
     CONFIG[spec.name] = {
         module: DCODE_MODULE,
         description: spec.description,
@@ -42,12 +199,22 @@ for (const spec of DCODE) {
         outputType: "string",
         flowControl: false,
         source: spec.group,
-        args: spec.args || []
+        args: spec.args || [],
+        directions: Object.keys(directions).length ? directions : undefined
     };
     const name = categoryFor(spec);
     let category = CATEGORIES.find(c => c.name === name);
     if (!category) {
         category = {name, ops: []};
+        CATEGORIES.push(category);
+    }
+    category.ops.push(spec.name);
+}
+
+for (const spec of BUILTIN_MERGED) {
+    let category = CATEGORIES.find(c => c.name === spec.category);
+    if (!category) {
+        category = {name: spec.category, ops: []};
         CATEGORIES.push(category);
     }
     category.ops.push(spec.name);
@@ -233,6 +400,65 @@ function defaultValue(arg) {
 
 function defaultArgs(op) {
     return (CONFIG[op].args || []).map(defaultValue);
+}
+
+function directionsFor(op) {
+    const meta = CONFIG[op];
+    if (meta && meta.targets) return meta.targets;
+    return meta && meta.directions ? meta.directions : null;
+}
+function directionForLegacy(oldName) {
+    return LEGACY[oldName] || null;
+}
+function mergedNameFor(oldName) {
+    const leg = LEGACY[oldName];
+    return leg ? leg.op : oldName;
+}
+// The full merged argument list for one direction, with that direction's defaults.
+function valuesForDirection(op, direction) {
+    const meta = CONFIG[op];
+    const argsMeta = meta.args || [];
+    const values = argsMeta.map(defaultValue);
+    const dirs = directionsFor(op);
+    const info = dirs && dirs[direction];
+    if (info) {
+        for (let j = 0; j < (info.args || []).length; j++) {
+            const idx = argsMeta.findIndex(arg => arg.name === info.args[j]);
+            if (idx >= 0 && info.defaults && info.defaults[j] !== undefined) values[idx] = info.defaults[j];
+        }
+    }
+    const dirIdx = argsMeta.findIndex(arg => arg.name === "Direction");
+    if (dirIdx >= 0) values[dirIdx] = direction;
+    return values;
+}
+// Map an old operation's named overrides onto its merged operation and direction.
+function argsForLegacy(oldName, overrides = {}) {
+    const leg = LEGACY[oldName];
+    if (!leg) return makeArgs(oldName, overrides);
+    const argsMeta = CONFIG[leg.op].args || [];
+    const values = valuesForDirection(leg.op, leg.direction);
+    for (const [name, value] of Object.entries(overrides || {})) {
+        const idx = argsMeta.findIndex(arg => arg.name === name);
+        if (idx >= 0) values[idx] = value;
+    }
+    return values;
+}
+// Convert a CyberChef recipe step that names an old paired operation into a merged step.
+function convertRecipeStep(step) {
+    if (!step || typeof step.op !== "string") return step;
+    const leg = LEGACY[step.op];
+    if (!leg) return step;
+    const argsMeta = CONFIG[leg.op].args || [];
+    const values = valuesForDirection(leg.op, leg.direction);
+    const oldNames = leg.args || [];
+    const rawArgs = Array.isArray(step.args) ? step.args : [];
+    for (let i = 0; i < oldNames.length && i < rawArgs.length; i++) {
+        const idx = argsMeta.findIndex(arg => arg.name === oldNames[i]);
+        if (idx >= 0 && rawArgs[i] !== undefined) values[idx] = rawArgs[i];
+    }
+    const dirIdx = argsMeta.findIndex(arg => arg.name === "Direction");
+    if (dirIdx >= 0) values[dirIdx] = leg.direction;
+    return {...step, op: leg.op, args: values};
 }
 
 const TR = (string, option = "UTF8") => ({ string, option });
@@ -589,6 +815,7 @@ const MISSING_INPUT = {
 };
 
 function makeArgs(op, overrides = {}) {
+    if (LEGACY[op]) return argsForLegacy(op, overrides);
     const base = defaultArgs(op);
     const argsMeta = CONFIG[op].args || [];
     for (const [name, value] of Object.entries(overrides)) {
@@ -613,18 +840,18 @@ const ROUNDTRIPS = [
 // Text pipelines that must return the input string unchanged. These cover the
 // encoders whose inverse is a separate operation rather than a byte-level codec.
 const TEXT_ROUNDTRIPS = [
-    { id: "base64", label: "To Base64 → From Base64", ops: ["To Base64", "From Base64"] },
-    { id: "hex", label: "To Hex → From Hex", ops: ["To Hex", "From Hex"] },
-    { id: "punycode", label: "To Punycode → From Punycode", ops: ["To Punycode", "From Punycode"] },
-    { id: "url", label: "URL Encode → URL Decode", ops: ["URL Encode", "URL Decode"] },
-    { id: "htmlentity", label: "To HTML Entity → From HTML Entity", ops: ["To HTML Entity", "From HTML Entity"] },
-    { id: "quotedprintable", label: "To Quoted Printable → From Quoted Printable", ops: ["To Quoted Printable", "From Quoted Printable"] },
-    { id: "rot13", label: "ROT13 twice", ops: ["ROT13", "ROT13"] },
+    { id: "base64", label: "Base64 (To/From): To → From", steps: [{op: "Base64 (To/From)", args: {Direction: "To"}}, {op: "Base64 (To/From)", args: {Direction: "From"}}] },
+    { id: "hex", label: "Hex (To/From): To → From", steps: [{op: "Hex (To/From)", args: {Direction: "To"}}, {op: "Hex (To/From)", args: {Direction: "From"}}] },
+    { id: "punycode", label: "Punycode (To/From): To → From", steps: [{op: "Punycode (To/From)", args: {Direction: "To"}}, {op: "Punycode (To/From)", args: {Direction: "From"}}] },
+    { id: "url", label: "URL (Encode/Decode): Encode → Decode", steps: [{op: "URL (Encode/Decode)", args: {Direction: "Encode"}}, {op: "URL (Encode/Decode)", args: {Direction: "Decode"}}] },
+    { id: "htmlentity", label: "HTML Entity (To/From): To → From", steps: [{op: "HTML Entity (To/From)", args: {Direction: "To"}}, {op: "HTML Entity (To/From)", args: {Direction: "From"}}] },
+    { id: "quotedprintable", label: "Quoted Printable (To/From): To → From", steps: [{op: "Quoted Printable (To/From)", args: {Direction: "To"}}, {op: "Quoted Printable (To/From)", args: {Direction: "From"}}] },
+    { id: "rot13", label: "ROT13 twice", steps: [{op: "ROT13"}, {op: "ROT13"}] },
     // Not an identity pipeline: the decode step pretty-prints the JSON it rebuilds.
-    { id: "messagepack", label: "To MessagePack → From MessagePack", ops: ["To MessagePack", "From MessagePack"], sample: MESSAGEPACK_JSON, expected: MESSAGEPACK_PRETTY }
+    { id: "messagepack", label: "MessagePack (To/From): To → From", steps: [{op: "MessagePack (To/From)", args: {Direction: "To"}}, {op: "MessagePack (To/From)", args: {Direction: "From"}}], sample: MESSAGEPACK_JSON, expected: MESSAGEPACK_PRETTY }
 ];
 const TEXT_ROUNDTRIP_SAMPLE = "Attack at dawn 13 times, node editor! ½ café";
-const TEXT_ROUNDTRIP_OPS = new Set(TEXT_ROUNDTRIPS.flatMap(r => r.ops));
+const TEXT_ROUNDTRIP_OPS = new Set(TEXT_ROUNDTRIPS.flatMap(r => r.steps.map(step => step.op)));
 
 /* Upstream limitations, confirmed by running the same input through the official
  * CyberChef build (v11.5.0) in a browser: these operations fail identically there,
@@ -636,7 +863,7 @@ const TEXT_ROUNDTRIP_OPS = new Set(TEXT_ROUNDTRIPS.flatMap(r => r.ops));
  * stable prefix and records both strings instead of pretending they match.
  */
 const DRIFT = {
-    "From MessagePack": {
+    "MessagePack (To/From)": {
         expectedPrefix: "Could not decode MessagePack to JSON",
         note: "CyberChef's vector expects 'Error: Could not parse'; the bundled MessagePack decoder now raises 'RangeError: Offset is outside the bounds of the DataView'. The decode-failure path itself is unchanged."
     }
@@ -648,15 +875,34 @@ const BLOCKED = {
     "P-list Viewer": "The bundled plist parser reaches for a Node global that does not exist in a browser ('Cannot read properties of undefined (reading indexOf)'). Reproduced in the official app.",
 };
 
+function defaultDirectionFor(op) {
+    const meta = CONFIG[op] || {};
+    if (meta.defaultDirection) return meta.defaultDirection;
+    const dirs = directionsFor(op);
+    if (dirs) return dirs.From ? "From" : "Decode";
+    return "";
+}
+function probeLookup(op) {
+    if (PROBES[op]) return op;
+    const dir = defaultDirectionFor(op);
+    if (dir) {
+        for (const [oldName, leg] of Object.entries(LEGACY)) {
+            if (leg.op === op && leg.direction === dir && PROBES[oldName]) return oldName;
+        }
+    }
+    return op;
+}
 function makeProbe(op) {
-    const custom = PROBES[op] || {};
+    const custom = PROBES[probeLookup(op)] || {};
     if (custom.skip) {
         return { kind: "probe", skip: custom.skip };
     }
     const args = makeArgs(op, custom.args || {});
     const item = {
         kind: "probe",
-        recipe: custom.ops ? custom.ops.map(step => ({ op: step.op, args: makeArgs(step.op, step.args || {}) })) : [{ op, args }],
+        recipe: custom.ops
+            ? custom.ops.map(step => ({ op: mergedNameFor(step.op), args: makeArgs(step.op, step.args || {}) }))
+            : [{ op, args }],
     };
     if (custom.input !== undefined) {
         if (custom.binary) item.inputBase64 = custom.input;
@@ -674,12 +920,14 @@ const catalog = {
     version: VERSION,
     ops: {},
     categories: CATEGORIES.filter(c => c.name !== "Favourites" && c.ops.length),
+    legacy: LEGACY,
 };
 
 for (const name of opNames) {
     const meta = CONFIG[name];
     const args = meta.args || [];
-    catalog.ops[name] = {
+    const directions = meta.targets || meta.directions || null;
+    const entry = {
         name,
         module: meta.module,
         category: catOf.get(name) || "Other",
@@ -696,6 +944,13 @@ for (const name of opNames) {
         args,
         defaults: defaultArgs(name),
     };
+    if (meta.requires && meta.requires.length) entry.requires = meta.requires;
+    if (directions) {
+        entry.directions = directions;
+        entry.defaultDirection = defaultDirectionFor(name);
+    }
+    if (meta.targets) entry.targets = meta.targets;
+    catalog.ops[name] = entry;
 }
 
 const tests = [];
@@ -703,15 +958,17 @@ const tests = [];
  * that only have a roundtrip pair still get a probe so nothing goes unexercised. */
 const dcodeTested = new Set();
 for (const check of dcodeChecks()) {
-    dcodeTested.add(check.name);
+    const leg = LEGACY[check.name] || null;
+    const opName = leg ? leg.op : check.name;
+    dcodeTested.add(opName);
     tests.push({
-        op: check.name,
+        op: opName,
         kind: "dcode",
-        name: check.name,
+        name: leg ? `${opName} · ${leg.direction}` : opName,
         input: check.input,
         args: check.args || {},
         expected: check.expected,
-        recipe: [{op: check.name, args: makeArgs(check.name, check.args || {})}]
+        recipe: [{op: opName, args: makeArgs(check.name, check.args || {})}]
     });
 }
 for (const spec of DCODE) {
@@ -731,7 +988,7 @@ for (const spec of DCODE) {
  * inputs, error paths and 477 multi-step recipes never ran at all. Vectors that touch a
  * recreated operation are dropped, because upstream's expectation describes CyberChef's
  * implementation and the recreated one has its own known-answer checks. */
-const DCODE_NAMES = new Set(DCODE.map(spec => spec.name));
+const DCODE_NAMES = new Set([...DCODE.map(spec => spec.name), ...dcodeOldNames]);
 const vectorKey = t => JSON.stringify([
     t.recipeConfig, t.input, t.inputBase64, t.expectedOutput,
     t.expectedMatch, t.unexpectedMatch, t.expectedError
@@ -744,18 +1001,31 @@ for (const vector of OFFICIAL) {
     seenVectors.add(key);
     const recipe = vector.recipeConfig || [];
     if (recipe.some(step => DCODE_NAMES.has(step.op))) continue;
-    officialVectors.push(vector);
+    officialVectors.push({...vector, recipeConfig: recipe.map(convertRecipeStep)});
 }
 const officialNameCount = new Map();
+const LEGACY_NAME_KEYS = Object.keys(LEGACY).sort((a, b) => b.length - a.length);
+// Upstream test titles still spell out the old one-direction operation names. Rewrite any
+// exact old name in a visible title to the merged node that replaced it.
+function mergedDisplayName(text) {
+    let out = String(text || "");
+    for (const oldName of LEGACY_NAME_KEYS) {
+        const escaped = oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, "g");
+        if (re.test(out)) out = out.replace(re, LEGACY[oldName].op);
+    }
+    return out;
+}
 function addOfficialVector(official, op) {
     const recipe = official.recipeConfig || [];
+    const displayName = mergedDisplayName(official.name || "");
     // Upstream reuses test titles across vectors; keep them distinguishable in the list.
-    const seenName = (officialNameCount.get(official.name) || 0) + 1;
-    officialNameCount.set(official.name, seenName);
+    const seenName = (officialNameCount.get(displayName) || 0) + 1;
+    officialNameCount.set(displayName, seenName);
     const item = {
         op,
         kind: "official",
-        name: official.name ? (seenName > 1 ? `${official.name} (${seenName})` : official.name) : op,
+        name: displayName ? (seenName > 1 ? `${displayName} (${seenName})` : displayName) : op,
         input: official.input,
         inputBase64: official.inputBase64,
         recipe,
@@ -825,6 +1095,22 @@ const roundtripTests = ROUNDTRIPS.map(r => ({
  * empty list: CyberChef hydrates every ingredient, and a stray value fails the recipe
  * before the decoder ever runs. */
 function pairSteps(pair) {
+    const encLeg = LEGACY[pair.encode];
+    const decLeg = LEGACY[pair.decode];
+    if (encLeg && decLeg && encLeg.op === decLeg.op) {
+        const encOverrides = {};
+        const decOverrides = {};
+        (encLeg.args || []).forEach((name, i) => {
+            if (i < pair.args.length) encOverrides[name] = pair.args[i];
+        });
+        for (let i = 0; i < pair.args.length && i < decLeg.args.length; i++) {
+            if (encLeg.args[i] === decLeg.args[i]) decOverrides[decLeg.args[i]] = pair.args[i];
+        }
+        return [
+            {op: encLeg.op, args: argsForLegacy(pair.encode, encOverrides)},
+            {op: decLeg.op, args: argsForLegacy(pair.decode, decOverrides)}
+        ];
+    }
     const encoderArgs = CONFIG[pair.encode]?.args || [];
     const decoderArgs = CONFIG[pair.decode]?.args || [];
     const decoderValues = defaultArgs(pair.decode);
@@ -832,13 +1118,13 @@ function pairSteps(pair) {
         if (encoderArgs[i]?.name === decoderArgs[i].name) decoderValues[i] = pair.args[i];
     }
     return [
-        {op: pair.encode, args: pair.args},
-        {op: pair.decode, args: decoderValues}
+        {op: mergedNameFor(pair.encode), args: makeArgs(pair.encode, {})},
+        {op: mergedNameFor(pair.decode), args: decoderValues}
     ];
 }
 const dcodeRoundtripTests = dcodePairs().map(pair => ({
     id: pair.id,
-    label: `${pair.encode} → ${pair.decode}`,
+    label: `${mergedNameFor(pair.encode)} · ${(LEGACY[pair.encode]?.direction || "Encode")} → ${(LEGACY[pair.decode]?.direction || "Decode")}`,
     steps: pairSteps(pair),
     sample: pair.sample || TEXT_ROUNDTRIP_SAMPLE,
     expected: pair.expected || pair.sample || TEXT_ROUNDTRIP_SAMPLE
@@ -847,7 +1133,7 @@ const dcodeRoundtripTests = dcodePairs().map(pair => ({
 const textRoundtripTests = TEXT_ROUNDTRIPS.map(r => ({
     id: r.id,
     label: r.label,
-    steps: r.ops.map(op => ({ op, args: defaultArgs(op) })),
+    steps: r.steps.map(step => ({ op: step.op, args: makeArgs(step.op, step.args || {}) })),
     sample: r.sample || TEXT_ROUNDTRIP_SAMPLE,
     expected: r.expected
 })).concat(dcodeRoundtripTests);

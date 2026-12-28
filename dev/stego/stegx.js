@@ -840,5 +840,145 @@ var CF_STEGX = (function () {
         return null;
     }
 
-    return {extract: extract};
+    /* ------------------------------------------------------------- hide direction
+     * The writer side of the same format: a v3 carrier (Argon2id, AES-256-GCM, the
+     * second body shuffle, plain-replacement LSBs) or the legacy v1 layout, whose
+     * payload is followed by the STEGX_EOD marker.
+     */
+    function writeLE32(out, at, value) {
+        out[at] = value & 0xff;
+        out[at + 1] = (value >>> 8) & 0xff;
+        out[at + 2] = (value >>> 16) & 0xff;
+        out[at + 3] = (value >>> 24) & 0xff;
+    }
+
+    function randomBytes(count) {
+        var out = new Uint8Array(count);
+        var source = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+        if (source && typeof source.getRandomValues === "function") source.getRandomValues(out);
+        else for (var i = 0; i < count; i++) out[i] = Math.floor(Math.random() * 256);
+        return out;
+    }
+
+    async function aesGcmSeal(key, nonce, plaintext, aad) {
+        var webCrypto = subtle();
+        var material = await webCrypto.importKey("raw", key, "AES-GCM", false, ["encrypt"]);
+        var params = {name: "AES-GCM", iv: nonce, tagLength: 128};
+        if (aad) params.additionalData = aad;
+        return new Uint8Array(await webCrypto.encrypt(params, material, plaintext));
+    }
+
+    function bytesToBitList(bytes) {
+        var list = bytesOf(bytes);
+        var out = new Uint8Array(list.length * 8);
+        for (var i = 0; i < list.length; i++) {
+            for (var b = 0; b < 8; b++) out[i * 8 + b] = (list[i] >> (7 - b)) & 1;
+        }
+        return out;
+    }
+
+    function writeBits(image, positions, start, bits) {
+        var channels = image.mode === "L" ? 1 : 3;
+        if (start + bits.length > positions.length) {
+            fail("the carrier is too small for the StegX payload.");
+        }
+        for (var i = 0; i < bits.length; i++) {
+            var position = positions[start + i];
+            var pixel = (position / channels) | 0;
+            var channel = position - pixel * channels;
+            image.planes[channel][pixel] = (image.planes[channel][pixel] & 0xfe) | (bits[i] & 1);
+        }
+    }
+
+    async function hide(coverInput, passwordArg, payloadArg, options) {
+        var bytes = bytesOf(coverInput);
+        if (bytes.length < 8 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) {
+            fail("the cover must be a PNG file.");
+        }
+        var password = passwordArg == null ? "" : String(passwordArg);
+        if (!password) fail("StegX has no empty-password mode; enter a password.");
+        var image = await CF_HSTEGO_IMAGE.decodeSpatial(bytes);
+        if (!image || image.format !== "PNG") fail("the cover must be a PNG.");
+        if (image.mode !== "L" && image.mode !== "RGB" && image.mode !== "RGBA") {
+            fail("only 8-bit grayscale, RGB and RGBA PNG covers are written.");
+        }
+        var planes = [];
+        for (var p = 0; p < image.planes.length; p++) planes.push(new Uint8Array(image.planes[p]));
+        var work = {width: image.width, height: image.height, mode: image.mode, planes: planes};
+
+        var metadata = {filename: (options && options.name) || "payload.bin", compressed: false, compression_alg: "none"};
+        var metaJson = utf8(JSON.stringify(metadata));
+        var plain = concat(utf8Len(metaJson.length), metaJson, bytesOf(payloadArg));
+
+        if (options && options.legacy) {
+            var legacySeed = seedFromBytes(await pbkdf2Sha256(utf8(password), utf8(LEGACY_SALT), 390000, 8));
+            var legacyPositions = shuffleCopy(allPositions(work), legacySeed);
+            var legacySalt = randomBytes(16);
+            var legacyNonce = randomBytes(12);
+            var legacyKey = await pbkdf2Sha256(utf8(password), legacySalt, 390000, 32);
+            var legacyCipher = await aesGcmSeal(legacyKey, legacyNonce, plain, null);
+            var legacyStream = concat(legacySalt, legacyNonce, legacyCipher, utf8(DATA_SENTINEL));
+            writeBits(work, legacyPositions, 0, bytesToBitList(legacyStream));
+            return work;
+        }
+
+        var fingerprint = await coverFingerprint(work);
+        var material = await positionMaterial(password, fingerprint);
+        var regions = await regionLists(work, fingerprint);
+        var positions = shuffleCopy(regions[0].positions, material.seed);
+
+        var salt = randomBytes(16);
+        var aesNonce = randomBytes(12);
+        var headerSalt = randomBytes(16);
+        var header = new Uint8Array(HEADER_V3);
+        header[0] = MAGIC;
+        header[1] = VERSION_V3;
+        header[2] = KDF_ARGON2ID;
+        header[3] = 0;
+        header[4] = 3;
+        writeBE32(header, 5, 65536);
+        header[9] = 4;
+        header.set(salt, 12);
+        header.set(aesNonce, 28);
+        header.set(new Uint8Array(12), 40);
+        header.set(headerSalt, 56);
+
+        var mixed = await hkdfExtract(headerSalt, mixedPassword(password));
+        var master = await argon2Key(mixed, salt, 3, 65536, 4);
+        var aesKey = await hkdfExpand(master, utf8(HKDF_AES), 32);
+        // The AAD is the header with the inner-length field zeroed, exactly what
+        // headerAad() builds on the reading side.
+        var aad = new Uint8Array(header);
+        var ciphertext = await aesGcmSeal(aesKey, aesNonce, plain, aad);
+        writeBE32(header, 52, ciphertext.length);
+
+        writeBits(work, positions, 0, bytesToBitList(material.sentinel));
+        writeBits(work, positions, SENTINEL_BITS, bytesToBitList(header));
+
+        var bodyStart = SENTINEL_BITS + header.length * 8;
+        var bodyPositions = positions.slice(bodyStart);
+        var prk = new Uint8Array(32);
+        var seedValue = BigInt(material.seed);
+        for (var pb = 7; pb >= 0; pb--) {
+            prk[pb] = Number(seedValue & 0xffn);
+            seedValue >>= 8n;
+        }
+        var bodySeed = seedFromBytes(await hkdfExpand(
+            prk,
+            concat(utf8(BODY_INFO), new Uint8Array([0]), fingerprint, new Uint8Array([0]), headerSalt),
+            8
+        ));
+        pythonRandom(bodySeed).shuffle(bodyPositions);
+        writeBits(work, bodyPositions, 0, bytesToBitList(ciphertext));
+        return work;
+    }
+
+    // The metadata length is a little-endian uint32 at the front of the payload.
+    function utf8Len(value) {
+        var out = new Uint8Array(4);
+        writeLE32(out, 0, value);
+        return out;
+    }
+
+    return {extract: extract, hide: hide};
 })();

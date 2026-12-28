@@ -231,7 +231,7 @@ export const ops = [
         group: TRANSPOSITION,
         description: "Rotation grid: writes the text into rows of the chosen width, rotates the grid ninety degrees left or right, then reads it back out. Spaces rotate with the letters and newlines are kept at their original positions; the last row is padded to fill the grid.",
         args: [
-            {name: "Direction", type: "option", value: ROTATION_DIRECTIONS},
+            {name: "Rotation direction", type: "option", value: ROTATION_DIRECTIONS},
             {name: "Columns", type: "number", value: 8},
             {name: "Pad character", type: "string", value: "X"}
         ],
@@ -242,7 +242,7 @@ export const ops = [
         group: TRANSPOSITION,
         description: "Rotation grid decoder: rotates the ciphertext the opposite way and reads the rows back. The ciphertext must fill whole columns, because the pad character is not guessed or removed.",
         args: [
-            {name: "Direction", type: "option", value: ROTATION_DIRECTIONS},
+            {name: "Rotation direction", type: "option", value: ROTATION_DIRECTIONS},
             {name: "Columns", type: "number", value: 8},
             {name: "Pad character", type: "string", value: "X"}
         ],
@@ -463,8 +463,8 @@ export const checks = [
     {name: "Digraph Number Decode", input: "93-175", args: {Alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", Numbering: "AA = 1", "Reading order": "Row first"}, expected: "DOGS"},
     {name: "Double Transposition Encode", input: "WEAREDISCOVEREDFLEEATONCE", args: {"Keyword #1": "CACHE", "Keyword #2": "SLEUTH"}, expected: "EFNRWSDEIVEEEDRACOAOELTEC"},
     {name: "Double Transposition Decode", input: "EFNRWSDEIVEEEDRACOAOELTEC", args: {"Keyword #1": "CACHE", "Keyword #2": "SLEUTH"}, expected: "WEAREDISCOVEREDFLEEATONCE"},
-    {name: "Rotation Grid Encode", input: "ABCDEFGH", args: {Direction: ROTATION_DIRECTIONS[0], Columns: 4, "Pad character": "X"}, expected: "EAFBGCHD"},
-    {name: "Rotation Grid Decode", input: "EAFBGCHD", args: {Direction: ROTATION_DIRECTIONS[0], Columns: 4, "Pad character": "X"}, expected: "ABCDEFGH"},
+    {name: "Rotation Grid Encode", input: "ABCDEFGH", args: {"Rotation direction": ROTATION_DIRECTIONS[0], Columns: 4, "Pad character": "X"}, expected: "EAFBGCHD"},
+    {name: "Rotation Grid Decode", input: "EAFBGCHD", args: {"Rotation direction": ROTATION_DIRECTIONS[0], Columns: 4, "Pad character": "X"}, expected: "ABCDEFGH"},
     {name: "Burrows-Wheeler Encode", input: "banana", args: {"EOF character": "$"}, expected: "annb$aa"},
     {name: "Burrows-Wheeler Decode", input: "annb$aa", args: {"EOF character": "$"}, expected: "banana"},
     {name: "Morbit Cipher Encode", input: "ONCE", args: {Key: "SECRETKEY"}, expected: "38642 11"},

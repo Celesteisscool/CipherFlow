@@ -492,7 +492,7 @@ export const ops = [
         description: "Keyboard shift: replaces each key with its neighbour on the chosen physical layout (QWERTY, QWERTZ, AZERTY, DVORAK, Colemak). Besides the four fixed directions, the shift can alternate left/right or up/down, rotate a quarter turn after every character, and move one to five keys per step. Left/right can wrap within a row; up/down wrap through the letter rows (skipping the digit row) and keep the character's index. Case is preserved.",
         args: [
             {name: "Layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY", "DVORAK", "Colemak"]},
-            {name: "Direction", type: "option", value: ["Right →", "Left ←", "Up ↑", "Bottom ↓", "Alternately Right then Left →,←", "Alternately Left then Right ←,→", "Alternately Up then Down ↑↓", "Alternately Down then Up ↓↑", "Right + Clockwise rotation →↻", "Left + Clockwise rotation ←↻", "Up + Clockwise rotation ↑↻", "Bottom + Clockwise rotation ↓↻", "Right + Anti-Clockwise rotation →↺", "Left + Anti-Clockwise rotation ←↺", "Up + Anti-Clockwise rotation ↑↺", "Bottom + Anti-Clockwise rotation ↓↺"]},
+            {name: "Shift direction", type: "option", value: ["Right →", "Left ←", "Up ↑", "Bottom ↓", "Alternately Right then Left →,←", "Alternately Left then Right ←,→", "Alternately Up then Down ↑↓", "Alternately Down then Up ↓↑", "Right + Clockwise rotation →↻", "Left + Clockwise rotation ←↻", "Up + Clockwise rotation ↑↻", "Bottom + Clockwise rotation ↓↻", "Right + Anti-Clockwise rotation →↺", "Left + Anti-Clockwise rotation ←↺", "Up + Anti-Clockwise rotation ↑↺", "Bottom + Anti-Clockwise rotation ↓↺"]},
             {name: "Step", type: "number", value: 1},
             {name: "Wrap at row ends", type: "option", value: ["Yes", "No"]},
             {name: "Use only alphanumeric characters", type: "boolean", value: false}
@@ -505,7 +505,7 @@ export const ops = [
         description: "Inverse keyboard shift: applies the opposite movement on the same layout, keeping the same alternating/rotating direction pattern, step and wrap rule; case is preserved and non-letters pass through.",
         args: [
             {name: "Layout", type: "option", value: ["QWERTY", "QWERTZ", "AZERTY", "DVORAK", "Colemak"]},
-            {name: "Direction", type: "option", value: ["Right →", "Left ←", "Up ↑", "Bottom ↓", "Alternately Right then Left →,←", "Alternately Left then Right ←,→", "Alternately Up then Down ↑↓", "Alternately Down then Up ↓↑", "Right + Clockwise rotation →↻", "Left + Clockwise rotation ←↻", "Up + Clockwise rotation ↑↻", "Bottom + Clockwise rotation ↓↻", "Right + Anti-Clockwise rotation →↺", "Left + Anti-Clockwise rotation ←↺", "Up + Anti-Clockwise rotation ↑↺", "Bottom + Anti-Clockwise rotation ↓↺"]},
+            {name: "Shift direction", type: "option", value: ["Right →", "Left ←", "Up ↑", "Bottom ↓", "Alternately Right then Left →,←", "Alternately Left then Right ←,→", "Alternately Up then Down ↑↓", "Alternately Down then Up ↓↑", "Right + Clockwise rotation →↻", "Left + Clockwise rotation ←↻", "Up + Clockwise rotation ↑↻", "Bottom + Clockwise rotation ↓↻", "Right + Anti-Clockwise rotation →↺", "Left + Anti-Clockwise rotation ←↺", "Up + Anti-Clockwise rotation ↑↺", "Bottom + Anti-Clockwise rotation ↓↺"]},
             {name: "Step", type: "number", value: 1},
             {name: "Wrap at row ends", type: "option", value: ["Yes", "No"]},
             {name: "Use only alphanumeric characters", type: "boolean", value: false}
@@ -631,14 +631,14 @@ export const checks = [
     {name: "Keyboard Change Encode", input: "AZERTY", args: {"From layout": "AZERTY", "To layout": "QWERTY"}, expected: "QWERTY"},
     {name: "Keyboard Change Decode", input: "QWERTY", args: {"From layout": "AZERTY", "To layout": "QWERTY"}, expected: "AZERTY"},
     // dCode's keyboard-shift example: DCODE one key right on QWERTY is FVPFR.
-    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", Direction: "Right →", "Wrap at row ends": "Yes"}, expected: "FVPFR"},
-    {name: "Keyboard Shift Decode", input: "FVPFR", args: {Layout: "QWERTY", Direction: "Right →", "Wrap at row ends": "Yes"}, expected: "DCODE"},
+    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", "Shift direction": "Right →", "Wrap at row ends": "Yes"}, expected: "FVPFR"},
+    {name: "Keyboard Shift Decode", input: "FVPFR", args: {Layout: "QWERTY", "Shift direction": "Right →", "Wrap at row ends": "Yes"}, expected: "DCODE"},
     // Up/down use the same character index in the adjacent row.
-    {name: "Keyboard Shift Encode", input: "ADG", args: {Layout: "QWERTY", Direction: "Bottom ↓", "Wrap at row ends": "Yes"}, expected: "ZCB"},
-    {name: "Keyboard Shift Decode", input: "ZCB", args: {Layout: "QWERTY", Direction: "Bottom ↓", "Wrap at row ends": "Yes"}, expected: "ADG"},
+    {name: "Keyboard Shift Encode", input: "ADG", args: {Layout: "QWERTY", "Shift direction": "Bottom ↓", "Wrap at row ends": "Yes"}, expected: "ZCB"},
+    {name: "Keyboard Shift Decode", input: "ZCB", args: {Layout: "QWERTY", "Shift direction": "Bottom ↓", "Wrap at row ends": "Yes"}, expected: "ADG"},
     // Wrapping: M is the last bottom-row key, so right wraps to Z, or stays with wrap off.
-    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", Direction: "Right →", "Wrap at row ends": "Yes"}, expected: "Z"},
-    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", Direction: "Right →", "Wrap at row ends": "No"}, expected: "M"},
+    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", "Shift direction": "Right →", "Wrap at row ends": "Yes"}, expected: "Z"},
+    {name: "Keyboard Shift Encode", input: "M", args: {Layout: "QWERTY", "Shift direction": "Right →", "Wrap at row ends": "No"}, expected: "M"},
     // New arguments: a keyword-built 36-character alphabet (the digit cases prove the
     // alphanumeric alphabet is used), the column-row order, and the edge modes.
     {name: "Ragbaby Cipher Encode", input: "ABC123", args: {Keyword: "SECRET", Mode: "Alphabet generated from a keyword", "Alphabet size": "36 alphanumeric characters (A-Z0-9)"}, expected: "BFA579"},
@@ -658,8 +658,8 @@ export const checks = [
     // DVORAK and the case-change layout, plus the alphanumeric filter.
     {name: "Keyboard Change Encode", input: "Q", args: {"From layout": "QWERTY", "To layout": "DVORAK"}, expected: "P"},
     {name: "Keyboard Change Encode", input: "AbC", args: {"From layout": "QWERTY", "To layout": "Case change (abc⇆ABC)"}, expected: "aBc"},
-    {name: "Keyboard Shift Encode", input: "D", args: {Layout: "DVORAK", Direction: "Right →", "Wrap at row ends": "Yes"}, expected: "H"},
-    {name: "Keyboard Shift Encode", input: "D!", args: {Layout: "QWERTY", Direction: "Right →", "Wrap at row ends": "Yes", "Use only alphanumeric characters": true}, expected: "F"},
+    {name: "Keyboard Shift Encode", input: "D", args: {Layout: "DVORAK", "Shift direction": "Right →", "Wrap at row ends": "Yes"}, expected: "H"},
+    {name: "Keyboard Shift Encode", input: "D!", args: {Layout: "QWERTY", "Shift direction": "Right →", "Wrap at row ends": "Yes", "Use only alphanumeric characters": true}, expected: "F"},
     // Columnar's other two modes: writing down columns and reading either rows or columns.
     {name: "Columnar Transposition Encode (padded)", input: "MESSAGE!", args: {Key: "COL", Filler: "X", Mode: "Write by columns, read by rows"}, expected: "MESE!ASXG"},
     {name: "Columnar Transposition Decode (padded)", input: "MESE!ASXG", args: {Key: "COL", Filler: "X", Mode: "Write by columns, read by rows"}, expected: "MESSAGE!"},
@@ -686,10 +686,10 @@ export const checks = [
     {name: "Keyboard Change Encode", input: "BÉPO", args: {"From layout": "BEPO", "To layout": "QWERTY"}, expected: "QWER"},
     {name: "Keyboard Change Decode", input: "QWER", args: {"From layout": "BEPO", "To layout": "QWERTY"}, expected: "BÉPO"},
     // Keyboard shift: alternating, rotating and multi-key steps.
-    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", Direction: "Alternately Right then Left →,←", "Wrap at row ends": "Yes"}, expected: "FXPSR"},
-    {name: "Keyboard Shift Decode", input: "FXPSR", args: {Layout: "QWERTY", Direction: "Alternately Right then Left →,←", "Wrap at row ends": "Yes"}, expected: "DCODE"},
-    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", Direction: "Right + Clockwise rotation →↻", "Wrap at row ends": "Yes"}, expected: "FEIER"},
-    {name: "Keyboard Shift Decode", input: "FEIER", args: {Layout: "QWERTY", Direction: "Right + Clockwise rotation →↻", "Wrap at row ends": "Yes"}, expected: "DCODE"},
-    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", Direction: "Right →", Step: 2, "Wrap at row ends": "Yes"}, expected: "GBQGT"},
-    {name: "Keyboard Shift Decode", input: "GBQGT", args: {Layout: "QWERTY", Direction: "Right →", Step: 2, "Wrap at row ends": "Yes"}, expected: "DCODE"}
+    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", "Shift direction": "Alternately Right then Left →,←", "Wrap at row ends": "Yes"}, expected: "FXPSR"},
+    {name: "Keyboard Shift Decode", input: "FXPSR", args: {Layout: "QWERTY", "Shift direction": "Alternately Right then Left →,←", "Wrap at row ends": "Yes"}, expected: "DCODE"},
+    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", "Shift direction": "Right + Clockwise rotation →↻", "Wrap at row ends": "Yes"}, expected: "FEIER"},
+    {name: "Keyboard Shift Decode", input: "FEIER", args: {Layout: "QWERTY", "Shift direction": "Right + Clockwise rotation →↻", "Wrap at row ends": "Yes"}, expected: "DCODE"},
+    {name: "Keyboard Shift Encode", input: "DCODE", args: {Layout: "QWERTY", "Shift direction": "Right →", Step: 2, "Wrap at row ends": "Yes"}, expected: "GBQGT"},
+    {name: "Keyboard Shift Decode", input: "GBQGT", args: {Layout: "QWERTY", "Shift direction": "Right →", Step: 2, "Wrap at row ends": "Yes"}, expected: "DCODE"}
 ];

@@ -10,19 +10,66 @@
  */
 import fs from "node:fs";
 import {ops} from "./ops.mjs";
+import {hideOps} from "./ops-hide.mjs";
 
 export const MODULE_NAME = "CipherFlowStego";
 // Order matters only in that runtime.js reads the tables at call time, not load time.
-export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "gifshuffle-tables.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "runtime.js", "openpuff-crypto.js", "openpuff.js", "outguess-rebirth.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
+// encode.js defines CF_HIDE, the hide-direction helper the operation dispatchers call.
+export const RUNTIME_FILES = ["ltable.js", "blowfish-tables.js", "tier2-tables.js", "tier3-tables.js", "snow-huffman.js", "gifshuffle-tables.js", "jpeg-coeff.js", "flac-decode.js", "ape-decode.js", "encode.js", "runtime.js", "openpuff-crypto.js", "openpuff.js", "outguess-rebirth.js", "mp3stego.js", "hstego-tables.js", "hstego-image.js", "hstego-scrypt.js", "hstego.js", "stegx-support.js", "stegx-argon2.js", "stegx.js"];
+
+// Every extraction operation gains a Direction argument as its LAST argument, so
+// the fixture `values` arrays, lab recipes and Magic literals that predate it stay
+// valid and default to Extract. The hide bodies live in ops-hide.mjs, keyed by
+// operation name; the dispatcher below is serialized as source text.
+const DIRECTION_ARG = {name: "Direction", type: "option", value: ["Extract", "Hide"], defaultIndex: 0};
+// PNG Palette Index Reveal only rebuilds an indexed PNG's bitmap: there is nothing to hide.
+const NO_DIRECTION = new Set(["PNG Palette Index Reveal"]);
+
+function directionRun(spec, argCount) {
+    const outType = spec.outputType || "byteArray";
+    return `function (input, args) {
+    var direction = args && args.length >= ${argCount} ? String(args[${argCount - 1}] || "Extract") : "Extract";
+    // CyberChef's worker clones a byteArray dish through JSON, and JSON turns a
+    // Uint8Array into a plain object that the next step rejects. A byteArray result
+    // is therefore always handed back as a plain numeric array (the same convention
+    // CF_STEGO.toByteArray follows), in both directions.
+    function settle(value) {
+        if (${JSON.stringify(outType)} !== "byteArray") return value;
+        if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) {
+            value = new Uint8Array(value);
+        }
+        if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(value)) {
+            var list = [];
+            for (var i = 0; i < value.length; i++) list.push(value[i]);
+            return list;
+        }
+        return value;
+    }
+    var result;
+    if (direction !== "Hide") result = (${String(spec.run)})(input, args || []);
+    else result = CF_HIDE.finishHide(${JSON.stringify(spec.name)}, ${JSON.stringify(outType)}, CF_HIDE.runHide(${JSON.stringify(spec.name)}, input, args || []));
+    return result && typeof result.then === "function" ? result.then(settle) : settle(result);
+}`;
+}
 
 export function allOps() {
-    return ops;
+    return ops.map(spec => {
+        if (NO_DIRECTION.has(spec.name)) return spec;
+        const args = (spec.args || []).concat([DIRECTION_ARG]);
+        return Object.assign({}, spec, {
+            args: args,
+            run: directionRun(spec, args.length)
+        });
+    });
 }
 
 export function renderModule(options = {}) {
     const runtime = RUNTIME_FILES
         .map(file => fs.readFileSync(new URL("./" + file, import.meta.url), "utf8"))
         .join("\n");
+    const hideBodies = Object.keys(hideOps)
+        .map(name => `    ${JSON.stringify(name)}: ${String(hideOps[name])}`)
+        .join(",\n");
     const specs = allOps().map(spec => ({
         name: spec.name,
         group: spec.group,
@@ -42,6 +89,8 @@ self.CipherFlowStegoTest = {
     ogr: CF_OGR,
     mp3stego: CF_MP3STEGO,
     jpegCoefficients: cfDecodeJpegCoefficients,
+    hide: CF_HIDE,
+    stego: CF_STEGO,
     md5: CF_STEGO.md5,
     desDecryptBlock: CF_STEGO.desDecryptBlock,
     desEncryptBlock: CF_STEGO.desEncryptBlock,
@@ -178,7 +227,12 @@ self.CipherFlowStegoTest = {
 (function () {
 'use strict';
 ${runtime}
-var CF_MODULE = ${JSON.stringify(MODULE_NAME)};
+${hideBodies ? `
+// The Hide bodies, emitted from dev/stego/ops-hide.mjs.
+CF_HIDE.setBodies({
+${hideBodies}
+});
+` : ""}var CF_MODULE = ${JSON.stringify(MODULE_NAME)};
 var CF_SPECS = [
 ${specs.map(spec => `    {
         name: ${JSON.stringify(spec.name)},

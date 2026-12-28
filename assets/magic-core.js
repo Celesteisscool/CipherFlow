@@ -15,12 +15,24 @@
 
     const config = {
         ops: null,
+        legacy: {},
+        legacyAliases: new Map(),
         assetBase: "assets/",
         onEngineStatus: null
     };
 
     function configure(options = {}) {
         if (options.ops && typeof options.ops === "object") config.ops = options.ops;
+        if (options.legacy && typeof options.legacy === "object") {
+            config.legacy = options.legacy;
+            const aliases = new Map();
+            for (const [oldName, leg] of Object.entries(options.legacy)) {
+                if (!leg || !leg.op) continue;
+                if (!aliases.has(leg.op)) aliases.set(leg.op, []);
+                aliases.get(leg.op).push(oldName);
+            }
+            config.legacyAliases = aliases;
+        }
         if (typeof options.assetBase === "string" && options.assetBase) {
             config.assetBase = options.assetBase.endsWith("/") ? options.assetBase : options.assetBase + "/";
         }
@@ -331,8 +343,12 @@
             const needed = new Set();
             const ops = config.ops || {};
             for (const step of recipeConfig || []) {
-                const mod = ops[step.op]?.module;
+                const info = ops[step.op];
+                const mod = info?.module;
                 if (mod && mod !== "Default") needed.add(mod);
+                for (const extra of info?.requires || []) {
+                    if (extra && extra !== "Default") needed.add(extra);
+                }
             }
             for (const name of needed) {
                 if (this.modulesSent.has(name)) continue;
@@ -635,7 +651,7 @@
     ]);
 
     function magicSweepExcluded(name) {
-        return MAGIC_SWEEP_EXCLUDE.has(name) || MAGIC_NONDETERMINISTIC.has(name) || MAGIC_CHECKSUM.has(name);
+        return magicSetHas(MAGIC_SWEEP_EXCLUDE, name) || magicSetHas(MAGIC_NONDETERMINISTIC, name) || magicSetHas(MAGIC_CHECKSUM, name);
     }
 
     // Operations that only describe or draw their input rather than transform it. Only the
@@ -5045,10 +5061,71 @@
         return clamp(evidence / tokens.length, 0, 1);
     }
 
+    function legacyEntry(name) {
+        return config.legacy && Object.prototype.hasOwnProperty.call(config.legacy, String(name)) ? config.legacy[String(name)] : null;
+    }
+    function legacyAliasesFor(name) {
+        return config.legacyAliases && config.legacyAliases.get(name) || [];
+    }
+    function magicDirectionInfo(meta) {
+        return meta && (meta.directions || meta.targets) || null;
+    }
+    function magicDirectionValues(meta) {
+        const args = meta && meta.args || [];
+        const idx = args.findIndex(arg => arg && arg.name === "Direction");
+        if (idx < 0) return null;
+        return {index: idx, values: Array.isArray(args[idx].value) ? args[idx].value : []};
+    }
+    function magicDirectionOf(meta, args) {
+        if (!meta) return "";
+        const info = magicDirectionValues(meta);
+        if (!info) return "";
+        let raw = Array.isArray(args) ? args[info.index] : undefined;
+        if (raw === undefined || raw === null) {
+            raw = meta.defaultDirection;
+            if (!raw) raw = (meta.defaults || [])[info.index];
+            if (!raw) raw = info.values[0];
+        }
+        if (raw && typeof raw === "object") raw = raw.value ?? raw.name;
+        return String(raw == null ? "" : raw);
+    }
+    function magicDirectionClass(direction) {
+        const value = String(direction || "");
+        if (value === "Encode" || value === "Hide" || value === "To") return "encode";
+        if (value === "Decode" || value === "Extract" || value === "From") return "decode";
+        return "";
+    }
+    function magicSetHas(set, name) {
+        if (set.has(name)) return true;
+        for (const oldName of legacyAliasesFor(name)) if (set.has(oldName)) return true;
+        return false;
+    }
+    function magicSkipped(name) {
+        return magicSetHas(MAGIC_SKIP, name);
+    }
+    function magicModuleListFor(name) {
+        const meta = ops()[name];
+        if (!meta) return [];
+        const out = [];
+        if (meta.module && meta.module !== "Default") out.push(meta.module);
+        for (const extra of meta.requires || []) if (extra && extra !== "Default" && !out.includes(extra)) out.push(extra);
+        return out;
+    }
+    function magicModulesFor(candidates) {
+        const out = new Set();
+        for (const c of candidates || []) for (const name of magicModuleListFor(c.op)) out.add(name);
+        return [...out];
+    }
+
     // What an operation does to its input: reveals it, presents it another way, or neither.
     // A sweep hunting for a hidden message should rank a decoder over an encoder, because an
     // encoder can only ever show the same bytes spelled differently.
-    function magicOpClass(name) {
+    function magicOpClass(name, args) {
+        const meta = ops()[name];
+        if (meta && magicDirectionInfo(meta)) {
+            const cls = magicDirectionClass(magicDirectionOf(meta, args));
+            if (cls) return cls;
+        }
         const op = String(name || "");
         if (/^(from|un|de)/i.test(op) || /(decod|decrypt|decompress|unescape|extract|brute)/i.test(op)) return "decode";
         if (/^(to |convert to )/i.test(op) || /(encod|encrypt|compress|escape)/i.test(op) || /^generate /i.test(op)) return "encode";
@@ -5292,7 +5369,27 @@
 
     function magicCommonRank(opName) {
         const rank = MAGIC_COMMON_RANK.get(opName);
-        return rank === undefined ? MAGIC_COMMON_CIPHERS.length : rank;
+        if (rank !== undefined) return rank;
+        let best = MAGIC_COMMON_CIPHERS.length;
+        for (const oldName of legacyAliasesFor(opName)) {
+            const oldRank = MAGIC_COMMON_RANK.get(oldName);
+            if (oldRank !== undefined && oldRank < best) best = oldRank;
+        }
+        return best;
+    }
+    function magicOpPriorFor(name, args) {
+        if (MAGIC_OP_PRIOR.has(name)) return MAGIC_OP_PRIOR.get(name) || 0;
+        const meta = ops()[name];
+        const direction = meta ? magicDirectionOf(meta, args) : "";
+        const aliases = legacyAliasesFor(name);
+        for (const oldName of aliases) {
+            const leg = legacyEntry(oldName);
+            if (leg && leg.direction === direction && MAGIC_OP_PRIOR.has(oldName)) return MAGIC_OP_PRIOR.get(oldName) || 0;
+        }
+        for (const oldName of aliases) {
+            if (MAGIC_OP_PRIOR.has(oldName)) return MAGIC_OP_PRIOR.get(oldName) || 0;
+        }
+        return 0;
     }
 
     // Within one operation the default configuration is the spelling people mean. The deep
@@ -5347,8 +5444,8 @@
 
     // One definition of each cap. scoreMagicResult applies them at the points where a bonus
     // must or must not cross them; magicApplyCaps re-applies the same rules after a prior.
-    function magicCap(score, rule, {opName, text, knownWords, knownRatio, tokens, scriptFinding}) {
-        if (rule === "encoder") return magicOpClass(opName) === "encode" ? Math.min(score, MAGIC_ENCODER_CAP) : score;
+    function magicCap(score, rule, {opName, opArgs, text, knownWords, knownRatio, tokens, scriptFinding}) {
+        if (rule === "encoder") return magicOpClass(opName, opArgs) === "encode" ? Math.min(score, MAGIC_ENCODER_CAP) : score;
         if (rule === "to") return /^To\s/.test(opName) ? Math.min(score, MAGIC_TO_CAP) : score;
         if (rule === "noWords") {
             if (knownWords) return score;
@@ -5401,7 +5498,7 @@
         return kind === "text" || kind === "other" ? "" : kind;
     }
 
-    function scoreMagicResult(text, inputText, opName = "") {
+    function scoreMagicResult(text, inputText, opName = "", opArgs = null) {
         const notes = [];
         if (!text) return {score: -999, notes: ["empty"]};
         if (text === inputText) return {score: -500, notes: ["unchanged"]};
@@ -5600,7 +5697,7 @@
         const shortReading = !scriptPath && tokens.length >= 3 && tokens.length <= 8
             && shortWords >= 2 && shortWords / tokens.length >= 0.3 && wordSpaces >= tokens.length - 2;
         let scriptFinding = false;
-        const magicEvidence = {opName, text: leet ? analysis : text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
+        const magicEvidence = {opName, opArgs, text: leet ? analysis : text, knownWords, knownRatio, tokens: tokens.length, scriptFinding};
 
         // The scorer's inputs, kept so a learned model can see the same evidence the hand-tuned
         // weights use. This is diagnostic data only; it never feeds back into the score here.
@@ -5784,7 +5881,7 @@
         // Encoders present the same bytes another way and can never reveal a message, so a sweep
         // that hunts for one keeps them below every real decode. "To HTML Entity" on plain text
         // used to outrank everything simply because the output is legible English-like symbols.
-        if (magicOpClass(opName) === "encode") {
+        if (magicOpClass(opName, opArgs) === "encode") {
             score = magicCap(score, "encoder", magicEvidence);
             notes.push("encoder, not a decode");
         }
@@ -5871,12 +5968,18 @@
     // The Affine decode's key is a pair: `a` must be coprime with 26, and `b` is any shift.
     // The default a=1 is an ordinary Caesar shift, already covered by ROT13; sweep the 11
     // invertible multipliers and all 26 shifts so a real ciphertext can find its pair.
-    function magicAffineVariants(name) {
-        if (name !== "Affine Cipher Decode") return [];
+    function magicAffineVariants(name, meta) {
+        if (name !== "Affine Cipher (Encode/Decode)") return [];
+        const defaults = (meta && meta.defaults || [1, 0, "Decode"]).slice();
+        const dirIdx = (meta && meta.args || []).findIndex(arg => arg.name === "Direction");
         const out = [];
         for (const a of [3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25]) {
             for (let b = 0; b <= 25; b++) {
-                out.push({op: name, args: [a, b], label: `${name} (a ${a}, b ${b})`});
+                const args = defaults.slice();
+                args[0] = a;
+                args[1] = b;
+                if (dirIdx >= 0) args[dirIdx] = "Decode";
+                out.push({op: name, args, label: `${name} (Decode, a ${a}, b ${b})`});
             }
         }
         return out;
@@ -5885,11 +5988,17 @@
     // Rail Fence has no key crib, but its rail count is a small number: 2 is the default and
     // the Caesar sweep's territory; try 3..12 at offset 0. A key longer than the input is an
     // ordinary failed bake and is dropped by the probe's error check.
-    function magicRailFenceVariants(name) {
-        if (name !== "Rail Fence Cipher Decode") return [];
+    function magicRailFenceVariants(name, meta) {
+        if (name !== "Rail Fence Cipher (Encode/Decode)") return [];
+        const defaults = (meta && meta.defaults || [2, 0, "Decode"]).slice();
+        const dirIdx = (meta && meta.args || []).findIndex(arg => arg.name === "Direction");
         const out = [];
         for (let key = 3; key <= 12; key++) {
-            out.push({op: name, args: [key, 0], label: `${name} (key ${key})`});
+            const args = defaults.slice();
+            args[0] = key;
+            args[1] = 0;
+            if (dirIdx >= 0) args[dirIdx] = "Decode";
+            out.push({op: name, args, label: `${name} (Decode, key ${key})`});
         }
         return out;
     }
@@ -5900,12 +6009,16 @@
     // hiding a correct manual one. The auto candidate still runs, after these.
     const MAGIC_TRILITERAL_VARIANTS = ["Base 3 (space=CCC)", "Base 3 (space=AAA)", "Frederici", "Cardan", "Vigenere", "Wilkins"];
     function magicTriliteralVariants(name, meta) {
-        if (name !== "Triliteral Cipher Decode") return [];
-        const defaults = meta.defaults || [];
+        if (name !== "Triliteral Cipher (Encode/Decode)") return [];
+        const defaults = (meta.defaults || []).slice();
+        const argsMeta = meta.args || [];
+        const variantAt = argsMeta.findIndex(arg => arg.name === "Alphabet/Variant");
+        const dirIdx = argsMeta.findIndex(arg => arg.name === "Direction");
         return MAGIC_TRILITERAL_VARIANTS.map(variant => {
             const args = defaults.slice();
-            args[2] = variant;
-            return {op: name, args, label: `${name} (${variant})`};
+            if (variantAt >= 0) args[variantAt] = variant;
+            if (dirIdx >= 0) args[dirIdx] = "Decode";
+            return {op: name, args, label: `${name} (Decode, ${variant})`};
         });
     }
 
@@ -6010,9 +6123,18 @@
         const own = magicKeyList(userKey).map(key => key.toUpperCase());
         const out = [];
         const add = (name, key, label, recovered = false) => {
-            const meta = ops()[name];
+            const legacy = legacyEntry(name);
+            const opName = legacy ? legacy.op : name;
+            const meta = ops()[opName];
             if (!meta || !Array.isArray(meta.defaults)) return;
             if (own.includes(String(key).toUpperCase())) return;
+            if (legacy) {
+                out.push(normalizeLegacyCandidate({
+                    op: name, args: [key], label: `${name} (${label})`, family: "Polyalphabetic",
+                    ...(recovered ? {recoveredKey: true} : {})
+                }));
+                return;
+            }
             const args = meta.defaults.slice();
             args[0] = key;
             out.push({op: name, args, label: `${name} (${label})`, family: "Polyalphabetic",
@@ -6389,6 +6511,53 @@
         return out;
     }
 
+    function normalizeLegacyCandidate(candidate) {
+        if (!candidate) return null;
+        const leg = legacyEntry(candidate.op);
+        if (!leg) return candidate;
+        const meta = ops()[leg.op];
+        if (!meta) return null;
+        const argsMeta = meta.args || [];
+        const values = (meta.defaults || []).slice();
+        const dirs = magicDirectionInfo(meta) || {};
+        const info = dirs[leg.direction];
+        if (info) {
+            for (let j = 0; j < (info.args || []).length; j++) {
+                const idx = argsMeta.findIndex(arg => arg.name === info.args[j]);
+                if (idx >= 0 && info.defaults && info.defaults[j] !== undefined) values[idx] = info.defaults[j];
+            }
+        }
+        const oldNames = leg.args || [];
+        const oldArgs = Array.isArray(candidate.args) ? candidate.args : [];
+        for (let i = 0; i < oldNames.length && i < oldArgs.length; i++) {
+            const idx = argsMeta.findIndex(arg => arg.name === oldNames[i]);
+            if (idx >= 0) values[idx] = oldArgs[i];
+        }
+        const dirIdx = argsMeta.findIndex(arg => arg.name === "Direction");
+        if (dirIdx >= 0) values[dirIdx] = leg.direction;
+        let detail = "";
+        const rawLabel = candidate.label == null ? "" : String(candidate.label);
+        if (rawLabel && rawLabel !== candidate.op) {
+            if (rawLabel.startsWith(candidate.op)) detail = rawLabel.slice(candidate.op.length).trim();
+            else detail = rawLabel;
+            if (detail.startsWith("(")) {
+                const close = detail.indexOf(")");
+                if (close >= 0) {
+                    const inside = detail.slice(1, close).trim();
+                    const rest = detail.slice(close + 1).replace(/^\s*,\s*/, "").trim();
+                    detail = rest ? `${inside}, ${rest}` : inside;
+                } else {
+                    detail = detail.slice(1).trim();
+                }
+            } else if (detail.endsWith(")")) {
+                detail = detail.slice(0, -1).trim();
+            }
+            detail = detail.trim();
+        }
+        const label = detail ? `${leg.op} (${leg.direction}, ${detail})` : `${leg.op} (${leg.direction})`;
+        return {...candidate, op: leg.op, args: values, label};
+    }
+
     function magicBaseCandidates(scope, includeSlow = true, keys = "", carrier = "other", inputSize = 0, fileInput = false, includeEncoders = true, includeStego = true) {
         const textFile = fileInput && carrier === "text";
         const loaded = loadedModuleSet();
@@ -6401,7 +6570,7 @@
             if (magicSweepExcluded(name)) continue;
             // Every operation is a candidate. The two include toggles are the only opt-outs:
             // slow/network operations and encoders, both on by default.
-            if (!includeSlow && MAGIC_SKIP.has(name)) continue;
+            if (!includeSlow && magicSkipped(name)) continue;
             if (scope === "Core module only" && meta.module !== "Default") continue;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
             const stego = magicStegoCandidates(name, meta, keys, carrier);
@@ -6423,8 +6592,20 @@
             out.push(...magicKeyedVariants(name, meta, keys));
             out.push(...magicTriliteralVariants(name, meta));
             out.push({op: name, args: meta.defaults || []});
-            out.push(...magicAffineVariants(name));
-            out.push(...magicRailFenceVariants(name));
+            if (includeEncoders && meta.directions && meta.module !== "CipherFlowStego") {
+                const dirInfo = magicDirectionValues(meta);
+                if (dirInfo) {
+                    for (const rawValue of dirInfo.values) {
+                        const value = rawValue && typeof rawValue === "object" ? (rawValue.value ?? rawValue.name) : rawValue;
+                        if (magicDirectionClass(value) !== "encode") continue;
+                        const args = (meta.defaults || []).slice();
+                        args[dirInfo.index] = value;
+                        out.push({op: name, args, label: `${name} (${value})`});
+                    }
+                }
+            }
+            out.push(...magicAffineVariants(name, meta));
+            out.push(...magicRailFenceVariants(name, meta));
             out.push(...magicShiftVariants(name, meta));
         }
         if (stegoOut.length) {
@@ -6818,8 +6999,8 @@
             const meta = ops()[candidate.op];
             if (!meta || meta.flowControl) return false;
             if (magicSweepExcluded(candidate.op)) return false;
-            if (!includeSlow && MAGIC_SKIP.has(candidate.op)) return false;
-            if (!includeEncoders && magicOpClass(candidate.op) === "encode") return false;
+            if (!includeSlow && magicSkipped(candidate.op)) return false;
+            if (!includeEncoders && magicOpClass(candidate.op, candidate.args) === "encode") return false;
             if (scope === "Core module only" && meta.module !== "Default") return false;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) return false;
             return true;
@@ -6831,7 +7012,7 @@
             ...magicPolyalphabeticVariants(inputText, key),
             ...magicSymbolVariants(inputText),
             ...magicSymbolCipherVariants(inputText)
-        ].filter(allowed);
+        ].map(normalizeLegacyCandidate).filter(Boolean).filter(allowed);
     }
 
     /* The search-depth slider is the user-facing control for how far a sweep goes. Older graphs
@@ -6883,7 +7064,7 @@
         for (const [name, meta] of Object.entries(ops())) {
             if (!meta || meta.flowControl) continue;
             if (magicSweepExcluded(name)) continue;
-            if (!includeSlow && MAGIC_SKIP.has(name)) continue;
+            if (!includeSlow && magicSkipped(name)) continue;
             if (scope === "Core module only" && meta.module !== "Default") continue;
             if (scope === "Loaded modules only" && !loaded.has(meta.module)) continue;
             if (!includeEncoders && magicOpClass(name) === "encode") continue;
@@ -6893,6 +7074,9 @@
             const defaults = (meta.defaults || []).slice();
             const slots = [];
             for (let i = 0; i < (meta.args || []).length; i++) {
+                // Direction defaults to Extract; a Magic candidate must never flip a stego
+                // operation into its Hide direction and feed a carrier to the payload path.
+                if (meta.args[i] && meta.args[i].name === "Direction") continue;
                 const choices = magicConfigChoices(meta.args[i]);
                 if (choices && choices.length > 1) slots.push({index: i, name: meta.args[i].name, choices});
             }
@@ -7690,7 +7874,7 @@
             }
             // When encoders are turned off, a stale encoder row cannot slip past the
             // candidate filter if one is echoed back anyway.
-            if (!includeEncoders && magicOpClass(result.op) === "encode") continue;
+            if (!includeEncoders && magicOpClass(result.op, result.args) === "encode") continue;
             const text = String(result.text);
             // An operation can succeed and still return nothing. An empty string is skipped
             // above, but a lone newline from a header stripper, a run of spaces or a string of
@@ -7717,7 +7901,7 @@
             // without this the repaints compete with the workers for the main thread.
             let scored = memo ? memo.get(result) : null;
             if (!scored) {
-                scored = scoreMagicResult(scoring, inputText, result.op);
+                scored = scoreMagicResult(scoring, inputText, result.op, result.args);
                 if (memo) memo.set(result, scored);
             }
             if (scored.score <= -400 && !stego) continue;
@@ -7730,7 +7914,7 @@
             // One nudge per operation, then the same caps. A negative prior scales the score
             // down; a positive one adds points. Neither can lift a capped result above its
             // ceiling.
-            const opPrior = MAGIC_OP_PRIOR.get(result.op) || 0;
+            const opPrior = magicOpPriorFor(result.op, result.args);
             // Only the report penalty marks an operation as a report. Ordinary negative priors
             // (ROT47, Affine) lower a row's score but must still be allowed to become a finding
             // when the decode genuinely reads.
@@ -7748,6 +7932,7 @@
                 if (keyed || recovered) score += MAGIC_KEYED_PRIOR;
                 score = magicApplyCaps(score, {
                     opName: result.op,
+                    opArgs: result.args,
                     text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
@@ -7774,12 +7959,13 @@
             // A fingerprint names the operation family from the input's shape. Keep the flag on
             // the row: it drives both the short-decode floor here and the row's tier below.
             const signatureMatch = Boolean(identification && identification.source === "signature" &&
-                !reportOnly && magicOpClass(result.op) !== "encode" &&
+                !reportOnly && magicOpClass(result.op, result.args) !== "encode" &&
                 magicFamilyFor(result.op) === identification.family);
             let familyApplied = 0;
             if (familyPrior) {
                 const adjusted = magicApplyCaps(score + familyPrior, {
                     opName: result.op,
+                    opArgs: result.args,
                     text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
@@ -7825,6 +8011,7 @@
             if (modelDelta) {
                 const adjusted = magicApplyCaps(score + modelDelta, {
                     opName: result.op,
+                    opArgs: result.args,
                     text: capText,
                     knownWords,
                     knownRatio: scored.knownRatio || 0,
@@ -7867,7 +8054,7 @@
                 // neither is a shape that happens to look like language, so it only fills in
                 // when there is nothing better to show. An encoder or a report/extractor is
                 // never a finding: it describes the input rather than revealing anything.
-                solid: !reportOnly && (knownWords > 0 || structural || scriptFinding) && magicOpClass(result.op) !== "encode",
+                solid: !reportOnly && (knownWords > 0 || structural || scriptFinding) && magicOpClass(result.op, result.args) !== "encode",
                 signature: signatureMatch,
                 reportOnly,
                 structural,
@@ -7942,7 +8129,7 @@
         }
         // Encoders are an explicit opt-in: when one exists, keep a slot for it so turning the
         // option on still shows what it added, even when the decodes fill the count.
-        const encoders = includeEncoders ? ranked.filter(row => magicOpClass(row.op) === "encode") : [];
+        const encoders = includeEncoders ? ranked.filter(row => magicOpClass(row.op, row.args) === "encode") : [];
         const reserve = encoders.length && !encoders.some(row => list.includes(row)) ? 1 : 0;
         const out = ranked.filter(row => row.tier || !row.reportOnly)
             .slice(0, Math.max(1, limit - reserve));
@@ -8029,8 +8216,10 @@
         if (!primary) return false;
         const token = ++magicWarmToken;
         const cancelled = () => token !== magicWarmToken;
-        const names = [...new Set(Object.values(ops()).map(meta => meta.module))]
-            .filter(name => name && name !== "Default");
+        const names = [...new Set(Object.values(ops()).flatMap(meta => [
+            meta.module,
+            ...(meta.requires || [])
+        ]))].filter(name => name && name !== "Default");
         holdMagicPool();
         try {
             // Fetch modules beside the worker starts; sendModule below reuses the cached text.
@@ -8295,7 +8484,7 @@
         let lastStatusPaint = 0;
         let lastRowsPaint = 0;
 
-        const modulesFor = candidates => [...new Set(candidates.map(c => ops()[c.op]?.module).filter(m => m && m !== "Default"))];
+        const modulesFor = candidates => magicModulesFor(candidates);
         const loadModules = async candidates => {
             // Modules have to be in the worker before their operations can run.
             for (const name of modulesFor(candidates)) {
@@ -8425,31 +8614,49 @@
      * has one. There is no ranking: the results are a reference, not a judgment.
      */
     const MAGIC_COMMON_ENCODERS = [
-        "To Base64", "To Base32", "To Hex", "To Decimal", "To Binary", "To Octal",
-        "To Charcode", "URL Encode", "To HTML Entity", "To Quoted Printable",
-        "To Base58", "To Morse Code"
+        "Base64 (To/From)", "Base32 (To/From)", "Hex (To/From)", "Decimal (To/From)",
+        "Binary (To/From)", "Octal (To/From)", "Charcode (To/From)", "URL (Encode/Decode)",
+        "HTML Entity (To/From)", "Quoted Printable (To/From)", "Base58 (To/From)", "Morse Code (To/From)"
     ];
 
     function encoderCandidates(options = {}) {
         const key = typeof options.key === "string" ? options.key.trim() : "";
         const out = [];
         for (const [name, meta] of Object.entries(ops())) {
-            if (!meta || magicOpClass(name) !== "encode") continue;
-            if (meta.host || meta.flowControl) continue;
-            if (MAGIC_SKIP.has(name) || MAGIC_NOISE.has(name)) continue;
+            if (!meta || meta.host || meta.flowControl) continue;
+            if (magicSetHas(MAGIC_SKIP, name) || magicSetHas(MAGIC_NOISE, name)) continue;
             // A generator has nothing to encode: its output is the same whatever the input.
             if (/^Generate\b/i.test(name)) continue;
+            const args = (meta.defaults || []).slice();
+            let direction = "";
+            if (magicDirectionInfo(meta) && meta.module !== "CipherFlowStego") {
+                const dirInfo = magicDirectionValues(meta);
+                if (dirInfo) {
+                    for (const rawValue of dirInfo.values) {
+                        const value = rawValue && typeof rawValue === "object" ? (rawValue.value ?? rawValue.name) : rawValue;
+                        if (magicDirectionClass(value) === "encode") {
+                            direction = value;
+                            args[dirInfo.index] = value;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (magicOpClass(name, args) !== "encode") continue;
+            const dirs = magicDirectionInfo(meta);
+            const typeInfo = direction && dirs && dirs[direction] || meta;
+            const inputType = typeInfo.inputType || meta.inputType;
+            const outputType = typeInfo.outputType || meta.outputType;
             // Only text in, text out can be an encoding of the input. The engine calls text
             // handed in as bytes "byteArray"; it is still text (URL Encode, To Octal).
             // Binary transforms (compression, archive writers) are dropped before the probe.
-            if (!["string", "ArrayBuffer", "byteArray"].includes(meta.inputType)) continue;
-            if (meta.outputType && meta.outputType !== "string") continue;
-            const args = (meta.defaults || []).slice();
+            if (!["string", "ArrayBuffer", "byteArray"].includes(inputType)) continue;
+            if (outputType && outputType !== "string") continue;
             // An argument without a default has no safe value to probe with.
             if ((meta.args || []).length && args.length < meta.args.length) continue;
             const keyAt = key ? magicKeyArgIndex(meta) : -1;
             if (keyAt >= 0) args[keyAt] = key;
-            out.push({op: name, args, label: name, keyed: keyAt >= 0});
+            out.push({op: name, args, label: direction ? `${name} (${direction})` : name, keyed: keyAt >= 0});
         }
         return out;
     }
@@ -8489,7 +8696,7 @@
         const key = typeof options.key === "string" ? options.key.trim() : "";
         const inputText = magicInputText(inputBytes);
         const candidates = encoderCandidates({key});
-        const modules = [...new Set(candidates.map(c => ops()[c.op]?.module).filter(m => m && m !== "Default"))];
+        const modules = magicModulesFor(candidates);
         for (const name of modules) {
             if (shouldStop()) return {rows: [], cancelled: true, probed: candidates.length, ran: 0, error: ""};
             try {

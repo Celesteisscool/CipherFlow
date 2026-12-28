@@ -64,6 +64,7 @@ import {execFileSync} from "node:child_process";
 import {PNG} from "pngjs";
 import jpeg from "jpeg-js";
 import {MODULE_NAME, allOps, renderModule} from "./payload.mjs";
+import {hideOps} from "./ops-hide.mjs";
 
 globalThis.self = {OperationConfig: {}, OpModules: {}, postMessage() {}};
 (0, eval)(renderModule({exposeInternals: true}));
@@ -213,10 +214,12 @@ async function runOp(name, input, args) {
         }
         return Buffer.from(await raw[0].arrayBuffer());
     }
-    // CyberChef's byteArray dish accepts a Uint8Array (or a plain array), not an
-    // ArrayBuffer. Catch the boundary here as well as in the browser.
-    if (!(raw instanceof Uint8Array) && !Array.isArray(raw)) {
-        throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a byteArray`);
+    // CyberChef's worker clones a byteArray dish through JSON, so an operation must
+    // hand back a plain numeric array: a Uint8Array comes back from the clone as a
+    // plain object and the worker rejects it. Catch the boundary here as well as in
+    // the browser.
+    if (!Array.isArray(raw)) {
+        throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a plain byte array`);
     }
     return toBuffer(raw);
 }
@@ -233,6 +236,200 @@ async function runOpFile(name, input, args) {
         throw new Error(`${name} returned ${Object.prototype.toString.call(raw)}, not a one-file List<File>`);
     }
     return {name: raw[0].name, bytes: Buffer.from(await raw[0].arrayBuffer())};
+}
+
+/* ------------------------------------------------ JPEG coefficient writer */
+// Every committed JPEG carrier goes read -> write -> read: the coefficients must come
+// back identical and the pixels unchanged. A file that is not touched at all comes back
+// byte for byte, except that some encoders pad the last scan byte with zero bits where
+// this writer pads with ones (both legal, and no decoder reads them).
+{
+    const manifest = JSON.parse(fs.readFileSync(new URL("./fixtures/manifest.json", import.meta.url), "utf8"));
+    const dir = new URL("./fixtures/", import.meta.url);
+    const carriers = [...new Set((manifest.fixtures || []).map(f => f.carrier)
+        .filter(name => /\.(jpe?g|jfif)$/i.test(name)))];
+    const problems = [];
+    let identical = 0, padOnly = 0;
+    const blockBytes = block => Buffer.from(block.buffer, block.byteOffset, block.byteLength);
+    const sameBlocks = (a, b) => {
+        if (a.length !== b.length) return false;
+        for (let r = 0; r < a.length; r++) {
+            if (!b[r] || a[r].length !== b[r].length) return false;
+            for (let c = 0; c < a[r].length; c++) {
+                if (!b[r][c] || blockBytes(a[r][c]).compare(blockBytes(b[r][c])) !== 0) return false;
+            }
+        }
+        return true;
+    };
+    const pixels = bytes => Buffer.from(jpeg.decode(bytes, {useTArray: true, formatAsRGBA: false}).data);
+    // The last scan byte before the terminating marker may differ only in its pad bits.
+    const padOnlyDifference = (original, written) => {
+        if (original.length !== written.length) return false;
+        let at = 0;
+        while (at < original.length && original[at] === written[at]) at++;
+        if (at === original.length) return true;
+        if (at + 3 !== original.length) return false;
+        const after = original.subarray(original.length - 2);
+        if (after[0] !== 0xff || after[1] !== 0xd9) return false;
+        return (original[at] & written[at]) === original[at];
+    };
+    for (const name of carriers) {
+        const original = fs.readFileSync(new URL(name, dir));
+        let decoded;
+        try {
+            decoded = T.jpegCoefficients(original);
+        } catch (err) {
+            problems.push(`${name}: read failed — ${err.message}`);
+            continue;
+        }
+        let written, reread;
+        try {
+            written = Buffer.from(T.hide.writeJpegCoefficients(decoded, decoded.components));
+            reread = T.jpegCoefficients(written);
+        } catch (err) {
+            problems.push(`${name}: write failed — ${err.message}`);
+            continue;
+        }
+        if (reread.components.length !== decoded.components.length) {
+            problems.push(`${name}: the component count changed`);
+            continue;
+        }
+        for (let i = 0; i < decoded.components.length; i++) {
+            if (!sameBlocks(decoded.components[i].blocks, reread.components[i].blocks)) {
+                problems.push(`${name}: component ${decoded.components[i].id} coefficients changed`);
+                break;
+            }
+        }
+        if (!pixels(original).equals(pixels(written))) problems.push(`${name}: the pixels changed`);
+        if (written.equals(original)) identical++;
+        else if (padOnlyDifference(original, written)) padOnly++;
+        else problems.push(`${name}: the untouched file was not reproduced byte for byte`);
+    }
+    check(`JPEG coefficients survive a write round-trip (${carriers.length} carriers: ${identical} identical, ${padOnly} pad-bit only)`,
+        problems.length === 0, problems.join("; "));
+
+    // One changed coefficient has to come back as that coefficient and nothing else.
+    const sample = fs.readFileSync(new URL(carriers[0], dir));
+    const edited = T.jpegCoefficients(sample);
+    const target = edited.components[0].blocks[0][0];
+    const before = Array.from(target);
+    target[7] = target[7] === 0 ? 1 : target[7] + 1;
+    const changed = Buffer.from(T.hide.writeJpegCoefficients(edited, edited.components));
+    const back = T.jpegCoefficients(changed);
+    const after = Array.from(back.components[0].blocks[0][0]);
+    let moved = 0;
+    for (let i = 0; i < 64; i++) if (before[i] !== after[i]) moved++;
+    check(`${carriers[0]}: a changed coefficient round-trips`, moved === 1 && after[7] === target[7],
+        `${moved} coefficients changed: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+
+    await throws("JPEG coefficient writer refuses a progressive scan", () => T.hide.writeJpegCoefficients({
+        state: {frame: {}, progressive: true, precision: 8, scanComponents: [{}], data: new Uint8Array(4)}
+    }, []));
+    await throws("JPEG coefficient writer refuses a 12-bit scan", () => T.hide.writeJpegCoefficients({
+        state: {frame: {}, progressive: false, precision: 12, scanComponents: [{}], data: new Uint8Array(4)}
+    }, []));
+}
+
+/* ------------------------------------------------------------ hide contract */
+// The Direction argument is the LAST argument of every hider, and a missing value
+// means Extract, so the committed fixture `values` arrays keep working.
+const HIDER_COUNT = 37;
+{
+    const directional = allOps().filter(spec => spec.name !== "PNG Palette Index Reveal");
+    const problems = [];
+    if (directional.length !== HIDER_COUNT) problems.push(`${directional.length} hider specs, expected ${HIDER_COUNT}`);
+    for (const spec of directional) {
+        const args = spec.args || [];
+        const last = args[args.length - 1];
+        if (!last || last.name !== "Direction" || last.type !== "option" ||
+            JSON.stringify(last.value) !== JSON.stringify(["Extract", "Hide"])) {
+            problems.push(`${spec.name}: the last argument is not the Direction option`);
+        }
+    }
+    check("every hider ends with a Direction argument", problems.length === 0, problems.join("; "));
+    const plain = allOps().find(spec => spec.name === "PNG Palette Index Reveal");
+    check("PNG Palette Index Reveal has no Direction argument",
+        Boolean(plain) && plain.args.length === 0, JSON.stringify(plain && plain.args));
+}
+
+// Until a hide body exists the dispatcher must fail cleanly, not fall through to the
+// extractor with a Direction string sitting in its arguments.
+{
+    const envelope = T.hide.packCoverPayload(new Uint8Array(0), new Uint8Array(0));
+    const problems = [];
+    let pending = 0;
+    for (const spec of allOps()) {
+        if (spec.name === "PNG Palette Index Reveal" || hideOps[spec.name]) continue;
+        pending++;
+        const dish = spec.inputType === "string" ? T.hide.toLatin1String(envelope) : envelope;
+        let message = "(no error)";
+        try {
+            await runOp(spec.name, dish, directionArgs(spec.name, [], "Hide"));
+        } catch (err) {
+            message = err.message || String(err);
+        }
+        const wanted = `${spec.name}: Hide is not implemented yet.`;
+        if (message !== wanted) problems.push(`${spec.name}: ${message}`);
+    }
+    check(`unimplemented Hide directions fail cleanly (${pending} pending)`,
+        problems.length === 0, problems.join("; "));
+}
+
+// Hide-direction round-trip: pack the cover and payload into the CFHP envelope the
+// node editor sends, run the operation with Direction=Hide, then feed the carrier it
+// returns to the same operation with Direction=Extract and require the payload back.
+// The full argument array for a run: the operation's own defaults, the caller's values
+// in their slots, and the Direction value in the last one. The dispatcher reads
+// Direction at that fixed position, so a short array would read the wrong slot.
+function directionArgs(op, extractArgs = [], direction = "Extract") {
+    const spec = specs.get(op);
+    const args = (spec.args || []).map(arg => {
+        if (Array.isArray(arg.value)) return arg.value[arg.defaultIndex ?? 0];
+        return arg.value;
+    });
+    for (let i = 0; i < extractArgs.length && i < args.length - 1; i++) args[i] = extractArgs[i];
+    args[args.length - 1] = direction;
+    return args;
+}
+
+// A Hide run answers with the carrier, which is bytes even for an extractor whose own
+// answer is text, so it is not held to the operation's declared output type.
+async function runHideOp(name, dish, args) {
+    const cls = registry[name];
+    if (!cls) throw new Error(`${name} was not registered`);
+    const spec = specs.get(name);
+    const input = spec && spec.inputType === "string"
+        ? (typeof dish === "string" ? dish : Buffer.from(dish).toString("latin1"))
+        : arrayBuffer(Buffer.from(dish));
+    return new cls().run(input, args);
+}
+
+// Hide-direction round-trip: pack the cover and payload into the CFHP envelope the
+// node editor sends, run the operation with Direction=Hide, then feed the carrier it
+// returns to the same operation with Direction=Extract and require the payload back.
+async function hideRoundTrip(op, cover, payload, extractArgs = []) {
+    const spec = specs.get(op);
+    if (!spec) throw new Error(`${op} was not registered`);
+    const envelope = Buffer.from(T.hide.packCoverPayload(Buffer.from(cover), Buffer.from(payload)));
+    const raw = await runHideOp(op, envelope, directionArgs(op, extractArgs, "Hide"));
+    // A "List<File>" extractor gets its carrier back as a one-file list; a byteArray
+    // output is a plain numeric array, which JSON cloning in the worker can carry.
+    const isFileList = Array.isArray(raw) && raw[0] && typeof raw[0].arrayBuffer === "function";
+    if (spec.outputType === "byteArray") {
+        check(`${op} Hide returns a plain byte array`, Array.isArray(raw),
+            Object.prototype.toString.call(raw));
+    }
+    const hidden = typeof raw === "string"
+        ? raw
+        : isFileList
+            ? Buffer.from(await raw[0].arrayBuffer())
+            : Buffer.from(raw);
+    const out = await runOp(op, hidden, directionArgs(op, extractArgs, "Extract"));
+    const got = typeof out === "string" ? Buffer.from(out, "utf8") : Buffer.from(out);
+    const wanted = Buffer.from(payload);
+    check(`${op} Hide round-trip`, got.equals(wanted),
+        `${got.length} bytes back, expected ${wanted.length}: ${got.subarray(0, 32).toString("hex")} vs ${wanted.subarray(0, 32).toString("hex")}`);
+    return hidden;
 }
 
 /* ---------------------------------------------------------------- primitives */
@@ -478,6 +675,768 @@ globalThis.cfStegoDecodeImage = bytes => {
     const png = PNG.sync.read(Buffer.from(bytes));
     return {width: png.width, height: png.height, data: png.data};
 };
+
+/* ------------------------------------------------------- Hide round-trips */
+// QuickStego and MobiStego: the covers are built here, so nothing is committed.
+{
+    const bmpCover = Buffer.from(T.hide.writeBmp24(120, 90, new Uint8Array(120 * 90 * 3).fill(0x5a)));
+    await hideRoundTrip("QuickStego Extract", bmpCover, Buffer.from("QuickStego hides this note.", "utf8"));
+    await hideRoundTrip("QuickStego Extract", bmpCover, Buffer.from("Q".repeat(3400), "utf8"));
+    {
+        const envelope = T.hide.packCoverPayload(bmpCover, Buffer.from("x".repeat(4000), "utf8"));
+        let message = "";
+        try {
+            await runHideOp("QuickStego Extract", envelope, directionArgs("QuickStego Extract", [], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("QuickStego Hide refuses a payload larger than the cover", message.includes("too small"), message);
+    }
+
+    const rgba = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] = 90;
+        rgba[i + 1] = 140;
+        rgba[i + 2] = 200;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(64, 64, rgba));
+    await hideRoundTrip("MobiStego Extract", pngCover, Buffer.from("MobiStego hides this note.", "utf8"));
+    await hideRoundTrip("MobiStego Extract", pngCover, Buffer.from("M".repeat(1200), "utf8"));
+    const protectedCarrier = await hideRoundTrip("MobiStego Extract", pngCover, Buffer.from("secret message", "utf8"), ["s3cret"]);
+    {
+        let message = "";
+        try {
+            const got = await runOp("MobiStego Extract", Buffer.from(protectedCarrier), directionArgs("MobiStego Extract", ["wrong"], "Extract"));
+            message = "returned " + JSON.stringify(got);
+        } catch (err) {
+            message = err.message;
+        }
+        check("MobiStego Hide round-trip rejects a wrong password", !message.includes("returned"), message);
+    }
+}
+
+// Pixel-LSB hiders: OpenStego, StegoLSB, Stegano and the Stegify / Cloacked Pixel / LSBSteg
+// trio. Covers are generated here, so nothing new is committed.
+{
+    const width = 120, height = 90;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 12345;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        rgb[j++] = rgba[i];
+        rgb[j++] = rgba[i + 1];
+        rgb[j++] = rgba[i + 2];
+    }
+    const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    const note = Buffer.from("the quick brown fox hides in an image", "utf8");
+    const binary = Buffer.from(Array.from({length: 220}, (_, i) => (i * 37) & 0xff));
+
+    await hideRoundTrip("OpenStego Extract", pngCover, note, ["LSB", ""]);
+    await hideRoundTrip("OpenStego Extract", pngCover, binary, ["LSB", ""]);
+    await hideRoundTrip("OpenStego Extract", pngCover, note, ["RandomLSB", ""]);
+    await hideRoundTrip("OpenStego Extract", pngCover, binary, ["RandomLSB", ""]);
+    await hideRoundTrip("OpenStego Extract", pngCover, note, ["LSB", "hunter2"]);
+    await hideRoundTrip("OpenStego Extract", pngCover, note, ["RandomLSB", "hunter2"]);
+    await hideRoundTrip("OpenStego Extract", pngCover, note, ["Auto", ""]);
+
+    await hideRoundTrip("StegoLSB Image Extract", pngCover, note, ["1"]);
+    await hideRoundTrip("StegoLSB Image Extract", pngCover, binary, ["3"]);
+    await hideRoundTrip("StegoLSB Image Extract", bmpCover, binary, ["2"]);
+    {
+        const envelope = T.hide.packCoverPayload(pngCover, Buffer.alloc(width * height * 4, 7));
+        let message = "";
+        try {
+            await runHideOp("StegoLSB Image Extract", envelope, directionArgs("StegoLSB Image Extract", ["1"], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("StegoLSB Image Hide refuses a payload larger than the cover", message.includes("too small"), message);
+    }
+
+    await hideRoundTrip("Stegano Extract", pngCover, note, ["Default (identity)", 0, "UTF-8"]);
+    await hideRoundTrip("Stegano Extract", pngCover, Buffer.from("Stegano text with accents", "utf8"), ["Default (identity)", 0, "UTF-32LE"]);
+    await hideRoundTrip("Stegano Extract", pngCover, note, ["Triangular numbers", 3, "UTF-8"]);
+    await hideRoundTrip("Stegano Extract", pngCover, note, ["LFSR", 0, "UTF-8"]);
+    await hideRoundTrip("Stegano Extract", pngCover, note, ["Eratosthenes (primes)", 0, "UTF-8"]);
+
+    await hideRoundTrip("Stegify/CloackedPixel/LSBSteg Extract", pngCover, binary, ["Stegify", ""]);
+    await hideRoundTrip("Stegify/CloackedPixel/LSBSteg Extract", pngCover, note, ["Stegify", ""]);
+    await hideRoundTrip("Stegify/CloackedPixel/LSBSteg Extract", pngCover, binary, ["Cloacked Pixel", "s3cret"]);
+    await hideRoundTrip("Stegify/CloackedPixel/LSBSteg Extract", pngCover, binary, ["LSBSteg", ""]);
+    {
+        // A Hide result named by the node keeps the carrier's own extension, not .bin.
+        const envelope = T.hide.packCoverPayload(pngCover, note);
+        const result = await runHideOp("OpenStego Extract", envelope, directionArgs("OpenStego Extract", ["LSB", ""], "Hide"));
+        const name = Array.isArray(result) && result[0] ? result[0].name : String(result);
+        check("a Hide result keeps the carrier's extension", /\.png$/.test(name), name);
+    }
+}
+
+// DeepSound 2.1+ (DSC2): a PCM WAV whose low nibbles carry the header and the file.
+{
+    const note = Buffer.from("DeepSound keeps this note in the PCM nibbles", "utf8");
+    const pcm = new Uint8Array(2 * 6000);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 31) & 0xff;
+    const wav = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+    await hideRoundTrip("DeepSound Extract", wav, note, ["deepsound-pass", ""]);
+}
+
+// StegFS 2015.08: a volume whose inode block carries a small inline file.
+{
+    const note = Buffer.from("StegFS keeps this note in an encrypted inode", "utf8");
+    // The superblock: 2048 bytes with the tag list in its data area.
+    const block = 2048;
+    const blocks = 6;
+    const volume = Buffer.alloc(block * blocks);
+    const magic0 = 0x5287505e71e039dfn;
+    const magic1 = 0xebccb02ab09ba26fn;
+    const magic2 = 0x8c9b291a9e55c137n;
+    const writeU64 = (buf, at, value) => {
+        for (let i = 7; i >= 0; i--) { buf[at + i] = Number(value & 0xffn); value >>= 8n; }
+    };
+    writeU64(volume, 32 + 1976, magic0);
+    writeU64(volume, 32 + 1976 + 8, magic1);
+    writeU64(volume, 32 + 1976 + 16, magic2);
+    writeU64(volume, block - 8, BigInt(blocks));
+    let at = 32;
+    const tag = (id, text) => {
+        volume[at++] = id;
+        const bytes = Buffer.from(text, "latin1");
+        volume[at++] = (bytes.length >> 8) & 0xff;
+        volume[at++] = bytes.length & 0xff;
+        bytes.copy(volume, at);
+        at += bytes.length;
+    };
+    const tagBytes = (id, bytes) => {
+        volume[at++] = id;
+        volume[at++] = (bytes.length >> 8) & 0xff;
+        volume[at++] = bytes.length & 0xff;
+        Buffer.from(bytes).copy(volume, at);
+        at += bytes.length;
+    };
+    tag(0, "stegfs");
+    tag(1, "2015.08");
+    tag(2, "RIJNDAEL256");
+    tag(3, "SHA256");
+    tag(4, "CBC");
+    const size = Buffer.alloc(4); size.writeUInt32BE(2048, 0);
+    tagBytes(5, size);
+    const head = Buffer.alloc(4); head.writeUInt32BE(104, 0);
+    tagBytes(6, head);
+    const copies = Buffer.alloc(4); copies.writeUInt32BE(8, 0);
+    tagBytes(7, copies);
+    await hideRoundTrip("StegFS Extract", volume, note, ["/note.txt", "stegfs-pass"]);
+}
+
+// wbStego4open: the BMP carrier only (the text and PDF carriers are read only for now).
+{
+    const note = Buffer.from("wbStego4open hides this note in a bitmap", "utf8");
+    const width = 120, height = 90;
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0; i < rgb.length; i++) rgb[i] = (i * 11) & 0xff;
+    const bmp = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    await hideRoundTrip("wbStego4open Extract", bmp, note, ["BMP"]);
+    // The compatible text/HTML carrier: eight tabs and spaces before each line ending.
+    let lines = "";
+    for (let i = 0; i < 200; i++) lines += `line ${i} of the cover text\n`;
+    const txt = Buffer.from(lines, "latin1");
+    await hideRoundTrip("wbStego4open Extract", txt, note, ["Text/HTML (compatible)"]);
+}
+
+// StegoShare: a PNG share carrying the name block and the payload.
+{
+    const note = Buffer.from("StegoShare hides this note in the pixels", "utf8");
+    const width = 60, height = 40;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] = (i * 3) & 0xff;
+        rgba[i + 1] = (i * 5) & 0xff;
+        rgba[i + 2] = (i * 7) & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const cover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    await hideRoundTrip("StegoShare Extract", cover, note, [""]);
+    await hideRoundTrip("StegoShare Extract", cover, note, ["share-pass"]);
+}
+
+// Gifshuffle: a GIF whose colour table is permuted to carry the payload.
+{
+    const note = Buffer.from("Gifshuffle permutes this palette", "utf8");
+    // A tiny GIF with a 256-colour global table of distinct colours and no pixels.
+    const size = 256;
+    const gif = Buffer.alloc(13 + size * 3 + 2);
+    gif.write("GIF89a", 0, "latin1");
+    gif.writeUInt16LE(16, 6);
+    gif.writeUInt16LE(16, 8);
+    gif[10] = 0x80 | 0x07;
+    gif[11] = 0;
+    gif[12] = 0;
+    for (let i = 0; i < size; i++) {
+        const at = 13 + i * 3;
+        gif[at] = i & 0xff;
+        gif[at + 1] = (i * 7) & 0xff;
+        gif[at + 2] = (i * 29) & 0xff;
+    }
+    gif[13 + size * 3] = 0x3b;
+    await hideRoundTrip("Gifshuffle Extract", gif, note, ["", false, false]);
+    await hideRoundTrip("Gifshuffle Extract", gif, note, ["gifshuffle-pass", false, false]);
+}
+
+// StegCloak: a zero-width stream wrapped around a literals-only LZUTF8 message.
+{
+    const note = Buffer.from("StegCloak hides this note with zero-width characters", "utf8");
+    const cover = Buffer.from("a cover sentence that carries the invisible stream", "utf8");
+    await hideRoundTrip("StegCloak Extract", cover, note, [""]);
+    await hideRoundTrip("StegCloak Extract", cover, note, ["stegcloak-pass"]);
+}
+
+// pdf_hide: a content stream whose TJ kerning numbers carry the payload.
+{
+    const note = Buffer.from("pdf_hide carries this note in the TJ numbers", "utf8");
+    const nums = [];
+    for (let i = 0; i < 140; i++) nums.push(`${i % 2 ? "-" : ""}${(i % 15) + 1}`);
+    const content = "BT /F1 12 Tf [(A)" + nums.join("(B)") + "(C)] TJ ET\n";
+    const pdf = Buffer.from([
+        "%PDF-1.4",
+        "1 0 obj",
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "endobj",
+        "2 0 obj",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "endobj",
+        "3 0 obj",
+        "<</Type/Page/Parent 2 0 R/Contents 4 0 R/MediaBox[0 0 200 200]>>",
+        "endobj",
+        "4 0 obj",
+        "<</Length " + content.length + ">>",
+        "stream",
+        content + "endstream",
+        "endobj",
+        "trailer",
+        "<</Size 5/Root 1 0 R>>",
+        "startxref",
+        "0",
+        "%%EOF",
+        ""
+    ].join("\n"), "latin1");
+    await hideRoundTrip("pdf_hide Extract", pdf, note, ["hide-key", "4", 0.1, false, false]);
+    await hideRoundTrip("pdf_hide Extract", pdf, note, ["hide-key", "4", 0.1, true, false]);
+}
+
+// PDFStego: a minimal PDF cover with the payload appended as a content stream.
+{
+    const note = Buffer.from("PDFStego hides this note in a PDF stream", "utf8");
+    const pdf = Buffer.from([
+        "%PDF-1.4",
+        "1 0 obj",
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "endobj",
+        "2 0 obj",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "endobj",
+        "3 0 obj",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>",
+        "endobj",
+        "xref",
+        "0 4",
+        "0000000000 65535 f ",
+        "trailer",
+        "<</Size 4/Root 1 0 R>>",
+        "startxref",
+        "0",
+        "%%EOF",
+        ""
+    ].join("\n"), "latin1");
+    await hideRoundTrip("PDFStego Extract", pdf, note, ["pdfstego-pass"]);
+    await hideRoundTrip("PDFStego Extract", pdf, note, [""]);
+}
+
+// Text carriers: Steg, zwsp-steg and SNOW (the uncompressed, unencrypted paths).
+{
+    const note = Buffer.from("Steg zwsp-steg and SNOW hide this note", "utf8");
+    const textCover = Buffer.from("a plain text cover\n", "utf8");
+    await hideRoundTrip("Steg Extract", textCover, note);
+    await hideRoundTrip("zwsp-steg Extract", textCover, note, ["Auto"]);
+    await hideRoundTrip("zwsp-steg Extract", textCover, note, ["5-symbol (full)"]);
+    await hideRoundTrip("SNOW Extract", textCover, note, ["", false]);
+    await hideRoundTrip("SNOW Extract", textCover, note, ["snow-pass", false]);
+}
+
+// The JPEG DCT hiders: JSteg, JSteg-Shell and F5 over a committed JPEG cover.
+{
+    const cover = fs.readFileSync(new URL("./fixtures/f5.jpg", import.meta.url));
+    const note = Buffer.from("JSteg hides this note in the coefficients", "utf8");
+    await hideRoundTrip("JSteg Extract", cover, note);
+    await hideRoundTrip("JSteg-Shell Extract", cover, note, [""]);
+    await hideRoundTrip("JSteg-Shell Extract", cover, note, ["shell-pass"]);
+    await hideRoundTrip("F5 Extract", cover, note, ["abc123"]);
+    await hideRoundTrip("F5 Extract", cover, note, ["different-pass"]);
+    await hideRoundTrip("JPHide / JPSeek Extract", cover, note, ["jphide-pass"]);
+    await hideRoundTrip("JPHide / JPSeek Extract", cover, note, [""]);
+    await hideRoundTrip("OutGuess Extract", cover, note, ["", false]);
+    await hideRoundTrip("OutGuess Extract", cover, note, ["outguess-key", false]);
+    await hideRoundTrip("OutGuess Extract", cover, note, ["outguess-key", true]);
+    await hideRoundTrip("Outguess Rebirth Extract", cover, note, ["ogr-pass"]);
+    {
+        const hidden = await hideRoundTrip("Outguess Rebirth Extract", cover, note, ["ogr-pass", "named-note.bin", 85, "Off"]);
+        const out = await runOpFile("Outguess Rebirth Extract", hidden, directionArgs("Outguess Rebirth Extract", ["ogr-pass"], "Extract"));
+        check("Outguess Rebirth Hide stores the embedded filename", out.name === "named-note.bin", out.name);
+        await throws("Outguess Rebirth Hide carrier rejects a wrong password",
+            () => runOpFile("Outguess Rebirth Extract", hidden, directionArgs("Outguess Rebirth Extract", ["wrong-pass"], "Extract")));
+    }
+    await hideRoundTrip("Outguess Rebirth Extract", cover,
+        Buffer.from("Outguess Rebirth compresses repeated text. ".repeat(12), "utf8"),
+        ["ogr-pass", "compressed.txt", 75, "On"]);
+    await hideRoundTrip("Steghide Extract", cover, note, ["steghide-pass"]);
+    await hideRoundTrip("Steghide Extract", cover, note, [""]);
+    // BMP, WAV and AU carriers: the same embedder over other sample sources.
+    {
+        const width = 120, height = 90;
+        const rgb = new Uint8Array(width * height * 3);
+        for (let i = 0; i < rgb.length; i++) rgb[i] = (i * 11) & 0xff;
+        const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+        const pcm = new Uint8Array(2 * 8000);
+        for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 43) & 0xff;
+        const wavCover = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+        const auSamples = 8000;
+        const au = Buffer.alloc(24 + auSamples);
+        au.write(".snd", 0, "latin1");
+        au.writeUInt32BE(24, 4);
+        au.writeUInt32BE(auSamples, 8);
+        au.writeUInt32BE(2, 12);
+        au.writeUInt32BE(8000, 16);
+        au.writeUInt32BE(1, 20);
+        for (let i = 0; i < auSamples; i++) au[24 + i] = (i * 19) & 0xff;
+        await hideRoundTrip("Steghide Extract", bmpCover, note, ["steghide-pass"]);
+        await hideRoundTrip("Steghide Extract", wavCover, note, ["steghide-pass"]);
+        await hideRoundTrip("Steghide Extract", au, note, ["steghide-pass"]);
+    }
+    // The matrix parameter is fixed at 0 by the node, so k=1 and k=3 are exercised
+    // through the encoder directly and read back with the operation.
+    for (const k of [1, 3]) {
+        const decoded = T.jpegCoefficients(cover);
+        T.stego.f5Encode(decoded, "abc123", k, note);
+        const carrier = Buffer.from(T.hide.writeJpegCoefficients(decoded, decoded.components));
+        const out = await runOp("F5 Extract", carrier, ["abc123", "Extract"]);
+        check(`F5 Hide with matrix k=${k} round-trips`, Buffer.from(out).equals(note));
+    }
+    {
+        const envelope = T.hide.packCoverPayload(cover, Buffer.alloc(4000000, 1));
+        let message = "";
+        try {
+            await runHideOp("F5 Extract", envelope, directionArgs("F5 Extract", ["abc123"], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("F5 Hide refuses a payload larger than the JPEG", message.includes("too few usable coefficients"), message);
+    }
+}
+
+// StegX 2.x (Delta-Sec): v3 and legacy v1 carriers in a PNG cover.
+{
+    const width = 120, height = 90;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 8642;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const note = Buffer.from("StegX Delta-Sec hides this note with AES-256-GCM", "utf8");
+    await hideRoundTrip("StegX (Delta-Sec) Extract", pngCover, note, ["stegx2-pass", false]);
+    await hideRoundTrip("StegX (Delta-Sec) Extract", pngCover, note, ["stegx2-pass", true]);
+}
+
+// HStego 0.6.1: a PNG cover, the scrypt session, and the STC embed.
+{
+    const width = 200, height = 150;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 5150;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const note = Buffer.from("HStego hides this note with a scrypt key", "utf8");
+    await hideRoundTrip("HStego Extract", pngCover, note, ["PNG", "hstego-pass"]);
+    await hideRoundTrip("HStego Extract", pngCover, note, ["Auto", ""]);
+    {
+        // The other carriers are read-only in the Hide direction for now.
+        const envelope = T.hide.packCoverPayload(Buffer.from("II*\0" + "\0".repeat(20), "latin1"), note);
+        let message = "";
+        try {
+            await runHideOp("HStego Extract", envelope, directionArgs("HStego Extract", ["TIFF", "pw"], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("HStego Hide refuses the TIFF carrier for now", message.includes("only the PNG carrier is written"), message);
+    }
+}
+
+// OpenPuff 4.01/4.00 Hide: PNG and Bitmap carrier chains through libObfuscate WASM.
+{
+    function opCoverPixels(width, height, seed) {
+        const rgba = new Uint8Array(width * height * 4);
+        let state = seed;
+        for (let i = 0; i < rgba.length; i += 4) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            rgba[i] = 8 + ((state >>> 16) % 240);
+            rgba[i + 1] = 8 + ((state >>> 8) % 240);
+            rgba[i + 2] = 8 + (state % 240);
+            rgba[i + 3] = 255;
+        }
+        return rgba;
+    }
+    function opCoverBmp(width, height, seed) {
+        const rgb = new Uint8Array(width * height * 3);
+        let state = seed;
+        for (let i = 0; i < rgb.length; i++) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            rgb[i] = 8 + ((state >>> 16) % 240);
+        }
+        return Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    }
+    const png1 = Buffer.from(await T.hide.writePng(160, 120, opCoverPixels(160, 120, 1234)));
+    const png2 = Buffer.from(await T.hide.writePng(150, 110, opCoverPixels(150, 110, 5678)));
+    const bmp1 = opCoverBmp(160, 120, 4321);
+    const bmp2 = opCoverBmp(150, 110, 8765);
+    const pngChain = Buffer.from(T.openpuff.packCarriers([png1, png2]));
+    const bmpChain = Buffer.from(T.openpuff.packCarriers([bmp1, bmp2]));
+    const note = Buffer.from("OpenPuff hides this note through libObfuscate.", "utf8");
+    const A = "OpenPuff-Alpha-71";
+    const B = "Zebra$Quartz-92";
+    const C = "Mango#Velvet-47";
+    await hideRoundTrip("OpenPuff Extract", png1, note, [A, "", "", "Medium", "4.01", "Auto"]);
+    await hideRoundTrip("OpenPuff Extract", pngChain, note, [A, B, C, "Medium", "4.01", "Auto"]);
+    await hideRoundTrip("OpenPuff Extract", bmpChain, note, [A, "", "", "High", "4.01", "Auto"]);
+    await hideRoundTrip("OpenPuff Extract", bmp1, note, [A, B, C, "Medium", "4.00", "Auto"]);
+    const tooMany = Buffer.alloc(12);
+    tooMany.write("CFOP", 0, "latin1");
+    tooMany.writeUInt16LE(1, 4);
+    tooMany.writeUInt16LE(17, 6);
+    tooMany.writeUInt32LE(0, 8);
+    await throws("OpenPuff Hide rejects a CFOP chain over 16 carriers",
+        () => runHideOp("OpenPuff Extract", T.hide.packCoverPayload(tooMany, note),
+            directionArgs("OpenPuff Extract", [A, "", "", "Medium", "4.01", "Auto"], "Hide")));
+    const trailing = Buffer.concat([pngChain, Buffer.from([0])]);
+    await throws("OpenPuff Hide rejects a CFOP envelope with trailing bytes",
+        () => runHideOp("OpenPuff Extract", T.hide.packCoverPayload(trailing, note),
+            directionArgs("OpenPuff Extract", [A, "", "", "Medium", "4.01", "Auto"], "Hide")));
+}
+
+// StegX 1.1.0: BMP, PNG, WAV, AVI, FLV and MP3 covers with and without a password.
+{
+    const note = Buffer.from("StegX 1.1.0 hides this note in its signature block", "utf8");
+    const binary = Buffer.from(Array.from({length: 130}, (_, i) => (i * 29) & 0xff));
+    const width = 60, height = 40;
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] = (i * 7) & 0xff;
+        rgba[i + 1] = (i * 11) & 0xff;
+        rgba[i + 2] = (i * 13) & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        rgb[j++] = rgba[i];
+        rgb[j++] = rgba[i + 1];
+        rgb[j++] = rgba[i + 2];
+    }
+    const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    const pcm = new Uint8Array(2 * 4000);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 37) & 0xff;
+    const wavCover = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+
+    // A minimal AVI: a RIFF header, the AVI fourcc and one tiny JUNK chunk.
+    const avi = Buffer.alloc(12 + 12);
+    avi.write("RIFF", 0, "latin1");
+    avi.writeUInt32LE(avi.length - 8, 4);
+    avi.write("AVI ", 8, "latin1");
+    avi.write("JUNK", 12, "latin1");
+    avi.writeUInt32LE(4, 16);
+    avi.write("zzzz", 20, "latin1");
+
+    // A minimal FLV: the 9-byte header, PreviousTagSize0, and no tags.
+    const flv = Buffer.alloc(13);
+    flv.write("FLV", 0, "latin1");
+    flv[3] = 1;
+    flv[4] = 0;
+    flv.writeUInt32BE(9, 5);
+    flv.writeUInt32BE(0, 9);
+
+    // A minimal MP3: one 128 kbps 44.1 kHz MPEG-1 Layer III frame.
+    const mp3 = Buffer.alloc(417);
+    mp3[0] = 0xff;
+    mp3[1] = 0xfb;
+    mp3[2] = 0x90;
+    mp3[3] = 0x00;
+
+    await hideRoundTrip("StegX Extract", bmpCover, note, ["BMP", ""]);
+    await hideRoundTrip("StegX Extract", bmpCover, binary, ["BMP", "stegx-pass"]);
+    await hideRoundTrip("StegX Extract", pngCover, note, ["PNG", ""]);
+    await hideRoundTrip("StegX Extract", pngCover, binary, ["PNG", "stegx-pass"]);
+    await hideRoundTrip("StegX Extract", wavCover, note, ["WAV", ""]);
+    await hideRoundTrip("StegX Extract", avi, note, ["AVI", ""]);
+    await hideRoundTrip("StegX Extract", flv, note, ["FLV", ""]);
+    await hideRoundTrip("StegX Extract", mp3, note, ["MP3", "stegx-pass"]);
+    await hideRoundTrip("StegX Extract", mp3, note, ["Auto", ""]);
+    // Above 50,000 bytes StegX skips the shuffle and only XORs.
+    await hideRoundTrip("StegX Extract", bmpCover, Buffer.alloc(60000, 0x5a), ["BMP", "stegx-pass"]);
+}
+
+// WavSteg, HiddenWave and StegoSuite: 16- and 8-bit WAV covers and BMP/PNG covers.
+{
+    const note = Buffer.from("WavSteg HiddenWave and StegoSuite hide notes", "utf8");
+    const binary = Buffer.from(Array.from({length: 160}, (_, i) => (i * 23) & 0xff));
+    const pcm = new Uint8Array(2 * 6000);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 41) & 0xff;
+    const wav16 = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+
+    // An 8-bit PCM WAV cover: 44-byte header then one byte per sample.
+    const samples8 = 6000;
+    const wav8 = Buffer.alloc(44 + samples8);
+    wav8.write("RIFF", 0, "latin1");
+    wav8.writeUInt32LE(36 + samples8, 4);
+    wav8.write("WAVE", 8, "latin1");
+    wav8.write("fmt ", 12, "latin1");
+    wav8.writeUInt32LE(16, 16);
+    wav8.writeUInt16LE(1, 20);
+    wav8.writeUInt16LE(1, 22);
+    wav8.writeUInt32LE(44100, 24);
+    wav8.writeUInt32LE(44100, 28);
+    wav8.writeUInt16LE(1, 32);
+    wav8.writeUInt16LE(8, 34);
+    wav8.write("data", 36, "latin1");
+    wav8.writeUInt32LE(samples8, 40);
+    for (let i = 0; i < samples8; i++) wav8[44 + i] = (i * 13) & 0xff;
+
+    await hideRoundTrip("WavSteg Extract", wav16, binary, ["1", binary.length]);
+    await hideRoundTrip("WavSteg Extract", wav16, binary, ["4", binary.length]);
+    await hideRoundTrip("WavSteg Extract", wav8, note, ["2", note.length]);
+    await hideRoundTrip("HiddenWave Extract", wav16, note);
+    await hideRoundTrip("HiddenWave Extract", wav8, note);
+
+    const width = 120, height = 90;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 13579;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        rgb[j++] = rgba[i];
+        rgb[j++] = rgba[i + 1];
+        rgb[j++] = rgba[i + 2];
+    }
+    const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+
+    await hideRoundTrip("StegoSuite Extract", pngCover, note, ["PNG", "stego-suite-pass"]);
+    await hideRoundTrip("StegoSuite Extract", pngCover, binary, ["PNG", ""]);
+    await hideRoundTrip("StegoSuite Extract", bmpCover, note, ["BMP", "stego-suite-pass"]);
+    {
+        // stegpy: PNG, BMP (re-emitted as PNG), WAV (after the first 10,000 bytes) and JPEG.
+        const width = 120, height = 90;
+        const rgba = new Uint8Array(width * height * 4);
+        for (let i = 0; i < rgba.length; i += 4) {
+            rgba[i] = (i * 3) & 0xff;
+            rgba[i + 1] = (i * 5) & 0xff;
+            rgba[i + 2] = (i * 7) & 0xff;
+            rgba[i + 3] = 255;
+        }
+        const png = Buffer.from(await T.hide.writePng(width, height, rgba));
+        const rgb = new Uint8Array(width * height * 3);
+        for (let i = 0, j = 0; i < rgba.length; i += 4) {
+            rgb[j++] = rgba[i]; rgb[j++] = rgba[i + 1]; rgb[j++] = rgba[i + 2];
+        }
+        const bmp = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+        // An 8-bit PCM WAV with more than the 10,000 bytes stegpy leaves untouched.
+        const pcm8 = 30000;
+        const wavBytes = Buffer.alloc(44 + pcm8);
+        wavBytes.write("RIFF", 0, "latin1");
+        wavBytes.writeUInt32LE(36 + pcm8, 4);
+        wavBytes.write("WAVE", 8, "latin1");
+        wavBytes.write("fmt ", 12, "latin1");
+        wavBytes.writeUInt32LE(16, 16);
+        wavBytes.writeUInt16LE(1, 20);
+        wavBytes.writeUInt16LE(1, 22);
+        wavBytes.writeUInt32LE(8000, 24);
+        wavBytes.writeUInt32LE(8000, 28);
+        wavBytes.writeUInt16LE(1, 32);
+        wavBytes.writeUInt16LE(8, 34);
+        wavBytes.write("data", 36, "latin1");
+        wavBytes.writeUInt32LE(pcm8, 40);
+        for (let i = 0; i < pcm8; i++) wavBytes[44 + i] = (i * 13) & 0xff;
+        await hideRoundTrip("Stegpy Extract", png, note, ["PNG", ""]);
+        await hideRoundTrip("Stegpy Extract", png, note, ["PNG", "stegpy-pass"]);
+        await hideRoundTrip("Stegpy Extract", wavBytes, note, ["WAV", ""]);
+        const jpegCover = fs.readFileSync(new URL("./fixtures/f5.jpg", import.meta.url));
+        await hideRoundTrip("Stegpy Extract", jpegCover, note, ["JPEG", ""]);
+    }
+    {
+        const envelope = T.hide.packCoverPayload(
+            Buffer.from("GIF89a" + "\0".repeat(20), "latin1"), note);
+        let message = "";
+        try {
+            await runHideOp("StegoSuite Extract", envelope, directionArgs("StegoSuite Extract", ["GIF", "pw"], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("StegoSuite Hide refuses the GIF carrier for now", message.includes("GIF palette carrier is not written yet"), message);
+    }
+}
+
+// SilentEye: BMP, PNG and WAV covers with the equi and inline distributions, a
+// passphrase, and the JPEG carrier refused.
+{
+    const width = 120, height = 90;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 24680;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        rgb[j++] = rgba[i];
+        rgb[j++] = rgba[i + 1];
+        rgb[j++] = rgba[i + 2];
+    }
+    const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    const pcm = new Uint8Array(2 * 12000);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 29) & 0xff;
+    const wavCover = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+    const note = Buffer.from("SilentEye hides this note in the low bits.", "utf8");
+    const binary = Buffer.from(Array.from({length: 120}, (_, i) => (i * 17) & 0xff));
+
+    await hideRoundTrip("SilentEye Extract", bmpCover, note,
+        ["BMP", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "", 5]);
+    await hideRoundTrip("SilentEye Extract", bmpCover, binary,
+        ["BMP", "3", "Signature (BMP/JPEG)", "Inline (INLINE)", "RGB", "2", "", 5]);
+    await hideRoundTrip("SilentEye Extract", bmpCover, note,
+        ["Auto", "2", "Auto", "Equidistribution (EQUI)", "RG", "2", "", 5]);
+    await hideRoundTrip("SilentEye Extract", pngCover, note,
+        ["PNG", "2", "Bottom / ending", "Equidistribution (EQUI)", "RGB", "2", "", 5]);
+    await hideRoundTrip("SilentEye Extract", wavCover, note,
+        ["WAV", "4", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "", 5]);
+    await hideRoundTrip("SilentEye Extract", bmpCover, note,
+        ["BMP", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "silent-eye-pass", 5]);
+    {
+        // A JPEG cover is refused in the Hide direction until the DCT hiders arrive.
+        const envelope = T.hide.packCoverPayload(
+            Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]),
+            Buffer.from("x"));
+        let message = "";
+        try {
+            await runHideOp("SilentEye Extract", envelope,
+                directionArgs("SilentEye Extract", ["JPEG", "3", "Top / beginning", "Equidistribution (EQUI)", "RGB", "2", "", 5], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("SilentEye Hide refuses the JPEG carrier for now", message.includes("JPEG carrier is not written yet"), message);
+    }
+}
+
+// Hide4PGP, DIIT and Hide In Picture: covers are built here (24-bit BMP, 16-bit WAV, a
+// minimal 8-bit VOC, PNG) so nothing new is committed.
+{
+    const width = 160, height = 120;
+    const rgba = new Uint8Array(width * height * 4);
+    let seed = 987654321;
+    for (let i = 0; i < rgba.length; i += 4) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        rgba[i] = (seed >>> 16) & 0xff;
+        rgba[i + 1] = (seed >>> 8) & 0xff;
+        rgba[i + 2] = seed & 0xff;
+        rgba[i + 3] = 255;
+    }
+    const pngCover = Buffer.from(await T.hide.writePng(width, height, rgba));
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        rgb[j++] = rgba[i];
+        rgb[j++] = rgba[i + 1];
+        rgb[j++] = rgba[i + 2];
+    }
+    const bmpCover = Buffer.from(T.hide.writeBmp24(width, height, rgb));
+    const note = Buffer.from("hide4pgp diit and hide in picture round-trip note", "utf8");
+    const binary = Buffer.from(Array.from({length: 200}, (_, i) => (i * 53) & 0xff));
+
+    // Hide4PGP: 24-bit BMP, 16-bit WAV and 8-bit VOC covers.
+    const pcm = new Uint8Array(2 * 6000);
+    for (let i = 0; i < pcm.length; i++) pcm[i] = (i * 31) & 0xff;
+    const wavCover = Buffer.from(T.hide.writeWavPcm16(pcm, 1, 44100));
+    const vocSamples = 6000;
+    const voc = Buffer.alloc(26 + 4 + 2 + vocSamples + 1);
+    voc.write("Creative Voice File\x1a", 0, "latin1");
+    voc.writeUInt16LE(26, 20);
+    voc.writeUInt16LE(0x010a, 22);
+    voc.writeUInt16LE(0x1129, 24);
+    {
+        let at = 26;
+        voc[at] = 1;
+        const length = 2 + vocSamples;
+        voc[at + 1] = length & 0xff;
+        voc[at + 2] = (length >> 8) & 0xff;
+        voc[at + 3] = (length >> 16) & 0xff;
+        voc[at + 4] = 0;
+        voc[at + 5] = 0;
+        for (let i = 0; i < vocSamples; i++) voc[at + 6 + i] = (i * 7) & 0xff;
+        voc[at + 6 + vocSamples] = 0;
+    }
+    await hideRoundTrip("Hide4PGP Extract", bmpCover, note, ["BMP"]);
+    await hideRoundTrip("Hide4PGP Extract", bmpCover, binary, ["Auto"]);
+    await hideRoundTrip("Hide4PGP Extract", wavCover, note, ["WAV"]);
+    await hideRoundTrip("Hide4PGP Extract", voc, note, ["VOC"]);
+    {
+        const envelope = T.hide.packCoverPayload(bmpCover, Buffer.alloc(15000, 9));
+        let message = "";
+        try {
+            await runHideOp("Hide4PGP Extract", envelope, directionArgs("Hide4PGP Extract", ["BMP"], "Hide"));
+        } catch (err) {
+            message = err.message;
+        }
+        check("Hide4PGP Hide refuses a payload larger than the cover", message.includes("too small"), message);
+    }
+
+    // DIIT: PNG cover, every algorithm and one filter each.
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["BlindHide", "", 1, 4, "Laplace", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, binary, ["BlindHide", "", 2, 5, "Laplace", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["HideSeek", "diit", 1, 4, "Laplace", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["FilterFirst", "", 1, 4, "Laplace", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["DynamicFilterFirst", "", 1, 4, "Sobel", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["BattleSteg", "", 1, 3, "Prewitt", false]);
+    await hideRoundTrip("DIIT Extract", pngCover, note, ["DynamicBattleSteg", "", 1, 3, "Laplace", false]);
+
+    // Hide In Picture: 24-bit BMP cover, Blowfish and Rijndael, with and without a password.
+    await hideRoundTrip("Hide In Picture Extract", bmpCover, note, ["hip-pass", "Auto", ""]);
+    await hideRoundTrip("Hide In Picture Extract", bmpCover, binary, ["hip-pass", "Blowfish", ""]);
+    await hideRoundTrip("Hide In Picture Extract", bmpCover, note, ["hip-pass", "Rijndael", ""]);
+    await hideRoundTrip("Hide In Picture Extract", bmpCover, note, ["", "Auto", ""]);
+}
 
 const SHORT = Buffer.from("OpenStego fixture: the quick brown fox jumps over 13 lazy dogs.\n", "utf8");
 // Incompressible on purpose: the GZIP fixture needs to stay large enough to force
@@ -6965,7 +7924,9 @@ const randomFixture = prepare(96, 96, SHORT, "random.txt", "rand-pass", true, tr
     flipped[at] ^= 1;
     const changed = await runOp("QuickStego Extract", flipped, []);
     const wanted = expected.slice(0, 5) + String.fromCharCode(expected.charCodeAt(5) ^ 0x80) + expected.slice(6);
-    check("QuickStego flipping one carrier bit changes one character", changed === wanted);
+    check("QuickStego flipping one carrier bit changes one character",
+        Buffer.from(changed).equals(Buffer.from(wanted, "utf8")),
+        JSON.stringify(Buffer.from(changed).toString("utf8")));
 }
 
 /* -------------------------------------------------------------------- SNOW */
@@ -8420,7 +9381,9 @@ if (fs.existsSync(jphide) && fs.existsSync(jpseek) && fs.existsSync(cover)) {
             const carrier = fs.readFileSync(new URL(fixture.carrier, fixtureDir));
             const expected = fs.readFileSync(new URL(fixture.payload, fixtureDir), "utf8");
             const got = await runOp(fixture.operation, carrier, fixture.values);
-            check(`${fixture.id} · ${fixture.tool}`, got === expected, JSON.stringify(got));
+            check(`${fixture.id} · ${fixture.tool}`,
+                Buffer.from(got).equals(Buffer.from(expected, "utf8")),
+                JSON.stringify(Buffer.from(got).toString("utf8")));
         } catch (err) {
             report(`${fixture.id} · ${fixture.tool}`, String(err && err.message ? err.message : err));
         }

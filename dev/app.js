@@ -452,7 +452,7 @@ let TESTPLAN = null;
 const OPS = META.ops;
 // The shared Magic core needs the catalogue and this page's asset base before any engine
 // starts. Simple configures the same core with assets/ from the site root.
-CipherFlowMagic.configure({ops: OPS, assetBase: ASSET_BASE});
+CipherFlowMagic.configure({ops: OPS, legacy: META.legacy || {}, assetBase: ASSET_BASE});
 const OP_NAMES = Object.keys(OPS);
 const FLOW_OPS = new Set(OP_NAMES.filter(n => OPS[n].flowControl));
 // CipherFlow wires graphs itself, so CyberChef's flow-control ops (jumps, labels, fork,
@@ -588,9 +588,15 @@ function remapFunctionInstancePorts(fnId, isInput, index) {
 function nodeInPorts(node, lookup) {
     switch (node.type) {
         case "op": {
-            const argPorts = (OPS[node.op]?.args || []).map((a, i) => argTypeWirable(a.type) ? "arg:" + i : null).filter(Boolean);
-            if (node.op === OPENPUFF_OP) return [...openpuffRows(node).map(openpuffPort), ...argPorts];
-            return ["main", ...argPorts];
+            const dirIndex = directionArgIndex(node.op);
+            const argPorts = (OPS[node.op]?.args || []).map((a, i) => argTypeWirable(a.type) && i !== dirIndex ? "arg:" + i : null).filter(Boolean);
+            if (node.op === OPENPUFF_OP) {
+                // Carrier rows are always the input; a Hide run also takes the payload on main.
+                const mainPorts = isHideDirection(node) ? ["main"] : [];
+                return [...mainPorts, ...openpuffRows(node).map(openpuffPort), ...argPorts];
+            }
+            // A Hide-direction node takes its cover carrier on a port of its own.
+            return isHideDirection(node) ? ["main", "cover", ...argPorts] : ["main", ...argPorts];
         }
         case "join":
             return Array.from({length: node.joinCount || 0}, (_, i) => "join:" + i);
@@ -671,6 +677,21 @@ function opArgIndex(op, name) {
 }
 function defaultNodeValues(op) {
     return cloneValue(OPS[op].defaults || []);
+}
+// The merged argument list with the legacy direction's own defaults, before old values
+// overwrite the arguments that direction declared.
+function legacyValuesFor(op, legacy) {
+    const meta = OPS[op];
+    const args = meta?.args || [];
+    const values = defaultNodeValues(op);
+    const info = meta?.directions?.[legacy.direction];
+    if (info) {
+        for (let j = 0; j < (info.args || []).length; j++) {
+            const idx = args.findIndex(arg => arg.name === info.args[j]);
+            if (idx >= 0 && info.defaults && info.defaults[j] !== undefined) values[idx] = cloneValue(info.defaults[j]);
+        }
+    }
+    return values;
 }
 function nodeValuesWith(op, overrides = {}) {
     const values = defaultNodeValues(op);
@@ -942,6 +963,185 @@ function packOpenPuffCarriers(carriers) {
     }
     return out;
 }
+function isOpenPuffEnvelope(bytes) {
+    return Boolean(bytes) && bytes.length >= 12 && bytes[0] === 0x43 && bytes[1] === 0x46 &&
+        bytes[2] === 0x4f && bytes[3] === 0x50;
+}
+
+/* ---------------------------------------------------------------- Hide runs
+ * A steganography node whose last argument is Direction (Extract/Hide) can hide the
+ * payload on its normal input inside a cover carrier attached to, or wired into, its
+ * "cover" port. Both are packed into the CFHP envelope dev/stego/encode.js unpacks:
+ * magic "CFHP", u16LE version 1, u32LE cover length, cover bytes, payload bytes. A
+ * string-input operation gets it as "CFHP1:" plus base64, because the worker decodes
+ * its dish as UTF-8.
+ */
+const HIDE_ENVELOPE_PREFIX = "CFHP1:";
+// An operation's mode switch is its LAST argument, named Direction, whose two options
+// are Decode/Encode: Extract/Hide for steganography, Decode/Encode for text ciphers,
+// and From/To for the "Tool (To/From)" nodes.
+const DIRECTION_DECODE_VALUES = new Set(["Extract", "Decode", "From"]);
+const DIRECTION_ENCODE_VALUES = new Set(["Hide", "Encode", "To"]);
+function directionArgIndex(op) {
+    const args = OPS[op]?.args || [];
+    const last = args[args.length - 1];
+    if (!last || last.name !== "Direction" || !Array.isArray(last.value) || last.value.length !== 2) return -1;
+    const values = last.value.map(v => String(typeof v === "object" ? (v.value ?? v.name) : v));
+    if (!values.some(v => DIRECTION_DECODE_VALUES.has(v))) return -1;
+    if (!values.some(v => DIRECTION_ENCODE_VALUES.has(v))) return -1;
+    return args.length - 1;
+}
+function directionArgValues(arg) {
+    const values = (Array.isArray(arg?.value) ? arg.value : [])
+        .map(v => String(typeof v === "object" ? (v.value ?? v.name) : v));
+    return {
+        decode: values.find(v => DIRECTION_DECODE_VALUES.has(v)),
+        encode: values.find(v => DIRECTION_ENCODE_VALUES.has(v))
+    };
+}
+function directionArgDefault(arg) {
+    const list = Array.isArray(arg?.value) ? arg.value : [];
+    const index = Number.isInteger(arg?.defaultIndex) ? arg.defaultIndex : 0;
+    const selected = list[index] ?? list[0];
+    return String(selected && typeof selected === "object" ? (selected.value ?? selected.name) : selected ?? "");
+}
+function currentDirectionValue(node) {
+    if (!node || node.type !== "op") return "";
+    const index = directionArgIndex(node.op);
+    if (index < 0) return "";
+    const arg = OPS[node.op].args[index];
+    const stored = (node.values || [])[index];
+    return String(stored == null ? directionArgDefault(arg) : stored);
+}
+function directionDefaultMap(op, direction) {
+    const info = OPS[op]?.directions?.[direction];
+    const map = new Map();
+    if (!info) return map;
+    (info.args || []).forEach((name, i) => map.set(name, info.defaults ? info.defaults[i] : undefined));
+    return map;
+}
+// When the Direction switch flips, arguments that still hold the old direction's default
+// move to the new direction's default when the two operations disagree (for example the
+// Triliteral decoder's automatic table versus the encoder's explicit table).
+function applyDirectionDefaults(op, values, oldDirection, newDirection) {
+    if (!values || !oldDirection || !newDirection || oldDirection === newDirection) return;
+    const args = OPS[op]?.args || [];
+    const oldMap = directionDefaultMap(op, oldDirection);
+    const newMap = directionDefaultMap(op, newDirection);
+    const dirIndex = directionArgIndex(op);
+    args.forEach((arg, i) => {
+        if (i === dirIndex) return;
+        if (!oldMap.has(arg.name) || !newMap.has(arg.name)) return;
+        const oldDefault = oldMap.get(arg.name);
+        const newDefault = newMap.get(arg.name);
+        if (JSON.stringify(values[i]) === JSON.stringify(oldDefault) && JSON.stringify(oldDefault) !== JSON.stringify(newDefault)) {
+            values[i] = cloneValue(newDefault);
+        }
+    });
+}
+function syncNodeOutputType(node) {
+    if (!node || node.type !== "op") return;
+    const direction = currentDirectionValue(node);
+    const info = OPS[node.op]?.directions?.[direction];
+    if (info && info.outputType) node.outputType = info.outputType;
+}
+function isHideDirection(node) {
+    if (node.type !== "op") return false;
+    const index = directionArgIndex(node.op);
+    if (index < 0) return false;
+    const value = (node.values || [])[index];
+    return String(value == null ? "Extract" : value) === "Hide";
+}
+// The Direction argument as a Decode/Encode switch at the top of the card. Decode is Extract
+// for a stego tool, and the option's own Decode value for a text cipher, so the stored value
+// and every saved graph are unchanged.
+function buildDirectionSwitch(node) {
+    const index = directionArgIndex(node.op);
+    const arg = OPS[node.op].args[index];
+    const modes = directionArgValues(arg);
+    const wrap = document.createElement("div");
+    wrap.className = "seg direction-switch";
+    wrap.setAttribute("role", "group");
+    wrap.setAttribute("aria-label", "Direction");
+    const stored = (node.values || [])[index];
+    const current = String(stored == null ? directionArgDefault(arg) : stored);
+    const selected = current === modes.decode ? modes.decode : current === modes.encode ? modes.encode : directionArgDefault(arg);
+    const decodeLabel = modes.decode === "From" ? "From" : "Decode";
+    const encodeLabel = modes.encode === "To" ? "To" : "Encode";
+    for (const [label, value] of [[decodeLabel, modes.decode], [encodeLabel, modes.encode]]) {
+        const on = value === selected;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = on ? "on" : "";
+        b.textContent = label;
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.addEventListener("click", () => {
+            if (node.values[index] === value) return;
+            const previous = String(node.values[index] == null ? directionArgDefault(arg) : node.values[index]);
+            node.values[index] = value;
+            applyDirectionDefaults(node.op, node.values, previous, value);
+            syncNodeOutputType(node);
+            node._sig = "";
+            // Flipping the direction adds or drops the cover row, so the cards are redrawn.
+            onGraphEdited();
+            renderAllNodes();
+        });
+        wrap.appendChild(b);
+    }
+    return wrap;
+}
+function hideBytes(value) {
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (Array.isArray(value)) return new Uint8Array(value);
+    return new Uint8Array(0);
+}
+function packHideEnvelope(cover, payload) {
+    const coverBytes = hideBytes(cover);
+    const payloadBytes = hideBytes(payload);
+    const out = new Uint8Array(10 + coverBytes.length + payloadBytes.length);
+    out[0] = 0x43; out[1] = 0x46; out[2] = 0x48; out[3] = 0x50;
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    view.setUint16(4, 1, true);
+    view.setUint32(6, coverBytes.length, true);
+    out.set(coverBytes, 10);
+    out.set(payloadBytes, 10 + coverBytes.length);
+    return out;
+}
+// What the operation is handed on a Hide run: the envelope, or its base64 text for the
+// string-input text carriers.
+function hideEnvelopeInput(op, envelope) {
+    const inputType = OPS[op]?.inputType || "ArrayBuffer";
+    return inputType === "string" ? HIDE_ENVELOPE_PREFIX + bytesToB64(envelope) : envelope;
+}
+// The cover bytes for a Hide run: the cover port's wire, else the node's own attachment.
+function hideCoverBytes(node, incoming, results) {
+    const edge = incoming.get(node.id)?.get("cover");
+    if (edge) {
+        const src = sourceBytesForPort(incoming, node.id, "cover", results);
+        if (src.error) throw new Error("Upstream error: " + src.error);
+        if (src.bytes == null || isListValue(src.bytes)) {
+            throw new Error(`${node.op}: the cover carrier must be a single file.`);
+        }
+        return src.bytes;
+    }
+    if (!node.coverFileAttached) {
+        throw new Error(`${node.op}: attach a cover carrier.`);
+    }
+    return b64ToBytes(node.coverFileData || "");
+}
+function hideCoverSignature(node, incoming, results) {
+    const edge = incoming.get(node.id)?.get("cover");
+    if (edge) {
+        const s = sourceBytesForPort(incoming, node.id, "cover", results);
+        return JSON.stringify(["wire", edge.id, edge.from, edge.fromPort || "out", s.sig]);
+    }
+    if (node.coverFileAttached) {
+        return JSON.stringify(["file", node.coverFileName, node.coverFileSize, fnvBytes(b64ToBytes(node.coverFileData || ""))]);
+    }
+    return "missing";
+}
 
 function makeNode(type, opts = {}) {
     const node = {
@@ -963,6 +1163,7 @@ function makeNode(type, opts = {}) {
         node.op = opts.op;
         node.outputType = OPS[opts.op]?.outputType || "string";
         node.values = opts.values ? cloneValue(opts.values) : defaultNodeValues(opts.op);
+        syncNodeOutputType(node);
         // An operation can carry its own input, typed or attached straight onto the card.
         // Either one is used only when nothing is wired into the main port.
         node.inputText = opts.inputText ?? "";
@@ -973,6 +1174,12 @@ function makeNode(type, opts = {}) {
         node.inputFileMime = opts.inputFileMime || "";
         // A zero-byte file is still an attachment; keep that fact separately from its bytes.
         node.inputFileAttached = Boolean(node.inputFileData) || Boolean(opts.inputFileAttached);
+        // A Hide run's cover carrier, attached straight to the card like the input file.
+        node.coverFileData = typeof opts.coverFileData === "string" ? opts.coverFileData : "";
+        node.coverFileName = opts.coverFileName || "";
+        node.coverFileSize = Number(opts.coverFileSize) || 0;
+        node.coverFileMime = opts.coverFileMime || "";
+        node.coverFileAttached = Boolean(node.coverFileData) || Boolean(opts.coverFileAttached);
         if (node.op === OPENPUFF_OP) node.openpuffRows = sanitizeOpenPuffRows(opts.openpuffRows);
     } else if (type === "input") {
         node.text = opts.text ?? "Hello, World!";
@@ -1192,6 +1399,11 @@ function cleanNodeForSave(n) {
         inputFileSize: n.type === "op" ? n.inputFileSize : undefined,
         inputFileMime: n.type === "op" ? n.inputFileMime : undefined,
         inputFileAttached: n.type === "op" && n.inputFileAttached ? true : undefined,
+        coverFileData: n.type === "op" ? n.coverFileData : undefined,
+        coverFileName: n.type === "op" ? n.coverFileName : undefined,
+        coverFileSize: n.type === "op" ? n.coverFileSize : undefined,
+        coverFileMime: n.type === "op" ? n.coverFileMime : undefined,
+        coverFileAttached: n.type === "op" && n.coverFileAttached ? true : undefined,
         openpuffRows: n.type === "op" && n.op === OPENPUFF_OP ? openpuffRows(n).slice(0, OPENPUFF_MAX_ROWS).map(row => ({
             id: row.id,
             fileName: row.fileName,
@@ -1315,13 +1527,18 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
     const wasOutput = raw.type === "output";
     const type = wasOutput ? "input" : raw.type;
     if (!["input", "file", "pngchunks", "pdfscan", "imginfo", "spectrogram", "audiolevels", "join", "diff", "hex", "template", "math", "switch", "chess", "gate", "compact", "expand", "pick", "fork", "op", "fn", "fnin", "fnout", "symbol", "badapple", "doom", "note"].includes(type)) return null;
-    if (type === "op" && (!raw.op || !OPS[raw.op])) return null;
+    // Saved graphs may still name the old encode-only / decode-only operation. Resolve it
+    // to the merged node and set the switch to the direction the old node meant.
+    const legacy = type === "op" && raw.op && META.legacy ? META.legacy[raw.op] : null;
+    const opName = legacy ? legacy.op : raw.op;
+    if (type === "op" && (!opName || !OPS[opName])) return null;
     if (type === "fn" && !raw.fnId) return null;
     // The text and file nodes were renamed once they grew a port on each side. A saved title
     // is only rewritten when it is still the old default, so a name the user typed survives.
-    const title = LEGACY_TITLES[type] && raw.title === LEGACY_TITLES[type]
+    const savedTitle = legacy && raw.title === raw.op ? opName : raw.title;
+    const title = LEGACY_TITLES[type] && savedTitle === LEGACY_TITLES[type]
         ? (type === "input" ? TEXT_NODE_TITLE : FILE_NODE_TITLE)
-        : (raw.title || "");
+        : (savedTitle || "");
     const n = makeNode(type, {
             // Pasting hands out fresh ids so a copy never collides with what it came from;
             // a cloned function body gets ids from its own small private range.
@@ -1329,7 +1546,7 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
             x: Number(raw.x) || 40,
             y: Number(raw.y) || 40,
             title,
-            op: raw.op,
+            op: opName,
             text: wasOutput ? "" : raw.text,
             encoding: raw.encoding,
             inputText: raw.inputText,
@@ -1339,6 +1556,11 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
             inputFileSize: raw.inputFileSize,
             inputFileMime: raw.inputFileMime,
             inputFileAttached: raw.inputFileAttached,
+            coverFileData: raw.coverFileData,
+            coverFileName: raw.coverFileName,
+            coverFileSize: raw.coverFileSize,
+            coverFileMime: raw.coverFileMime,
+            coverFileAttached: raw.coverFileAttached,
             openpuffRows: raw.openpuffRows,
             fileName: raw.fileName,
             fileSize: raw.fileSize,
@@ -1389,16 +1611,31 @@ function nodeFromRaw(raw, {freshIds = false, localId = 0} = {}) {
     // Keep saved values when an operation has since gained (or lost) an argument:
     // older graphs carry the arguments they were saved with, and only the new
     // trailing ones should take their defaults.
-    if (raw.values && Array.isArray(raw.values)) {
-        const args = OPS[raw.op]?.args || [];
+    if (legacy) {
+        const args = OPS[opName]?.args || [];
         if (args.length) {
-            const values = defaultNodeValues(raw.op);
+            const values = legacyValuesFor(opName, legacy);
+            const rawValues = Array.isArray(raw.values) ? raw.values : [];
+            const oldNames = legacy.args || [];
+            for (let i = 0; i < Math.min(rawValues.length, oldNames.length); i++) {
+                const idx = args.findIndex(arg => arg.name === oldNames[i]);
+                if (idx >= 0) values[idx] = cloneValue(rawValues[i]);
+            }
+            const dirIdx = args.findIndex(arg => arg.name === "Direction");
+            if (dirIdx >= 0) values[dirIdx] = legacy.direction;
+            n.values = values;
+        }
+    } else if (raw.values && Array.isArray(raw.values)) {
+        const args = OPS[opName]?.args || [];
+        if (args.length) {
+            const values = defaultNodeValues(opName);
             for (let i = 0; i < Math.min(raw.values.length, args.length); i++) {
                 values[i] = cloneValue(raw.values[i]);
             }
             n.values = values;
         }
     }
+    syncNodeOutputType(n);
     return n;
 }
 
@@ -1495,10 +1732,11 @@ function saveLocalNow() {
             payload.nodes = payload.nodes.map(n => {
                 if (n.type === "file") return {...n, fileData: "", fileAttached: false};
                 if (n.type === "spectrogram" && n.specFileAttached) return {...n, specFileData: "", specFileAttached: false};
-                if (n.type === "op" && (n.inputFileAttached || Array.isArray(n.openpuffRows))) {
+                if (n.type === "op" && (n.inputFileAttached || n.coverFileAttached || Array.isArray(n.openpuffRows))) {
                     return {
                         ...n,
                         ...(n.inputFileAttached ? {inputFileData: "", inputFileAttached: false} : {}),
+                        ...(n.coverFileAttached ? {coverFileData: "", coverFileAttached: false} : {}),
                         ...(Array.isArray(n.openpuffRows)
                             ? {openpuffRows: n.openpuffRows.map(row => ({...row, fileData: "", fileAttached: false}))}
                             : {})
@@ -2604,7 +2842,7 @@ function buildNode(node) {
     // hover on the name still say exactly which site it was rebuilt from.
     const origin = node.type === "op" ? (OPS[node.op]?.source || cat) : cat;
     // An operation card gives its header to its name: the buttons alone take half the line, and
-    // a category badge beside them leaves too little for a title like "Scream Cipher Encode",
+    // a category badge beside them leaves too little for a title like "Scream Cipher (Encode/Decode)",
     // which then reads as "Scream …" — the one thing a card is scanned by. The category rides
     // on the name's hover text instead. A structural card (Input, Note, Gate…) keeps its badge,
     // because the name it carries is short and the badge is what says what kind of card it is.
@@ -2638,11 +2876,17 @@ function buildNode(node) {
         // Only the ports are drawn, so the wires stay anchored to the node.
         el.appendChild(collapsedPorts(node));
     } else if (node.type === "op") {
+        if (directionArgIndex(node.op) >= 0) body.appendChild(buildDirectionSwitch(node));
         if (node.op === OPENPUFF_OP) {
+            if (isHideDirection(node)) {
+                body.appendChild(mainInputRow(node, "Payload"));
+                body.appendChild(opInputControl(node));
+            }
             body.appendChild(buildOpenPuffNode(node));
         } else {
-            body.appendChild(mainInputRow(node));
+            body.appendChild(mainInputRow(node, isHideDirection(node) ? "Payload" : "Input"));
             body.appendChild(opInputControl(node));
+            if (isHideDirection(node)) body.appendChild(buildHideCoverRow(node));
         }
         body.appendChild(renderArgs(node));
         body.appendChild(buildPreview(node));
@@ -2767,6 +3011,7 @@ function collapsedPorts(node) {
     const ports = [];
     if (node.type === "op") {
         if (node.op === OPENPUFF_OP) {
+            if (isHideDirection(node)) ports.push({name: "main", label: "Payload"});
             openpuffRows(node).forEach((row, i) => ports.push({name: openpuffPort(row), label: "Carrier " + (i + 1)}));
         } else {
             ports.push({name: "main", label: "In"});
@@ -2896,6 +3141,150 @@ function applyWireHint(control, node, port) {
     }
     const line = control.parentElement?.querySelector?.(".wire-hint");
     if (line) line.textContent = hint;
+}
+
+// The cover file types an operation can hide in, taken from the same carrier list Magic
+// routes extractors by, so the picker only offers files this node can actually read.
+function hideCoverExtensions(op) {
+    const carriers = typeof CipherFlowMagic !== "undefined" && CipherFlowMagic.MAGIC_STEG_CARRIERS
+        ? CipherFlowMagic.MAGIC_STEG_CARRIERS.get(op)
+        : null;
+    const out = [];
+    for (const kind of carriers || []) {
+        if (kind === "text") out.push(".txt", ".text");
+        else if (kind === "jpeg") out.push(".jpg", ".jpeg");
+        else if (kind === "tiff") out.push(".tif", ".tiff");
+        else if (kind === "au") out.push(".au", ".snd");
+        else if (kind === "mp4") out.push(".mp4", ".m4a");
+        else out.push("." + kind);
+    }
+    return out;
+}
+function hideCoverAccept(op) {
+    return hideCoverExtensions(op).join(",");
+}
+
+// The cover carrier row a Hide-direction node shows under its payload input. Same look
+// as the input file row: a port on the left for a wire, and an upload box for a file.
+function buildHideCoverRow(node) {
+    const wrap = document.createElement("div");
+    wrap.className = "hide-cover";
+    const row = document.createElement("div");
+    row.className = "io-row";
+    const edge = edgeInto(node.id, "cover");
+    const src = edge ? edgeSource(edge) : null;
+    row.innerHTML = `
+        <span class="port in${edge ? " connected" : ""}" data-port="cover"></span>
+        <span class="io-label">Cover</span>
+        <span class="port-label">${edge ? chipHtml(src, edge) : ""}</span>
+    `;
+    bindInputPort(row.querySelector(".port.in"), node.id, "cover");
+    wrap.appendChild(row);
+    const attached = Boolean(node.coverFileAttached);
+    const box = document.createElement("div");
+    box.className = "arg-control op-input" + (edge ? " connected" : "") + (attached ? " filed" : "");
+    const pair = document.createElement("div");
+    pair.className = "toggle-pair op-input-pair";
+    const attach = document.createElement("button");
+    attach.type = "button";
+    attach.className = "op-file-btn";
+    attach.title = attached ? "Replace the cover carrier" : "Attach the cover carrier to hide the payload in";
+    attach.setAttribute("aria-label", attach.title);
+    attach.innerHTML = `${iconFill("file")}<span>Cover</span>`;
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.hidden = true;
+    // Only the cover types this operation can read; the run checks the same list again.
+    const accept = hideCoverAccept(node.op);
+    if (accept) fileInput.accept = accept;
+    fileInput.addEventListener("change", () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (file) readFileToOpCover(node, file);
+    });
+    attach.addEventListener("click", ev => {
+        ev.stopPropagation();
+        fileInput.click();
+    });
+    pair.appendChild(attach);
+    box.appendChild(pair);
+    box.appendChild(fileInput);
+    if (attached || node.coverFileName) {
+        pair.hidden = true;
+        const field = document.createElement("div");
+        field.className = "op-file-field";
+        const upload = document.createElement("button");
+        upload.type = "button";
+        upload.className = "op-file-upload" + (attached ? "" : " missing");
+        upload.title = attached
+            ? "Replace the cover carrier"
+            : `${node.coverFileName || "Cover"} is missing — attach the cover carrier again`;
+        const icon = document.createElement("span");
+        icon.className = "op-file-upload-icon";
+        icon.innerHTML = iconFill("file");
+        const name = document.createElement("span");
+        name.className = "op-file-upload-name";
+        name.textContent = node.coverFileName || "Cover carrier";
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "bytes";
+        sizeEl.textContent = attached ? formatBytes(node.coverFileSize || 0) : formatBytes(node.coverFileSize || 0) + " expected";
+        upload.append(icon, name, sizeEl);
+        upload.addEventListener("click", ev => {
+            ev.stopPropagation();
+            fileInput.click();
+        });
+        field.appendChild(upload);
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.className = "op-file-clear";
+        clear.title = "Remove the cover carrier";
+        clear.setAttribute("aria-label", clear.title);
+        clear.innerHTML = iconFill("x");
+        clear.addEventListener("click", ev => {
+            ev.stopPropagation();
+            node.coverFileData = "";
+            node.coverFileAttached = false;
+            node.coverFileName = "";
+            node.coverFileSize = 0;
+            node.coverFileMime = "";
+            node._sig = "";
+            renderAllNodes();
+            onGraphEdited(true);
+        });
+        field.appendChild(clear);
+        box.appendChild(field);
+    }
+    wrap.appendChild(box);
+    return wrap;
+}
+
+// The cover carrier a Hide node runs on: the file picked into its cover row.
+async function readFileToOpCover(node, file) {
+    if (file.size > MAX_ATTACH_BYTES) {
+        toast("That file is larger than 64 MB. The page keeps input in memory.", "error");
+        return;
+    }
+    const allowed = hideCoverExtensions(node.op);
+    const lower = (file.name || "").toLowerCase();
+    if (allowed.length && !allowed.some(ext => lower.endsWith(ext))) {
+        toast(`That is not a cover this node can read. Use ${allowed.join(", ")}.`, "error");
+        return;
+    }
+    try {
+        const buffer = await file.arrayBuffer();
+        node.coverFileData = bytesToB64(new Uint8Array(buffer));
+        node.coverFileAttached = true;
+        node.coverFileName = file.name;
+        node.coverFileSize = file.size;
+        node.coverFileMime = file.type || "application/octet-stream";
+        node._sig = "";
+        node._error = "";
+        renderAllNodes();
+        onGraphEdited(true);
+        toast(`Cover carrier: ${file.name}`);
+    } catch (err) {
+        toast("Could not read that file: " + err.message, "error");
+    }
 }
 
 function opInputControl(node) {
@@ -3290,7 +3679,6 @@ function buildOpenPuffNode(node) {
     const rows = openpuffRows(node);
     const wrap = document.createElement("div");
     wrap.className = "openpuff-node";
-    wrap.appendChild(fnNote("WIP — OpenPuff Extract is a work in progress."));
     const list = document.createElement("div");
     list.className = "openpuff-list";
     rows.forEach((row, index) => list.appendChild(buildOpenPuffRow(node, row, index, rows.length)));
@@ -4918,6 +5306,8 @@ function renderArgs(node) {
     if (!args.length) return wrap;
     args.forEach((arg, i) => {
         if (arg.type === "label") return;
+        // A stego node's Direction is the switch at the top of the card, not a row here.
+        if (i === directionArgIndex(node.op)) return;
         const row = document.createElement("div");
         row.className = "arg-row";
         const portName = "arg:" + i;
@@ -7561,7 +7951,14 @@ function inputSignature(node, incoming, results, opts) {
                 }
                 return [row.id, "empty"];
             });
-            return JSON.stringify(["openpuff-node", rowSigs]);
+            const hide = isHideDirection(node);
+            const payloadSig = hide ? sourceBytesForPort(incoming, node.id, "main", results).sig : "none";
+            const ownPayload = hide
+                ? [node.inputText, node.inputEncoding, node.inputFileAttached
+                    ? ["file", node.inputFileName, node.inputFileSize, fnvBytes(b64ToBytes(node.inputFileData || ""))]
+                    : ["text"]]
+                : null;
+            return JSON.stringify(["openpuff-node", rowSigs, payloadSig, ownPayload]);
         }
         const main = sourceBytesForPort(incoming, node.id, "main", results);
         const argSigs = [];
@@ -7574,7 +7971,9 @@ function inputSignature(node, incoming, results, opts) {
         const ownInput = node.inputFileAttached
             ? ["file", node.inputFileName, node.inputFileSize, fnvBytes(b64ToBytes(node.inputFileData || ""))]
             : ["text"];
-        return JSON.stringify([node.op, node.values, node.inputText, node.inputEncoding, ownInput, main.sig, argSigs.sort()]);
+        // A Hide run also depends on its cover carrier, wired or attached.
+        const coverSig = isHideDirection(node) ? hideCoverSignature(node, incoming, results) : "none";
+        return JSON.stringify([node.op, node.values, node.inputText, node.inputEncoding, ownInput, coverSig, main.sig, argSigs.sort()]);
     }
     if (node.type === "input") {
         const s = sourceBytesForPort(incoming, node.id, "main", results);
@@ -7867,15 +8266,15 @@ const MAGIC_BENCHMARK = [
     {name: "atbash", input: "Svool, Dliow!", expect: "Hello, World!"},
     {name: "base32", input: "JBSWY3DPEBLW64TMMQQQ", expect: "Hello World!"},
     {name: "morse", input: ".... . .-.. .-.. ---\n.-- --- .-. .-.. -..", expect: "HELLO WORLD"},
-    {name: "nato sentence", input: "Hotel Echo Lima Lima Oscar (space) Whiskey Oscar Romeo Lima Delta", expect: "HELLO WORLD", top: /Spelling Alphabet Decode/},
+    {name: "nato sentence", input: "Hotel Echo Lima Lima Oscar (space) Whiskey Oscar Romeo Lima Delta", expect: "HELLO WORLD", top: /^Spelling Alphabet \(Encode\/Decode\)/},
     // A bare "Alfa Bravo Charlie" is left out of the pass/fail set on purpose: its answer is
     // three letters, and the sub-8-character cap holds any such result at 20 while a junk
     // decode sits at 45, so it cannot rank first without breaking that guardrail. The ICAO
     // alphabet is tested through a phrase long enough to read instead.
-    {name: "icao", input: "Alfa Bravo Charlie (space) Tango Hotel Echo (space) Delta Alfa Whiskey November", expect: "ABC THE DAWN", top: /Spelling Alphabet Decode/},
-    {name: "nato aliases", input: "Tango Hotel Echo (space) Alpha Lima Papa Hotel Alfa (space) Juliet Uniform Mike Papa Sierra (space) Foxtrot Oscar Xray", expect: "THE ALPHA JUMPS FOX", top: /Spelling Alphabet Decode/},
-    {name: "nato encoder output", input: "Hotel Echo Lima Lima Oscar  Whiskey Oscar Romeo Lima Delta ", expect: "HELLO WORLD", top: /Spelling Alphabet Decode/},
-    {name: "morse encoder output", input: ".- - - .- -.-. -.-\n.- -\n-.. .- .-- -.", expect: "ATTACK AT DAWN", top: /From Morse Code/},
+    {name: "icao", input: "Alfa Bravo Charlie (space) Tango Hotel Echo (space) Delta Alfa Whiskey November", expect: "ABC THE DAWN", top: /^Spelling Alphabet \(Encode\/Decode\)/},
+    {name: "nato aliases", input: "Tango Hotel Echo (space) Alpha Lima Papa Hotel Alfa (space) Juliet Uniform Mike Papa Sierra (space) Foxtrot Oscar Xray", expect: "THE ALPHA JUMPS FOX", top: /^Spelling Alphabet \(Encode\/Decode\)/},
+    {name: "nato encoder output", input: "Hotel Echo Lima Lima Oscar  Whiskey Oscar Romeo Lima Delta ", expect: "HELLO WORLD", top: /^Spelling Alphabet \(Encode\/Decode\)/},
+    {name: "morse encoder output", input: ".- - - .- -.-. -.-\n.- -\n-.. .- .-- -.", expect: "ATTACK AT DAWN", top: /Morse Code \(To\/From\)/},
     // The same table written with another delimiter pair: slash between letters, line feed
     // between words. Only the deep delimiter pass reads it.
     {name: "morse delimiters", input: "...././.-../.-../---\n.--/---/.-./.-../-..", expect: "HELLO WORLD"},
@@ -8154,7 +8553,21 @@ async function executeGraph(nodes, edges, opts = {}) {
                 } else if (!error) {
                     const isOpenPuff = node.op === OPENPUFF_OP;
                     // A wired input wins; otherwise the text typed into the node is used.
-                    const inputBytes = isOpenPuff ? new Uint8Array(0) : main.bytes != null ? main.bytes : opInputBytes(node);
+                    let inputBytes = isOpenPuff && !isHideDirection(node)
+                        ? new Uint8Array(0)
+                        : main.bytes != null ? main.bytes : opInputBytes(node);
+                    // A Hide run packs the payload and the node's cover carrier into the CFHP
+                    // envelope the operation unpacks, and fails before the engine if the
+                    // cover is missing.
+                    if (!isOpenPuff && isHideDirection(node)) {
+                        if (isListValue(inputBytes)) {
+                            throw new Error(`${node.op}: a Hide run takes one payload, not a bundle.`);
+                        }
+                        // A string-input carrier gets the envelope as UTF-8 bytes of its
+                        // "CFHP1:" base64 text; the worker turns those back into a string.
+                        const envelope = hideEnvelopeInput(node.op, packHideEnvelope(hideCoverBytes(node, incoming, results), inputBytes));
+                        inputBytes = typeof envelope === "string" ? enc.encode(envelope) : envelope;
+                    }
                     // A bundle on any port — the main pipe or a wirable argument — turns the
                     // operation into one run per entry. Arguments that carry a single value
                     // are broadcast, and two bundles are zipped by index. OpenPuff carrier
@@ -8193,9 +8606,16 @@ async function executeGraph(nodes, edges, opts = {}) {
                                 }
                             }
                         }
-                        const cfop = packOpenPuffCarriers(carriers);
+                        let opInput = packOpenPuffCarriers(carriers);
+                        if (isHideDirection(node)) {
+                            opInput = packHideEnvelope(opInput, inputBytes);
+                        } else if (carriers.length === 1 && isOpenPuffEnvelope(carriers[0])) {
+                            // A carrier row that already holds a CFOP chain (for example the output
+                            // of an OpenPuff Hide node) goes straight to the extractor.
+                            opInput = carriers[0];
+                        }
                         if (shouldStop()) break;
-                        const response = await engine.bakeOp(node.op, resolved.values, cfop.buffer.slice(cfop.byteOffset, cfop.byteOffset + cfop.byteLength), {
+                        const response = await engine.bakeOp(node.op, resolved.values, opInput.buffer.slice(opInput.byteOffset, opInput.byteOffset + opInput.byteLength), {
                             returnType: "ArrayBuffer",
                             timeout: opts.timeout || 300000
                         });
@@ -10901,8 +11321,8 @@ function replaceSelectedNode(item) {
     return swapNodeInPlace(target, built);
 }
 
-/* An inverse is the operation that undoes another: “From Base64” undoes “To Base64”, “Leet
- * Decode” undoes “Leet Encode”. The pairs are found in the catalogue itself rather than listed
+/* An inverse is the operation that undoes another: a merged node flips its Direction
+ * switch, and the remaining pairs are found in the catalogue itself rather than listed
  * by hand: an operation's name is flipped by turning To into From, or Encode into Decode,
  * Encrypt into Decrypt, Compress into Decompress, Escape into Unescape, Serialize into
  * Deserialize, or by reading “CSV to JSON” back as “JSON to CSV”. If the flipped name is an
@@ -10962,6 +11382,15 @@ const INVERSE_OPS = (() => {
 // no inverse rather than a wrong one.
 function inverseOpFor(node) {
     if (!node || node.type !== "op" || !node.op) return null;
+    const meta = OPS[node.op];
+    if (meta?.directions) {
+        const index = directionArgIndex(node.op);
+        if (index >= 0) {
+            const modes = directionArgValues(meta.args[index]);
+            const current = currentDirectionValue(node);
+            if (modes.decode && modes.encode && (current === modes.decode || current === modes.encode)) return node.op;
+        }
+    }
     const inverse = INVERSE_OPS.get(node.op) || null;
     if (!inverse) return null;
     if (inverse !== node.op) return inverse;
@@ -10979,6 +11408,18 @@ function inverseOpFor(node) {
 // default is the reading that undoes it.
 function inverseValuesFor(node, inverse) {
     const values = defaultNodeValues(inverse);
+    if (node.op === inverse && OPS[node.op]?.directions) {
+        const result = cloneValue(node.values || values);
+        const index = directionArgIndex(node.op);
+        if (index >= 0) {
+            const modes = directionArgValues(OPS[node.op].args[index]);
+            const current = currentDirectionValue(node);
+            const next = current === modes.decode ? modes.encode : modes.decode;
+            applyDirectionDefaults(node.op, result, current, next);
+            result[index] = next;
+        }
+        return result;
+    }
     if (node.op === inverse) return cloneValue(node.values || values);
     const source = OPS[node.op]?.args || [];
     const destination = OPS[inverse]?.args || [];
@@ -11471,8 +11912,8 @@ const EXAMPLES = [
         blurb: "Encode text to Base64, then decode it again — a two-step chain that ends where it started.",
         nodes: [
             exampleNode(1, "input", 40, 120, {title: "Input", text: "CipherFlow — free and local", encoding: "utf8"}),
-            exampleNode(2, "op", 410, 120, {op: "To Base64"}),
-            exampleNode(3, "op", 780, 120, {op: "From Base64"}),
+            exampleNode(2, "op", 410, 120, {op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})}),
+            exampleNode(3, "op", 780, 120, {op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "From"})}),
             exampleNode(4, "input", 1150, 120, {title: "Result", text: ""})
         ],
         edges: [exampleEdge(1, 2), exampleEdge(2, 3), exampleEdge(3, 4)]
@@ -11484,8 +11925,8 @@ const EXAMPLES = [
         blurb: "SOS HELP to dots and dashes, then straight back — a look at an operation's typed arguments.",
         nodes: [
             exampleNode(1, "input", 40, 120, {title: "Input", text: "SOS HELP", encoding: "utf8"}),
-            exampleNode(2, "op", 410, 120, {op: "To Morse Code"}),
-            exampleNode(3, "op", 780, 120, {op: "From Morse Code"}),
+            exampleNode(2, "op", 410, 120, {op: "Morse Code (To/From)", values: nodeValuesWith("Morse Code (To/From)", {Direction: "To"})}),
+            exampleNode(3, "op", 780, 120, {op: "Morse Code (To/From)", values: nodeValuesWith("Morse Code (To/From)", {Direction: "From"})}),
             exampleNode(4, "input", 1150, 120, {title: "Result", text: ""})
         ],
         edges: [exampleEdge(1, 2), exampleEdge(2, 3), exampleEdge(3, 4)]
@@ -11532,7 +11973,7 @@ const EXAMPLES = [
     },
     {
         id: "hex",
-        tag: "From Hex",
+        tag: "Hex",
         name: "Hex back to text",
         blurb: "A space-separated hex dump decoded into the sentence it carries.",
         nodes: [
@@ -11541,7 +11982,7 @@ const EXAMPLES = [
                 text: "48 65 6c 6c 6f 2c 20 43 69 70 68 65 72 46 6c 6f 77",
                 encoding: "utf8"
             }),
-            exampleNode(2, "op", 410, 120, {op: "From Hex"}),
+            exampleNode(2, "op", 410, 120, {op: "Hex (To/From)", values: nodeValuesWith("Hex (To/From)", {Direction: "From"})}),
             exampleNode(3, "input", 780, 120, {title: "Result", text: ""})
         ],
         edges: [exampleEdge(1, 2), exampleEdge(2, 3)]
@@ -11620,12 +12061,126 @@ const EXAMPLES = [
     }
 ];
 
+// Hide-mode stego gallery example: one payload → cover → Hide → Extract → result chain per
+// hider. Larger covers are reused from the extraction example's embedded carriers so the
+// bytes are not duplicated in app.js; the rest are small committed fixtures.
+const STEGO_HIDE_COVERS = {
+    bmp: {fromExample: "wbstego-24.bmp"},
+    png: {fromExample: "stegify.png"},
+    rgba: {fileName: "cloacked-pixel.png", fileSize: 2486, mime: "image/png", fileData: "iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgCAYAAAA10dzkAAAJfUlEQVR4nO3Wvc9nQxQA4LlzGwqyna+ECtspbKlZShKFRqg06ESxnYhkdVtIdKtRSbaSSER0K9Gi0bAqBQkaS7PNe6/MnDNzf+/ufyDPEzbv737MnTlz5sws27bva13KXg5L/n+o/cpa9rKPG/sSz7V/9r0sS+3X2sXanhtt9Gt7qaV9I97pl1t7+15ub3fKg+v9eaWUuq/9+f5+79RSav9jaZ/JD5ayRiNlb7/z4TWf6X2JbsVzrb12vXdn6f1r/7b3ft9vl0eWC6X2m8f4995ePDn61sYSLbcr7eHoa49OjjP6mX3pl+oIRKnZfm9t2fvjt7a/ysX14ejsEvNQY6Dx396+1GLQxpmdXFoc2/sZzf7dFuGYqRGneLf1MtqNuETbEdtSvtt+LZfq431m+tj6PMbN1nxt8zwnLb5dW1xGQHtbe4/fzKH+TnsuXjxyq8Ugc6CNdS/lm+1WeaE+nbGKsfYc6t2MFkYuLC1mYyzZau0z3OY356nH5t78jfbGMOLHupTyxfZjeXl5Zvazz2Uby3i+ja19NfNsn7E/Hmz3WputL62PYx200cTKifsjcyPXIn6fnX1fXq+XTsa2nFszoyOj3f7cHnnZno7cyHjMQLfn6rlr+8n6jc/HM59s35a36nOZRtHDMZcj52O1HLHP9M31f5oLpaw5D2MeI36xTkaQIzfix7Wzm+XKejnikvk6PhDzGPkV+RJvRT0YqZ/rZP6dfcx5G2soQtnmPFdwfuuD7atydX0xepzhapG6O3PbVGdEc+4i79aTsPccyXW+Zz0c+TvmPJ7J2rQs5d3t8/LR8spso+XksVoi8jPXRvxO5ijajL4c/Yt8aLnaamx0op7k7sinUt7cbpTr9dUel1lfT9Zalq7oS8upMaZ5I/LvqCsxB5nJc6VGvozaNRJsKa+dfVpu1DdmXWt9qP078XsMqL9zTFCfo3zl5Fqs7ZjhWLOjLoxaFDUi3mk19aWz6+XL+vYsDrO90f+sQffm20lByUi1Pkc/M796zoyh5Qo6lkq/cXn7uNys72QMx+4S9+aXZ9603GrtzE0q8jL7G12LeYyMOOZ5jC1XeM5pKZe2a+WHemX2u9esHrPYK8Zc9/Zm7T7GFDHJ/brvOXPAmSSjPo08yjzP+D21XS0/1/dj/5k14jiPxJ40M/HcXnxSpXKvjrmNlI/vxhqK8cTeOnIgquejZ++VP+qH+b1Wp+J+VIDcV7L29v7tY0/KWnyaHXPd5DNZ60ZMZ2rlPLU7D5xdKf+u12Ztj33q9Kx01L/eUm8na+M8c0X8Y96OtRI1Zj23d89zyMifbdv2tbbiMDaAyNCRuP2vcc4YW0BO0DgAxiFnBCsOMLFh5kGib7Zjczs62ELwz3anPFDvmxvDLDBzfz0WdBxqxkI9kmUuw35tPYrH3MSO31G0M/2WUn7b/i6P1Qvz4DTabZtNT4LTDb0f7MbhZUTjuDZPmXMyciLzYDgOgCf7erm1/Vku1odObrRJOyZ6HMfjYBMrqBfyPFDEPI6FOEpI9Cu6H5tte2a+P4+LpXy//1qerU/0Dq1jo84Y3z22uJxx6b9HBI5D5syZlmgnB6Sx4daZLzHLN89+Kc/XJ498yQWz9g1r1tLMtfOH8X6YHwV5HppjI/+6/HT+DAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJT/p/8A/V5JsNh8wIkAAAAASUVORK5CYII="},
+    jpeg: {fromExample: "f5.jpg"},
+    wav: {fromExample: "wavsteg-16-mono.wav"},
+    text: {fileName: "stegx-delta-decoy.txt", fileSize: 14, mime: "text/plain", fileData: "ZGVjb3kgcGF5bG9hZAo="},
+    gif: {fromExample: "hip-transparent.gif"},
+    pdf: {fileName: "pdfhide.pdf", fileSize: 9235, mime: "application/pdf", fileData: "JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggODgwMCA+PgpzdHJlYW0KQlQgL0YxIDIgVGYgMTAgNzgwIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzc3IFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDc3NCBUZCBbKEEpLTE1KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3NzEgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3NjggVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3NjUgVGQgWyhBKS0xMChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzYyIFRkIFsoQSktMTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDc1OSBUZCBbKEEpLTEzKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3NTYgVGQgWyhBKS0xNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzUzIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzUwIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzQ3IFRkIFsoQSktMTQoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDc0NCBUZCBbKEEpLTE2KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3NDEgVGQgWyhBKS0xNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzM4IFRkIFsoQSktNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNzM1IFRkIFsoQSktMTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDczMiBUZCBbKEEpLTkoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDcyOSBUZCBbKEEpLTQoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDcyNiBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MjMgVGQgWyhBKS00KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MjAgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MTcgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MTQgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MTEgVGQgWyhBKS01KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MDggVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MDUgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA3MDIgVGQgWyhBKS02KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2OTkgVGQgWyhBKS0xNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjk2IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjkzIFRkIFsoQSktOShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjkwIFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjg3IFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY4NCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY4MSBUZCBbKEEpLTUoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY3OCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY3NSBUZCBbKEEpLTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY3MiBUZCBbKEEpLTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY2OSBUZCBbKEEpLTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY2NiBUZCBbKEEpLTQoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY2MyBUZCBbKEEpLTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY2MCBUZCBbKEEpLTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDY1NyBUZCBbKEEpLTE1KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2NTQgVGQgWyhBKS00KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2NTEgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2NDggVGQgWyhBKS0zKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2NDUgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2NDIgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2MzkgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2MzYgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA2MzMgVGQgWyhBKS0xMChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjMwIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjI3IFRkIFsoQSktOShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjI0IFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjIxIFRkIFsoQSktNShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjE4IFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjE1IFRkIFsoQSktNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjEyIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjA5IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjA2IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjAzIFRkIFsoQSktNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNjAwIFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTk3IFRkIFsoQSktMTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU5NCBUZCBbKEEpLTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU5MSBUZCBbKEEpLTUoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU4OCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU4NSBUZCBbKEEpLTkoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU4MiBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU3OSBUZCBbKEEpLTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU3NiBUZCBbKEEpLTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU3MyBUZCBbKEEpLTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU3MCBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU2NyBUZCBbKEEpLTIoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU2NCBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU2MSBUZCBbKEEpLTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU1OCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDU1NSBUZCBbKEEpLTEwKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1NTIgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1NDkgVGQgWyhBKS00KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1NDYgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1NDMgVGQgWyhBKS0xMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTQwIFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTM3IFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTM0IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTMxIFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTI4IFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTI1IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTIyIFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNTE5IFRkIFsoQSktMTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDUxNiBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDUxMyBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDUxMCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDUwNyBUZCBbKEEpLTE1KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1MDQgVGQgWyhBKS0zKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA1MDEgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0OTggVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0OTUgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0OTIgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0ODkgVGQgWyhBKS0xNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDg2IFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDgzIFRkIFsoQSktOShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDgwIFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDc3IFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDc0IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDcxIFRkIFsoQSktMTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDQ2OCBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDQ2NSBUZCBbKEEpLTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDQ2MiBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDQ1OSBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NTYgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NTMgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NTAgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NDcgVGQgWyhBKS00KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NDQgVGQgWyhBKS0zKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0NDEgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0MzggVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCA0MzUgVGQgWyhBKS0xNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDMyIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDI5IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDI2IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDIzIFRkIFsoQSktNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDIwIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDE3IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDE0IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDExIFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDA4IFRkIFsoQSktNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDA1IFRkIFsoQSktMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgNDAyIFRkIFsoQSktNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzk5IFRkIFsoQSktNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzk2IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzkzIFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzkwIFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzg3IFRkIFsoQSktMTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM4NCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM4MSBUZCBbKEEpLTIoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM3OCBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM3NSBUZCBbKEEpLTExKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzNzIgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzNjkgVGQgWyhBKS0xMChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzY2IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzYzIFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzYwIFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzU3IFRkIFsoQSktNShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzU0IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzUxIFRkIFsoQSktMTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM0OCBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM0NSBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDM0MiBUZCBbKEEpLTgoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDMzOSBUZCBbKEEpLTQoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDMzNiBUZCBbKEEpLTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDMzMyBUZCBbKEEpLTE1KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzMzAgVGQgWyhBKS0xKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzMjcgVGQgWyhBKS0xMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzI0IFRkIFsoQSktMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzIxIFRkIFsoQSktNShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzE4IFRkIFsoQSktOShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzE1IFRkIFsoQSktMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzEyIFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMzA5IFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDMwNiBUZCBbKEEpLTEyKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzMDMgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAzMDAgVGQgWyhBKS0xNShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjk3IFRkIFsoQSktOShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjk0IFRkIFsoQSktMTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDI5MSBUZCBbKEEpLTExKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyODggVGQgWyhBKS0xNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjg1IFRkIFsoQSktNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjgyIFRkIFsoQSktOChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjc5IFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDI3NiBUZCBbKEEpLTEwKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyNzMgVGQgWyhBKS0xNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjcwIFRkIFsoQSktMTYoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDI2NyBUZCBbKEEpLTEwKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyNjQgVGQgWyhBKS0xMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjYxIFRkIFsoQSktMTIoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDI1OCBUZCBbKEEpLTExKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyNTUgVGQgWyhBKS0xMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjUyIFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDI0OSBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyNDYgVGQgWyhBKS03KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyNDMgVGQgWyhBKS0xNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjQwIFRkIFsoQSktNihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjM3IFRkIFsoQSktMTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDIzNCBUZCBbKEEpLTkoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDIzMSBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyMjggVGQgWyhBKS01KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyMjUgVGQgWyhBKS0xMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjIyIFRkIFsoQSktMTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDIxOSBUZCBbKEEpLTEyKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyMTYgVGQgWyhBKS0xMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMjEzIFRkIFsoQSktMTIoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDIxMCBUZCBbKEEpLTkoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDIwNyBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyMDQgVGQgWyhBKS02KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAyMDEgVGQgWyhBKS0xMyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTk4IFRkIFsoQSktNyhCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTk1IFRkIFsoQSktMTQoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE5MiBUZCBbKEEpLTUoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE4OSBUZCBbKEEpLTExKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxODYgVGQgWyhBKS0xMShCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTgzIFRkIFsoQSktMTIoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE4MCBUZCBbKEEpLTExKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNzcgVGQgWyhBKS0xMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTc0IFRkIFsoQSktMTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE3MSBUZCBbKEEpLTEyKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNjggVGQgWyhBKS0xMChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTY1IFRkIFsoQSktMTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE2MiBUZCBbKEEpLTcoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE1OSBUZCBbKEEpLTE0KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNTYgVGQgWyhBKS01KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNTMgVGQgWyhBKS0xMihCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTUwIFRkIFsoQSktMTAoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDE0NyBUZCBbKEEpLTEzKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNDQgVGQgWyhBKS04KEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxNDEgVGQgWyhBKS0xNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTM4IFRkIFsoQSktNChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTM1IFRkIFsoQSktMTEoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDEzMiBUZCBbKEEpLTEyKEIpXSBUSiBFVApCVCAvRjEgMiBUZiAxMCAxMjkgVGQgWyhBKS0xMChCKV0gVEogRVQKQlQgL0YxIDIgVGYgMTAgMTI2IFRkIFsoQSktMTMoQildIFRKIEVUCkJUIC9GMSAyIFRmIDEwIDEyMyBUZCBbKEEpLTgoQildIFRKIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDE1IDAwMDAwIG4gCjAwMDAwMDAwNjQgMDAwMDAgbiAKMDAwMDAwMDEyMSAwMDAwMCBuIAowMDAwMDAwMjQ3IDAwMDAwIG4gCjAwMDAwMDAzNDQgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo5MTk1CiUlRU9GCg=="},
+    stegfs: {fileName: "stegfs-hide-cover.img", fileSize: 12288, mime: "application/octet-stream", fileData: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZzdGVnZnMBAAcyMDE1LjA4AgALUklKTkRBRUwyNTYDAAZTSEEyNTYEAANDQkMFAAQAAAgABgAEAAAAaAcABAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFKHUF5x4Dnf68ywKrCbom+MmykanlXBNwAAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+};
+const STEGO_HIDE_CHAINS = [
+    // label, Extract operation, cover key, argument overrides (applied to both directions)
+    ["QuickStego", "QuickStego Extract", "bmp", {}],
+    ["MobiStego", "MobiStego Extract", "png", {}],
+    ["OpenStego", "OpenStego Extract", "png", {Plugin: "LSB", Password: ""}],
+    ["StegoLSB", "StegoLSB Image Extract", "png", {"Bits per channel (-n)": "1"}],
+    ["Stegano", "Stegano Extract", "png", {Generator: "Default (identity)", "Shift (-s)": 0, Encoding: "UTF-8"}],
+    ["Stegify", "Stegify/CloackedPixel/LSBSteg Extract", "png", {Tool: "Stegify", "Password (Cloacked Pixel only)": ""}],
+    ["DIIT", "DIIT Extract", "png", {Algorithm: "BlindHide", Password: "", "Start bit": 1, "End bit": 4, Filter: "Laplace", "LSB matching": false}],
+    ["Hide In Picture", "Hide In Picture Extract", "bmp", {Password: "hip-pass", Cipher: "Auto", "Transparent colour": ""}],
+    ["Hide4PGP", "Hide4PGP Extract", "bmp", {Carrier: "BMP"}],
+    ["SilentEye", "SilentEye Extract", "bmp", {Carrier: "BMP", "Bits per colour/channel (1-6, BMP/WAV)": "3", "Header position": "Top / beginning", "Distribution (BMP/WAV)": "Equidistribution (EQUI)", Colours: "RGB", "Channels (WAV)": "2", "Passphrase (AES for BMP/WAV; table seed for JPEG)": "", "Luminance interval k (JPEG, 2-40)": 5}],
+    ["WavSteg", "WavSteg Extract", "wav", n => ({"LSBs per sample (-n)": "1", "Bytes to recover (-b)": n})],
+    ["HiddenWave", "HiddenWave Extract", "wav", {}],
+    ["StegoSuite", "StegoSuite Extract", "png", {Carrier: "PNG", Password: "stego-suite-pass"}],
+    ["StegX", "StegX Extract", "bmp", {Carrier: "BMP", Password: ""}],
+    ["HStego", "HStego Extract", "png", {Carrier: "PNG", Password: "hstego-pass"}],
+    ["StegX Delta-Sec", "StegX (Delta-Sec) Extract", "rgba", {Password: "stegx2-pass", "Try legacy v1": false}],
+    ["JSteg", "JSteg Extract", "jpeg", {}],
+    ["JSteg-Shell", "JSteg-Shell Extract", "jpeg", {Password: ""}],
+    ["F5", "F5 Extract", "jpeg", {Password: "abc123"}],
+    ["JPHide", "JPHide / JPSeek Extract", "jpeg", {Passphrase: "jphide-pass"}],
+    ["OutGuess", "OutGuess Extract", "jpeg", {Key: "", "Error-corrected (-e)": false}],
+    ["Steghide", "Steghide Extract", "jpeg", {Passphrase: "steghide-pass"}],
+    ["Stegpy", "Stegpy Extract", "png", {Carrier: "PNG", Password: ""}],
+    ["Steg", "Steg Extract", "text", {}],
+    ["zwsp-steg", "zwsp-steg Extract", "text", {Mode: "Auto"}],
+    ["SNOW", "SNOW Extract", "text", {Password: "", "Compressed (-C)": false}],
+    ["PDFStego", "PDFStego Extract", "pdf", {Password: ""}],
+    ["StegCloak", "StegCloak Extract", "text", {Password: ""}],
+    ["pdf_hide", "pdf_hide Extract", "pdf", {Key: "hide-key", "Bit depth (-n)": "4", "Redundancy (-r)": 0.1, "Improvements (-i)": false, "Custom range (--custom-range)": false}],
+    ["Gifshuffle", "Gifshuffle Extract", "gif", {Password: "", "Compressed (-C)": false, "Legacy v1 (-1)": false}],
+    ["StegoShare", "StegoShare Extract", "png", {Password: ""}],
+    ["wbStego4open", "wbStego4open Extract", "bmp", {Carrier: "BMP"}],
+    ["StegFS", "StegFS Extract", "stegfs", {Path: "/gallery.txt", Password: "gallery-pass"}],
+    ["DeepSound", "DeepSound Extract", "wav", {Password: "deepsound-pass", "File (name or 1-based index; blank = only file)": ""}],
+    ["OpenPuff", "OpenPuff Extract", "png", {"Password A": "OpenPuff-Alpha-71", "Password B": "", "Password C": "", "Bit selection": "Medium", Version: "4.01", Mode: "Auto"}],
+    ["Outguess Rebirth", "Outguess Rebirth Extract", "jpeg", {Password: "ogr-pass"}]
+];
+function stegoHideCover(ref) {
+    if (!ref.fromExample) return ref;
+    const example = EXAMPLES.find(def => def.id === "steganography");
+    const node = example && example.nodes.find(n => n.type === "file" && n.fileName === ref.fromExample);
+    if (!node) return {fileName: ref.fromExample, fileSize: 0, mime: "", fileData: ""};
+    return {fileName: node.fileName, fileSize: node.fileSize, mime: node.mime, fileData: node.fileData};
+}
+function stegoHideValues(op, overrides, direction) {
+    const def = OPS[op];
+    const args = def && Array.isArray(def.args) ? def.args : [];
+    const values = args.map(a => Array.isArray(a.value) ? a.value[a.defaultIndex ?? 0] : a.value);
+    for (const [name, value] of Object.entries(overrides || {})) {
+        const index = args.findIndex(a => a.name === name);
+        if (index >= 0) values[index] = value;
+    }
+    const dirIndex = args.findIndex(a => a.name === "Direction");
+    if (dirIndex >= 0) values[dirIndex] = direction;
+    return values;
+}
+function buildStegoHideExample() {
+    const nodes = [], edges = [];
+    STEGO_HIDE_CHAINS.forEach(([label, op, coverKey, argSpec], index) => {
+        const id = index * 5 + 1;
+        const y = 120 + index * 440;
+        const payload = `stego hide ok: ${label}`;
+        const overrides = typeof argSpec === "function" ? argSpec(payload.length) : argSpec;
+        const cover = stegoHideCover(STEGO_HIDE_COVERS[coverKey]);
+        const hideNode = exampleNode(id + 2, "op", 880, y, {op, values: stegoHideValues(op, overrides, "Hide")});
+        const extractNode = exampleNode(id + 3, "op", 1300, y, {op, values: stegoHideValues(op, overrides, "Extract")});
+        if (op === "OpenPuff Extract") {
+            const rows = [{id: 1, fileName: "", fileSize: 0, fileMime: "", fileData: "", fileAttached: false}];
+            hideNode.openpuffRows = rows;
+            extractNode.openpuffRows = rows;
+        }
+        nodes.push(
+            exampleNode(id, "input", 40, y, {title: `Payload · ${label}`, text: payload, encoding: "utf8"}),
+            exampleNode(id + 1, "file", 460, y, {title: `Cover · ${label}`, fileName: cover.fileName, fileSize: cover.fileSize, mime: cover.mime, fileData: cover.fileData}),
+            hideNode,
+            extractNode,
+            exampleNode(id + 4, "input", 1720, y, {title: `Result · ${label}`, text: "", encoding: "utf8"})
+        );
+        if (op === "OpenPuff Extract") {
+            edges.push(exampleEdge(id + 1, id + 2, "cp:1"), exampleEdge(id, id + 2), exampleEdge(id + 2, id + 3, "cp:1"), exampleEdge(id + 3, id + 4));
+        } else {
+            edges.push(exampleEdge(id + 1, id + 2, "cover"), exampleEdge(id, id + 2), exampleEdge(id + 2, id + 3), exampleEdge(id + 3, id + 4));
+        }
+    });
+    return {
+        id: "stego-hide",
+        tag: "Hide round-trip",
+        name: "Steganography — Hide round-trip",
+        blurb: "Thirty-six hiders, one chain each: a payload is hidden in a cover and extracted again — QuickStego, MobiStego, OpenStego, StegoLSB, Stegano, Stegify, DIIT, Hide In Picture, Hide4PGP, SilentEye, WavSteg, HiddenWave, StegoSuite, StegX, HStego, StegX Delta-Sec, JSteg, JSteg-Shell, F5, JPHide, OutGuess, Steghide, Stegpy, Steg, zwsp-steg, SNOW, PDFStego, StegCloak, pdf_hide, Gifshuffle, StegoShare, wbStego4open, StegFS, DeepSound, OpenPuff and Outguess Rebirth. MP3Stego and PNG Palette Index Reveal stay Extract-only. Run to see every result card repeat its payload.",
+        columns: 5,
+        keepSources: true,
+        keepResults: true,
+        nodes,
+        edges
+    };
+}
+EXAMPLES.push(buildStegoHideExample());
+
 // Examples are authored as readable input → operation → result chains, but opening one
 // folds that scaffolding away: a source's own value moves onto the operation that read it,
 // and the result sink is dropped because the card already shows its output. A file source
 // becomes the operation's own input file. Inputs that feed separate argument ports — an AES
 // key and IV, an Fstring slot — stay, because those are distinct wires rather than clutter.
-function condenseExample(graph, {keepSources = false} = {}) {
+function condenseExample(graph, {keepSources = false, keepResults = false} = {}) {
     const byId = new Map(graph.nodes.map(n => [n.id, n]));
     const incoming = new Map(), outgoing = new Map();
     for (const e of graph.edges) {
@@ -11658,8 +12213,8 @@ function condenseExample(graph, {keepSources = false} = {}) {
         removed.add(n.id);
     }
     // A text node with a wire in and none out is the old result sink: the operation above it
-    // already previews the same bytes.
-    for (const n of graph.nodes) {
+    // already previews the same bytes. keepResults keeps those result nodes instead.
+    if (!keepResults) for (const n of graph.nodes) {
         if (n.type !== "input") continue;
         if (!(outgoing.get(n.id) || []).length && (incoming.get(n.id) || []).length) removed.add(n.id);
     }
@@ -11727,7 +12282,7 @@ function exampleGraph(def) {
             edges: def.edges.map((e, i) => ({id: "e" + (i + 1), ...e})),
             functions: []
         });
-    condenseExample(graph, {keepSources: Boolean(def.keepSources)});
+    condenseExample(graph, {keepSources: Boolean(def.keepSources), keepResults: Boolean(def.keepResults)});
     if (def.columns) layoutExampleGrid(graph, def.columns);
     return graph;
 }
@@ -12517,7 +13072,7 @@ function renderFileMenu() {
 const RECIPE_FOREIGN_MODULES = new Set(["CipherFlowDcode", "CipherFlowStego"]);
 function recipeOpAvailable(name) {
     const meta = OPS[name];
-    return Boolean(meta) && !meta.flowControl && !RECIPE_FOREIGN_MODULES.has(meta.module);
+    return Boolean(meta) && !meta.flowControl && (!RECIPE_FOREIGN_MODULES.has(meta.module) || Boolean(meta.targets));
 }
 function recipeNameList(names, limit = 3) {
     const shown = names.slice(0, limit).map(n => `“${n}”`).join(", ");
@@ -12585,9 +13140,23 @@ function graphRecipe() {
         return {error: `${recipeNameList(foreign)} ${foreign.length === 1 ? "is" : "are"} not a CyberChef operation, so the recipe would not open anywhere else.`};
     }
     const recipe = chain.map(n => {
-        const args = OPS[n.op]?.args || [];
+        const meta = OPS[n.op];
+        const args = meta?.args || [];
         const values = Array.isArray(n.values) && n.values.length === args.length ? n.values : defaultNodeValues(n.op);
-        const item = {op: n.op, args: args.map((arg, i) => normalizeArgForRecipe(arg, values[i]))};
+        let item;
+        if (meta?.targets) {
+            // A merged built-in node travels as the CyberChef operation for its current
+            // direction, so the copied recipe still opens in a stock CyberChef.
+            const direction = currentDirectionValue(n);
+            const target = meta.targets[direction] || meta.targets[meta.defaultDirection || Object.keys(meta.targets)[0]];
+            item = {op: target.op, args: (target.args || []).map(name => {
+                const idx = args.findIndex(arg => arg.name === name);
+                if (idx < 0) return undefined;
+                return normalizeArgForRecipe(args[idx], values[idx]);
+            })};
+        } else {
+            item = {op: n.op, args: args.map((arg, i) => normalizeArgForRecipe(arg, values[i]))};
+        }
         // A bypassed step travels as a disabled one: CyberChef keeps it in the recipe but
         // does not run it, which is exactly what the eye does here.
         if (n.bypass) item.disabled = true;
@@ -12669,15 +13238,17 @@ function importRecipe(text, opts = {}) {
     if (read.error) return {error: read.error};
     const missing = [], blocked = [], steps = [];
     for (const raw of read.steps) {
-        const name = typeof raw?.op === "string" ? raw.op : typeof raw?.name === "string" ? raw.name : "";
-        if (!name.trim()) return {error: "A step in that recipe has no operation name."};
+        const rawName = typeof raw?.op === "string" ? raw.op : typeof raw?.name === "string" ? raw.name : "";
+        if (!rawName.trim()) return {error: "A step in that recipe has no operation name."};
+        const legacy = META.legacy ? META.legacy[rawName] : null;
+        const name = legacy ? legacy.op : rawName;
         const meta = OPS[name];
-        if (!meta || RECIPE_FOREIGN_MODULES.has(meta.module)) {
-            if (!missing.includes(name)) missing.push(name);
+        if (!meta || (RECIPE_FOREIGN_MODULES.has(meta.module) && !legacy && !meta.targets)) {
+            if (!missing.includes(rawName)) missing.push(rawName);
         } else if (meta.flowControl) {
             if (!blocked.includes(name)) blocked.push(name);
         } else {
-            steps.push({name, raw, meta});
+            steps.push({name, raw, meta, legacy});
         }
     }
     if (missing.length) return {error: `No CyberChef operation called ${recipeNameList(missing)} is in this library.`};
@@ -12688,13 +13259,26 @@ function importRecipe(text, opts = {}) {
     steps.forEach((step, i) => {
         const args = step.meta.args || [];
         const rawArgs = Array.isArray(step.raw.args) ? step.raw.args : [];
-        const values = defaultNodeValues(step.name);
-        for (let a = 0; a < args.length; a++) {
-            const value = recipeArgValue(args[a], rawArgs[a]);
-            if (value !== undefined) values[a] = value;
+        const values = step.legacy ? legacyValuesFor(step.name, step.legacy) : defaultNodeValues(step.name);
+        if (step.legacy) {
+            const oldNames = step.legacy.args || [];
+            for (let a = 0; a < Math.min(oldNames.length, rawArgs.length); a++) {
+                const idx = args.findIndex(arg => arg.name === oldNames[a]);
+                if (idx < 0) continue;
+                const value = recipeArgValue(args[idx], rawArgs[a]);
+                if (value !== undefined) values[idx] = value;
+            }
+            const dirIdx = args.findIndex(arg => arg.name === "Direction");
+            if (dirIdx >= 0) values[dirIdx] = step.legacy.direction;
+        } else {
+            for (let a = 0; a < args.length; a++) {
+                const value = recipeArgValue(args[a], rawArgs[a]);
+                if (value !== undefined) values[a] = value;
+            }
         }
         const node = makeNode("op", {op: step.name, x: Math.round(start.x + i * 300), y: Math.round(start.y)});
         node.values = values;
+        syncNodeOutputType(node);
         if (step.raw.disabled === true) node.bypass = true;
         state.nodes.push(node);
         if (previous) state.edges.push({id: "e" + (edgeSeq++), from: previous.id, to: node.id, toPort: "main", fromPort: "out"});
@@ -15006,10 +15590,10 @@ function integrationDefinitions() {
         {
             id: "base64",
             title: "Known encoding through two nodes",
-            description: "Text input → To Base64 → Output. Verifies source, operation and sink wiring.",
+            description: "Text input → Base64 (To/From) set to To → Output. Verifies source, operation and sink wiring.",
             expected: "SGVsbG8sIFdvcmxkIQ==",
             build() {
-                const nodes = [B.input(1, "Hello, World!", 100), B.op(2, "To Base64", 500), B.output(3, 900)];
+                const nodes = [B.input(1, "Hello, World!", 100), B.op(2, "Base64 (To/From)", 500, {Direction: "To"}), B.output(3, 900)];
                 const edges = [B.edge(1, 1, 2, "main"), B.edge(2, 2, 3, "main")];
                 return {nodes, edges, outputId: 3};
             }
@@ -15060,8 +15644,8 @@ function integrationDefinitions() {
             description: "A loop between two operations must be detected before an operation is executed.",
             expected: "cycle",
             build() {
-                const a = B.op(1, "To Base64", 100);
-                const b = B.op(2, "To Hex", 500);
+                const a = B.op(1, "Base64 (To/From)", 100, {Direction: "To"});
+                const b = B.op(2, "Hex (To/From)", 500, {Direction: "To"});
                 const out = B.output(3, 900);
                 const edges = [B.edge(1, a.id, b.id, "main"), B.edge(2, b.id, a.id, "main"), B.edge(3, b.id, out.id, "main")];
                 return {nodes: [a, b, out], edges, outputId: 3};
@@ -15101,7 +15685,7 @@ function integrationDefinitions() {
             run: () => withScratchGraph(async s => {
                 s.nodes.push(
                     makeNode("input", {id: 1, x: 0, y: 0, text: "Hello, World!"}),
-                    makeNode("op", {id: 2, x: 320, y: 0, op: "To Base64"})
+                    makeNode("op", {id: 2, x: 320, y: 0, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})})
                 );
                 s.edges.push({id: "e1", from: 1, to: 2, toPort: "main", fromPort: "out"});
                 setSelection([1, 2]);
@@ -15158,7 +15742,7 @@ function integrationDefinitions() {
                 const [source, sink] = def.nodes;
                 // Ids come from the same counter makeNode used for the definition, so a
                 // check can never collide with the ids createFunction generated.
-                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "To Base64"});
+                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 def.nodes.push(op);
                 def.edges.push(
                     {id: "e1", from: source.id, to: op.id, toPort: "main", fromPort: "out:0"},
@@ -15182,7 +15766,7 @@ function integrationDefinitions() {
                 const def = createFunction("Both ways");
                 const [source, sink] = def.nodes;
                 sink.ports.push({name: "Output 2"});
-                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "To Base64"});
+                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 def.nodes.push(op);
                 def.edges.push(
                     {id: "e1", from: source.id, to: op.id, toPort: "main", fromPort: "out:0"},
@@ -15244,7 +15828,7 @@ function integrationDefinitions() {
                 rot2.inputText = "Hello, World!";
                 const rot2Sink = makeNode("input", {id: 6, x: 700, y: 300, text: ""});
                 const comma = makeNode("input", {id: 7, x: 0, y: 600, text: "Comma", title: "delimiter"});
-                const hex = makeNode("op", {id: 8, x: 320, y: 600, op: "To Hex"});
+                const hex = makeNode("op", {id: 8, x: 320, y: 600, op: "Hex (To/From)", values: nodeValuesWith("Hex (To/From)", {Direction: "To"})});
                 hex.inputText = "Hello";
                 const hexSink = makeNode("input", {id: 9, x: 700, y: 600, text: ""});
                 s.nodes.push(five, rot, rotSink, off, rot2, rot2Sink, comma, hex, hexSink);
@@ -15260,7 +15844,7 @@ function integrationDefinitions() {
                 // Every argument is offered a port, including the ones with a control of
                 // their own: a main input plus one per argument.
                 const ports = nodeInPorts(hex).length;
-                const wanted = (OPS["To Hex"].args || []).length + 1;
+                const wanted = (OPS["Hex (To/From)"].args || []).length + 1;
                 const res = await executeGraph(s.nodes, s.edges, {force: true, timeout: 15000});
                 const text = id => { const b = res.results.get(id)?.bytes; return b ? utf8(b) : ""; };
                 const a = text(3), b = text(6), c = text(9);
@@ -15279,7 +15863,7 @@ function integrationDefinitions() {
                 const baseline = historySnapshot();
                 const before = state.nodes.length;
                 resetHistory();
-                addOperationNode("To Base64", 40, 600);
+                addOperationNode("Base64 (To/From)", 40, 600);
                 pushHistory();
                 const added = state.nodes.length;
                 undo();
@@ -15307,7 +15891,7 @@ function integrationDefinitions() {
                     sampleFileName: "t.bin", sampleFileSize: 4, sampleFileMime: "application/octet-stream",
                     sampleFileData: bytesToB64(new Uint8Array([0xde, 0xad, 0xbe, 0xef]))
                 };
-                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "To Hex"});
+                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "Hex (To/From)", values: nodeValuesWith("Hex (To/From)", {Direction: "To"})});
                 def.nodes.push(op);
                 def.edges.push(
                     {id: "e1", from: source.id, to: op.id, toPort: "main", fromPort: "out:0"},
@@ -15335,7 +15919,7 @@ function integrationDefinitions() {
                 const def = createFunction("Constant");
                 const [source, sink] = def.nodes;
                 source.ports[0] = {name: "Value", sample: "preset text", encoding: "utf8", sampleMode: "text", typed: true};
-                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "To Base64"});
+                const op = makeNode("op", {id: ++nodeSeq, x: 320, y: 140, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 def.nodes.push(op);
                 def.edges.push(
                     {id: "e1", from: source.id, to: op.id, toPort: "main", fromPort: "out:0"},
@@ -15380,7 +15964,7 @@ function integrationDefinitions() {
                 // The typed sample says one thing; the wire into the sample port says another.
                 source.ports[0] = {name: "Value", sample: "typed-sample", encoding: "utf8", sampleMode: "text", typed: true};
                 const fixture = makeNode("input", {id: ++nodeSeq, x: 40, y: 320, text: "Piped!"});
-                const op = makeNode("op", {id: ++nodeSeq, x: 430, y: 140, op: "To Base64"});
+                const op = makeNode("op", {id: ++nodeSeq, x: 430, y: 140, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 def.nodes.push(fixture, op);
                 def.edges.push(
                     {id: "e1", from: fixture.id, to: source.id, toPort: "sample:0", fromPort: "out"},
@@ -15415,20 +15999,20 @@ function integrationDefinitions() {
                     // itself is not the contract — the plaintext it produces is. A decode
                     // that reads and gains on its input is Confirmed, not merely listed.
                     {input: "Khoor, Zruog!", expect: "Hello, World!", top: /^ROT13 \(shift \d+\)$/, tier: "Confirmed"},
-                    {input: "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=", expect: "The quick brown fox jumps over 13 lazy dogs.", top: /^From Base64$/, tier: "Confirmed"},
+                    {input: "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=", expect: "The quick brown fox jumps over 13 lazy dogs.", top: /^Base64 \(To\/From\)$/, tier: "Confirmed"},
                     // Pizza and Soda are ordinary words now, so the short sentence reads on
                     // its words instead of needing the names-allowed rule.
-                    {input: "SSBkcmluayBQaXp6YSwgSSBlYXQgU29kYQ==", expect: "I drink Pizza, I eat Soda", top: /^From Base64$/, tier: "Confirmed"},
+                    {input: "SSBkcmluayBQaXp6YSwgSSBlYXQgU29kYQ==", expect: "I drink Pizza, I eat Soda", top: /^Base64 \(To\/From\)$/, tier: "Confirmed"},
                     // Two decoders legitimately turn hex digits into characters, and Magic
                     // credits whichever it met first when their text and score are identical:
                     // the contract is the plaintext, not which of the pair wears the label.
-                    {input: "48656c6c6f2c20576f726c6421", expect: "Hello, World!", top: /^(From Hex|From Charcode)$/},
+                    {input: "48656c6c6f2c20576f726c6421", expect: "Hello, World!", top: /^(Hex \(To\/From\)|Charcode \(To\/From\))$/},
                     // Triliteral's Cardan table has no space: without a variant candidate
                     // and the scorer's hidden-word split this decode ranked below Affine noise.
-                    {input: "CAB BAA AAC CCA CBC BAB CCC CCC AAC BCC CCC BAA ACB CAA AAC BCA", expect: "KRAMPUSSAYSRELAX", top: /^Triliteral Cipher Decode/},
+                    {input: "CAB BAA AAC CCA CBC BAB CCC CCC AAC BCC CCC BAA ACB CAA AAC BCA", expect: "KRAMPUSSAYSRELAX", top: /^Triliteral Cipher \(Encode\/Decode\)/},
                     // Encode output with two names used to lose to Affine noise for the same
                     // short-sentence reason as the Pizza base64 case above.
-                    {input: "ACC CCC ABA BCC ACC BBB BAB CCC BCA ACC CCB CCB AAA CCC ACC CCC ABB AAA CAB CCC CAA BBC ABA AAA", expect: "I DRINK PIZZA I EAT SODA", top: /^Triliteral Cipher Decode/},
+                    {input: "ACC CCC ABA BCC ACC BBB BAB CCC BCA ACC CCB CCB AAA CCC ACC CCC ABB AAA CAB CCC CAA BBC ABA AAA", expect: "I DRINK PIZZA I EAT SODA", top: /^Triliteral Cipher \(Encode\/Decode\)/},
                     // ROT47's amount is its key: 47 is only the default, and this text was
                     // rotated by 13, so only the complementary amount (81) reads.
                     {input: "N##npx n# qn&{; Zrr# zr o( #ur |yq o!vqtr;", expect: "Attack at dawn. Meet me by the old bridge.", top: /^ROT47 \(amount 81\)$/},
@@ -15505,7 +16089,7 @@ function integrationDefinitions() {
             id: "magic-encoders",
             title: "Magic hides encoders until asked",
             timeoutMs: 200000,
-            description: "The same base64 sentence is swept twice: by default no encoder is listed and From Base64 leads; with Include encoders on, an encoder appears in the tail, still capped below the decode.",
+            description: "The same base64 sentence is swept twice: by default no encoder is listed and Base64 (To/From) in its From direction leads; with Include encoders on, an encoder appears in the tail, still capped below the decode.",
             run: async () => {
                 const input = "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=";
                 const sweep = async includeEncoders => {
@@ -15518,10 +16102,12 @@ function integrationDefinitions() {
                 const hiddenNode = await sweep(false);
                 const hidden = hiddenNode._magic || [];
                 const hiddenTop = hidden[0] ? (hidden[0].label || hidden[0].op) : "none";
-                const hiddenOk = hidden[0]?.op === "From Base64" && !hidden.some(row => magicOpClass(row.op) === "encode");
+                const hiddenDirAt = hidden[0] ? directionArgIndex(hidden[0].op) : -1;
+                const hiddenDirection = hiddenDirAt >= 0 ? String(hidden[0].args?.[hiddenDirAt] ?? "") : "";
+                const hiddenOk = hidden[0]?.op === "Base64 (To/From)" && hiddenDirection === "From" && !hidden.some(row => magicOpClass(row.op, row.args) === "encode");
                 const shownNode = await sweep(true);
                 const shown = shownNode._magic || [];
-                const encoder = shown.find(row => magicOpClass(row.op) === "encode");
+                const encoder = shown.find(row => magicOpClass(row.op, row.args) === "encode");
                 const shownTop = shown[0] ? (shown[0].label || shown[0].op) : "none";
                 const shownOk = Boolean(encoder) && encoder.score <= 30;
                 return {
@@ -15535,7 +16121,7 @@ function integrationDefinitions() {
             title: "Magic sweeps a file by its carrier",
             // Four real carriers, each with its own sweep and its own 120 s probe budget.
             timeoutMs: 600000,
-            description: "Text files reach both sweeps: a base64 .txt must decode through From Base64, and a zwsp-steg text carrier must still list its extractor. Binary files stay on their extractors: a keyed OpenStego PNG must rank OpenStego Extract first with its payload, and a JSteg JPEG must list JSteg Extract without listing OpenStego — an extractor that refused the file must not appear. With Include stego off, a binary carrier is refused with the steganography-off message instead of being probed.",
+            description: "Text files reach both sweeps: a base64 .txt must decode through Base64 (To/From), and a zwsp-steg text carrier must still list its extractor. Binary files stay on their extractors: a keyed OpenStego PNG must rank OpenStego Extract first with its payload, and a JSteg JPEG must list JSteg Extract without listing OpenStego — an extractor that refused the file must not appear. With Include stego off, a binary carrier is refused with the steganography-off message instead of being probed.",
             run: async () => {
                 const report = [];
                 const failed = [];
@@ -15582,7 +16168,7 @@ function integrationDefinitions() {
                 const textRows = textNode._magic || [];
                 const textTop = textRows[0] ? (textRows[0].label || textRows[0].op) : "none";
                 const textOut = textNode._output ? utf8(textNode._output) : "";
-                const textOk = textRows[0]?.op === "From Base64" && textOut.startsWith("The quick brown fox");
+                const textOk = textRows[0]?.op === "Base64 (To/From)" && textOut.startsWith("The quick brown fox");
                 report.push(`${textOk ? "ok" : "no"} text file ${JSON.stringify(textTop)} → ${JSON.stringify(textOut.slice(0, 40))} (${trail(textNode)})`);
                 if (!textOk) failed.push("text file");
 
@@ -15621,25 +16207,25 @@ function integrationDefinitions() {
             run: async () => {
                 const cases = [
                     {name: "JWT", input: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", top: /^JWT Decode$/, expect: "{"},
-                    {name: "JSON", input: "ewogICJzZXJ2ZXIiOiAiZXhhbXBsZS5vcmciLAogICJwb3J0IjogODQ0MywKICAidGxzIjogdHJ1ZQp9", top: /^From Base64$/, expect: "{"},
-                    {name: "HTML", input: "PCFkb2N0eXBlIGh0bWw+CjxodG1sPjxib2R5PjxoMT5RdWFydGVybHkgcmVwb3J0PC9oMT48cD5UaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgdGhlIGxhenkgZG9nLjwvcD48L2JvZHk+PC9odG1sPg==", top: /^From Base64$/, expect: "<!doctype html>"},
-                    {name: "PEM", input: "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZ3d0RRWUpLb1pJaHZjTkFRRUJCUUFEU3dBd1NBSkJBSzA9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=", top: /^From Base64$/, expect: "-----BEGIN PUBLIC KEY-----"},
-                    {name: "Affine", input: "Izzisg iz xiov. Qccz qc ny zrc alx npwxmc.", top: /^Affine Cipher Decode \(a 5, b 8\)$/, expect: "Attack at dawn. Meet me by the old bridge.", tier: "Confirmed"},
-                    {name: "Rail Fence", input: "A web rtkaanet yeobi.tctd.M e hl dea  mtdg", top: /^Rail Fence Cipher Decode \(key 4\)$/, expect: "Attack at dawn. Meet me by the old bridge.", tier: "Confirmed"},
-                    {name: "Cyrillic", input: "0JDRgtCw0LrQsCDQvdCwINGA0LDRgdGB0LLQtdGC0LUuINCS0YHRgtGA0LXRgtC40LzRgdGPINGDINGB0YLQsNGA0L7Qs9C+INC80L7RgdGC0LAu", top: /^From Base64$/, expect: "Атака"},
-                    {name: "YAML", input: "c2VydmVyOgogIGhvc3Q6IGV4YW1wbGUub3JnCiAgcG9ydDogODQ0Mwp0bHM6IHRydWUK", top: /^From Base64$/, expect: "server:"},
+                    {name: "JSON", input: "ewogICJzZXJ2ZXIiOiAiZXhhbXBsZS5vcmciLAogICJwb3J0IjogODQ0MywKICAidGxzIjogdHJ1ZQp9", top: /^Base64 \(To\/From\)$/, expect: "{"},
+                    {name: "HTML", input: "PCFkb2N0eXBlIGh0bWw+CjxodG1sPjxib2R5PjxoMT5RdWFydGVybHkgcmVwb3J0PC9oMT48cD5UaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgdGhlIGxhenkgZG9nLjwvcD48L2JvZHk+PC9odG1sPg==", top: /^Base64 \(To\/From\)$/, expect: "<!doctype html>"},
+                    {name: "PEM", input: "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUZ3d0RRWUpLb1pJaHZjTkFRRUJCUUFEU3dBd1NBSkJBSzA9Ci0tLS0tRU5EIFBVQkxJQyBLRVktLS0tLQo=", top: /^Base64 \(To\/From\)$/, expect: "-----BEGIN PUBLIC KEY-----"},
+                    {name: "Affine", input: "Izzisg iz xiov. Qccz qc ny zrc alx npwxmc.", top: /^Affine Cipher \(Encode\/Decode\) \(Decode, a 5, b 8\)$/, expect: "Attack at dawn. Meet me by the old bridge.", tier: "Confirmed"},
+                    {name: "Rail Fence", input: "A web rtkaanet yeobi.tctd.M e hl dea  mtdg", top: /^Rail Fence Cipher \(Encode\/Decode\) \(Decode, key 4\)$/, expect: "Attack at dawn. Meet me by the old bridge.", tier: "Confirmed"},
+                    {name: "Cyrillic", input: "0JDRgtCw0LrQsCDQvdCwINGA0LDRgdGB0LLQtdGC0LUuINCS0YHRgtGA0LXRgtC40LzRgdGPINGDINGB0YLQsNGA0L7Qs9C+INC80L7RgdGC0LAu", top: /^Base64 \(To\/From\)$/, expect: "Атака"},
+                    {name: "YAML", input: "c2VydmVyOgogIGhvc3Q6IGV4YW1wbGUub3JnCiAgcG9ydDogODQ0Mwp0bHM6IHRydWUK", top: /^Base64 \(To\/From\)$/, expect: "server:"},
                     {name: "ROT47", input: "N##npx n# qn&{; Zrr# zr o( #ur |yq o!vqtr;", top: /^ROT47 \(amount 81\)$/, expect: "Attack at dawn. Meet me by the old bridge."},
                     {name: "ROT18", input: "Nggnpx ng qnja 68 gvzrf. Zrrg zr ol gur byq oevqtr.", top: /^ROT18$/, expect: "Attack at dawn 13 times. Meet me by the old bridge.", within: 3},
                     // Both ciphers are keyless in the node: the key is found by the deep
                     // dictionary/width passes, and the row has to name it.
-                    {name: "Columnar", input: "A web ra  mtdgkae eb.cdMeh ett.  ldtantyoi", top: /^Columnar Transposition Decode \(padded\) \(key BRIDGE\)$/, expect: "Attack at dawn. Meet me by the old bridge."},
+                    {name: "Columnar", input: "A web ra  mtdgkae eb.cdMeh ett.  ldtantyoi", top: /^Columnar Transposition \(padded\) \(Encode\/Decode\) \(Decode, key BRIDGE\)$/, expect: "Attack at dawn. Meet me by the old bridge."},
                     // Auto stops at a Parse UDP report that scores 57 on this ciphertext, so
                     // the case asks for depth 5: it is the Scytale family under test.
-                    {name: "Scytale", input: "A web rtantyoitt.  lda  mtdgcdMeh ekae eb.", top: /^Scytale Cipher Decode \(width 6\)$/, expect: "Attack at dawn. Meet me by the old bridge.", depth: 5},
+                    {name: "Scytale", input: "A web rtantyoitt.  lda  mtdgcdMeh ekae eb.", top: /^Scytale Cipher \(Encode\/Decode\) \(Decode, width 6\)$/, expect: "Attack at dawn. Meet me by the old bridge.", depth: 5},
                     // No Key in the node: LEMON is recovered from the letter frequencies and
                     // named on the row; Beaufort's SECRET comes from the common-key list.
-                    {name: "Vigenère", input: "LXFOPV EF RNHR YSRE QQ PL ELQ CYO FDWQRI NFVYK FVR WEZHRCR MBQ ELQ ANA EZR JLMF TBC XTS FTKZOY MIRCEP CAI PCSEG GSI DWIPV", top: /^Vigenère Decode \(key LEMON\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5},
-                    {name: "Beaufort", input: "SLJRCJ SL ZRIG GAYY SP RG JKA FHB BAWQMA BAWGM LVN TTFLYAR TFB JKA HSP CEB XSWJ MQC ZXY ZWNFER QAOENY TQZ QNOZM ALA LJJPB", top: /^Beaufort Cipher Decode \(common key\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5}
+                    {name: "Vigenère", input: "LXFOPV EF RNHR YSRE QQ PL ELQ CYO FDWQRI NFVYK FVR WEZHRCR MBQ ELQ ANA EZR JLMF TBC XTS FTKZOY MIRCEP CAI PCSEG GSI DWIPV", top: /^Vigenère \(Encode\/Decode\) \(Decode, key LEMON\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5},
+                    {name: "Beaufort", input: "SLJRCJ SL ZRIG GAYY SP RG JKA FHB BAWQMA BAWGM LVN TTFLYAR TFB JKA HSP CEB XSWJ MQC ZXY ZWNFER QAOENY TQZ QNOZM ALA LJJPB", top: /^Beaufort Cipher \(Encode\/Decode\) \(Decode, common key\)$/, expect: "ATTACK AT DAWN MEET ME BY THE OLD BRIDGE BRING THE LANTERN AND THE MAP AND WAIT FOR THE SIGNAL BEFORE YOU CROSS THE RIVER", depth: 5}
                 ];
                 const report = [];
                 const failed = [];
@@ -15676,13 +16262,13 @@ function integrationDefinitions() {
                 // decode that reads plus a no-word scramble. Both reads belong in the list;
                 // the scramble is the regression this check exists to catch.
                 const ranking = rankMagicResults([
-                    {op: "From Base64", ok: true, text: "The quick brown fox jumps over 13 lazy dogs.", args: []},
-                    {op: "From Hex", ok: true, text: "Attack at dawn! Meet me by the old bridge.", args: []},
+                    {op: "Base64 (To/From)", ok: true, text: "The quick brown fox jumps over 13 lazy dogs.", args: [{Direction: "From"}]},
+                    {op: "Hex (To/From)", ok: true, text: "Attack at dawn! Meet me by the old bridge.", args: [{Direction: "From"}]},
                     {op: "Enigma", ok: true, text: "RWTDD JDXEH VXHKC PAGDD JNTJW PBDBU SQCMK WWCAL JWYZZ DFIGT ATMF", args: []}
                 ], "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=");
                 const kept = ranking.map(row => row.label || row.op);
                 // Both reads belong; which of the two scores higher is not the contract.
-                const bothReads = kept.includes("From Base64") && kept.includes("From Hex");
+                const bothReads = kept.includes("Base64 (To/From)") && kept.includes("Hex (To/From)");
                 const scrambleGone = !kept.includes("Enigma");
                 if (kept.length !== 2 || !bothReads || !scrambleGone) {
                     return {ok: false, detail: `ranking contract failed — both reads kept: ${bothReads}, no-word scramble dropped: ${scrambleGone} · ${ranking.map(row => `${row.label || row.op} ${Math.round(row.score)}`).join(", ")}`};
@@ -15842,7 +16428,7 @@ function integrationDefinitions() {
                 const text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(34).slice(0, 2000);
                 // An operation node always shows a preview: a text node with nothing piped in
                 // is its own editor box instead.
-                const node = makeNode("op", {id: 1, x: 0, y: 0, op: "To Base64"});
+                const node = makeNode("op", {id: 1, x: 0, y: 0, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 node._output = enc.encode(text);
                 s.nodes.push(node);
                 renderAllNodes();
@@ -16154,7 +16740,7 @@ function integrationDefinitions() {
                 setSelection([rot.id]);
                 const place = {x: rot.x, y: rot.y};
                 const items = commandPaletteItems();
-                const pick = items.find(i => i.kind === "op" && i.op === "To Base64");
+                const pick = items.find(i => i.kind === "op" && i.op === "Base64 (To/From)");
                 // The shortcut decides at open time: only the Shift opening may swap.
                 const wasReplace = cmdkReplace;
                 cmdkReplace = false;
@@ -16164,20 +16750,25 @@ function integrationDefinitions() {
                 const swapped = shiftK && replaceSelectedNode(pick);
                 cmdkReplace = wasReplace;
                 const now = nodeById([...selection][0]);
+                if (now && now.op === "Base64 (To/From)") {
+                    const dir = directionArgIndex(now.op);
+                    if (dir >= 0) now.values[dir] = "To";
+                    syncNodeOutputType(now);
+                }
                 const res = await executeGraph(s.nodes, s.edges, {force: true, timeout: 15000});
                 const bytes = res.results.get(sink.id)?.bytes;
                 const text = bytes ? utf8(bytes) : "";
                 // A command row must not swap anything, even with a node selected.
                 const beforeCommand = s.nodes.length;
                 const commandSwapped = replaceSelectedNode(items.find(i => i.label === "Run graph"));
-                const ok = Boolean(pick) && shiftK && !plainK && swapped && Boolean(now) && now.op === "To Base64" &&
+                const ok = Boolean(pick) && shiftK && !plainK && swapped && Boolean(now) && now.op === "Base64 (To/From)" &&
                     s.nodes.length === 3 && s.edges.length === 2 &&
                     now.x === place.x && now.y === place.y &&
                     text === "SGVsbG8sIFdvcmxkIQ==" &&
                     !commandSwapped && s.nodes.length === beforeCommand;
                 return {
                     ok,
-                    detail: `plain Ctrl+K ${plainK ? "swapped a node" : "added"}, Ctrl+Shift+K ${shiftK ? "replaced" : "added"} · picked To Base64 · ${now ? `${now.op} at ${now.x},${now.y}` : "no node"}, ${s.nodes.length} node(s) and ${s.edges.length} wire(s) after the swap, chain ran ${JSON.stringify(text)} · a command row ${commandSwapped ? "swapped a node" : "left the graph alone"}`
+                    detail: `plain Ctrl+K ${plainK ? "swapped a node" : "added"}, Ctrl+Shift+K ${shiftK ? "replaced" : "added"} · picked Base64 (To/From) · ${now ? `${now.op} at ${now.x},${now.y}` : "no node"}, ${s.nodes.length} node(s) and ${s.edges.length} wire(s) after the swap, chain ran ${JSON.stringify(text)} · a command row ${commandSwapped ? "swapped a node" : "left the graph alone"}`
                 };
             })
         },
@@ -16187,7 +16778,7 @@ function integrationDefinitions() {
             description: "With one node selected, the command palette offers the operation that undoes it: Insert inverse puts that step right after the node, wired to its output and carrying the settings both steps share, and the Ctrl+Shift+K opening swaps the node for its inverse in place with its wires intact. A node with no inverse is refused rather than guessed at.",
             run: () => withScratchGraph(async s => {
                 const source = makeNode("input", {id: 1, x: 40, y: 90, text: "Hello, World!"});
-                const enc = makeNode("op", {id: 2, x: 380, y: 90, op: "To Base64", values: nodeValuesWith("To Base64", {Alphabet: "A-Za-z0-9-_"})});
+                const enc = makeNode("op", {id: 2, x: 380, y: 90, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Alphabet: "A-Za-z0-9-_", Direction: "To"})});
                 const sink = makeNode("input", {id: 3, x: 720, y: 90, text: ""});
                 s.nodes.push(source, enc, sink);
                 s.edges.push(
@@ -16199,7 +16790,7 @@ function integrationDefinitions() {
                 cmdkReplace = false;
                 const insertRow = commandPaletteItems().find(i => i.label === "Insert inverse");
                 const inserted = Boolean(insertRow) && insertRow.run();
-                const inverse = s.nodes.find(n => n.op === "From Base64") || null;
+                const inverse = s.nodes.find(n => n.op === "Base64 (To/From)" && n.id !== enc.id && currentDirectionValue(n) === "From") || null;
                 const beside = Boolean(inverse) && inverse.x > enc.x && inverse.y === enc.y;
                 const wired = Boolean(inverse) && s.edges.some(e => e.from === enc.id && e.to === inverse.id && e.toPort === "main");
                 // The URL-safe alphabet is a setting both steps understand, so it travels.
@@ -16215,7 +16806,7 @@ function integrationDefinitions() {
                 cmdkReplace = true;
                 const replaceRow = commandPaletteItems().find(i => i.label === "Replace with inverse");
                 const swapped = Boolean(replaceRow) && replaceRow.run();
-                const back = s.nodes.find(n => n.type === "op" && n.op === "To Base64" && n.id !== enc.id) || null;
+                const back = s.nodes.find(n => n.type === "op" && n.op === "Base64 (To/From)" && n.id !== enc.id && n.id !== inverse?.id && currentDirectionValue(n) === "To") || null;
                 const inPlace = Boolean(back) && Boolean(place) && back.x === place.x && back.y === place.y;
                 const stillWired = Boolean(back) &&
                     s.edges.filter(e => e.to === back.id).map(e => e.from).sort().join(",") === fedBy.join(",") &&
@@ -16231,10 +16822,10 @@ function integrationDefinitions() {
                 // The partner comes from the name rules, not a list: every one of these is a
                 // pair the catalogue itself supplies.
                 const named = [
-                    ["A1Z26 Cipher Encode", "A1Z26 Cipher Decode"],
+                    ["A1Z26 Cipher (Encode/Decode)", "A1Z26 Cipher (Encode/Decode)"],
                     ["AES Encrypt", "AES Decrypt"],
                     ["Bzip2 Compress", "Bzip2 Decompress"],
-                    ["URL Encode", "URL Decode"],
+                    ["URL (Encode/Decode)", "URL (Encode/Decode)"],
                     ["CSV to JSON", "JSON to CSV"],
                     ["To Dvorak", "To Qwerty"]
                 ].every(([a, b]) => inverseOpFor(makeNode("op", {op: a})) === b && inverseOpFor(makeNode("op", {op: b})) === a);
@@ -16253,7 +16844,7 @@ function integrationDefinitions() {
             run: () => withScratchGraph(async s => {
                 const source = makeNode("input", {id: 1, x: 0, y: 0, text: "Hello, World!"});
                 const rot = makeNode("op", {id: 2, x: 300, y: 0, op: "ROT13"});
-                const b64 = makeNode("op", {id: 3, x: 600, y: 0, op: "To Base64", values: nodeValuesWith("To Base64", {Alphabet: "A-Za-z0-9-_"})});
+                const b64 = makeNode("op", {id: 3, x: 600, y: 0, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Alphabet: "A-Za-z0-9-_", Direction: "To"})});
                 const sink = makeNode("input", {id: 4, x: 900, y: 0, title: "Result", text: ""});
                 b64.bypass = true;
                 s.nodes.push(source, rot, b64, sink);
@@ -16267,16 +16858,17 @@ function integrationDefinitions() {
                 // shape. They are read back from the catalogue so a later argument added to
                 // an operation cannot make this check disagree with the export.
                 const rotArgs = (OPS["ROT13"].args || []).map((arg, i) => normalizeArgForRecipe(arg, defaultNodeValues("ROT13")[i]));
-                const b64Values = nodeValuesWith("To Base64", {Alphabet: "A-Za-z0-9-_"});
-                const b64Args = (OPS["To Base64"].args || []).map((arg, i) => normalizeArgForRecipe(arg, b64Values[i]));
+                const b64Values = nodeValuesWith("Base64 (To/From)", {Alphabet: "A-Za-z0-9-_", Direction: "To"});
+                // A merged built-in node travels as the stock CyberChef operation for its direction.
+                const b64Args = [normalizeArgForRecipe(OPS["Base64 (To/From)"].args[0], b64Values[0])];
                 const copied = Boolean(built.recipe) && built.recipe.length === 2 &&
                     built.recipe[0].op === "ROT13" && JSON.stringify(built.recipe[0].args) === JSON.stringify(rotArgs) &&
                     built.recipe[1].op === "To Base64" && JSON.stringify(built.recipe[1].args) === JSON.stringify(b64Args) &&
                     built.recipe[1].disabled === true;
                 const pasted = copied ? importRecipe(JSON.stringify(built.recipe), {at: {x: 0, y: 420}}) : {error: built.error};
                 const imported = (pasted.nodes || []).slice().sort((a, b) => a.x - b.x);
-                const valuesKept = imported.length === 2 && imported[1].op === "To Base64" &&
-                    JSON.stringify(imported[1].values) === JSON.stringify(nodeValuesWith("To Base64", {Alphabet: "A-Za-z0-9-_"})) &&
+                const valuesKept = imported.length === 2 && imported[1].op === "Base64 (To/From)" &&
+                    JSON.stringify(imported[1].values) === JSON.stringify(nodeValuesWith("Base64 (To/From)", {Alphabet: "A-Za-z0-9-_", Direction: "To"})) &&
                     imported[1].bypass === true;
                 // Feed the pasted chain and check it runs to the same value as the original.
                 if (imported.length) s.edges.push({id: "e4", from: source.id, to: imported[0].id, toPort: "main", fromPort: "out"});
@@ -16361,7 +16953,7 @@ function integrationDefinitions() {
             description: "Dropping an operation across a wire splits it and reattaches both halves to the node's main ports, so a step can be added in the middle of a chain without cutting the wire and drawing two new ones. A node with no main ports is refused and lands beside the wire. With a wire selected, a pick from the command box splices into it the same way.",
             run: () => withAutosaveGuard(() => withScratchGraph(async s => {
                 const source = makeNode("input", {id: 1, x: 40, y: 90, text: "Hello, World!"});
-                const enc = makeNode("op", {id: 2, x: 380, y: 90, op: "To Base64"});
+                const enc = makeNode("op", {id: 2, x: 380, y: 90, op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "To"})});
                 const sink = makeNode("input", {id: 3, x: 720, y: 90, text: ""});
                 s.nodes.push(source, enc, sink);
                 s.edges.push(
@@ -16375,7 +16967,7 @@ function integrationDefinitions() {
                 const to = portCenter(nodeEl(sink.id)?.querySelector('.port.in[data-port="main"]'));
                 const middle = from && to ? {x: (from.x + to.x) / 2, y: (from.y + to.y) / 2} : null;
                 const nearest = middle ? wireAtPoint(middle) : null;
-                const built = makeNode("op", {op: "From Base64"});
+                const built = makeNode("op", {op: "Base64 (To/From)", values: nodeValuesWith("Base64 (To/From)", {Direction: "From"})});
                 const spliced = Boolean(middle) && nearest?.id === "e2" && spliceNodeIntoWire(built, middle, nearest);
                 const split = spliced && s.edges.length === 3 && !s.edges.some(e => e.id === "e2") &&
                     s.edges.some(e => e.from === enc.id && e.fromPort === "out" && e.to === built.id && e.toPort === "main") &&

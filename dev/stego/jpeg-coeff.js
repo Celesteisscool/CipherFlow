@@ -818,6 +818,8 @@ var JpegImage = (function jpegImage() {
               component.huffmanTableAC = huffmanTablesAC[tableSpec & 15];
               components.push(component);
             }
+            // CipherFlow: the coefficient writer re-encodes this scan, so keep its order.
+            this._cfScanComponents = components;
             var spectralStart = data[offset++];
             var spectralEnd = data[offset++];
             var successiveApproximation = data[offset++];
@@ -874,6 +876,14 @@ var JpegImage = (function jpegImage() {
       this.height = frame.scanLines;
       this.jfif = jfif;
       this.adobe = adobe;
+      // CipherFlow: what the coefficient writer needs to re-encode this scan.
+      this._cfState = {
+        frame: frame,
+        resetInterval: resetInterval,
+        scanComponents: this._cfScanComponents || null,
+        precision: frame.precision,
+        progressive: frame.progressive
+      };
       // CipherFlow: expose the quantised DCT blocks before they are turned into pixels.
       // JPHide/JPSeek reads these coefficients directly; no inverse DCT is needed.
       this.dctComponents = [];
@@ -1112,6 +1122,245 @@ var JpegImage = (function jpegImage() {
 
   constructor.requestMemoryAllocation = requestMemoryAllocation;
 
+  /* -------------------------------------------------- CipherFlow coefficient writer
+   * Re-emits a baseline JPEG from its quantised coefficients: every header byte of the
+   * original file is kept exactly as it is, and only the entropy-coded scan is encoded
+   * again from the blocks. That is the reverse of the reader above, so a photo that has
+   * not been touched comes back byte for byte.
+   */
+  var cfZigZag = dctZigZag;
+
+  function cfHuffmanEncodeTable(codeLengths, values) {
+    var codes = {};
+    var code = 0, k = 0;
+    for (var length = 1; length <= 16; length++) {
+      for (var i = 0; i < codeLengths[length - 1]; i++) {
+        codes[values[k++]] = {code: code, length: length};
+        code++;
+      }
+      code <<= 1;
+    }
+    return codes;
+  }
+
+  // Every DHT segment before the scan, turned into symbol-to-code tables.
+  function cfReadHuffmanTables(data) {
+    var dc = [], ac = [];
+    var at = 2;
+    while (at + 4 <= data.length) {
+      if (data[at] !== 0xff) { at++; continue; }
+      var marker = data[at + 1];
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        at += 2;
+        continue;
+      }
+      if (marker === 0xda) break;
+      var length = (data[at + 2] << 8) | data[at + 3];
+      if (marker === 0xc4) {
+        var p = at + 4, end = at + 2 + length;
+        while (p < end) {
+          var spec = data[p++];
+          var lengths = new Uint8Array(16);
+          var total = 0;
+          for (var i = 0; i < 16; i++) {
+            lengths[i] = data[p++];
+            total += lengths[i];
+          }
+          var values = data.subarray(p, p + total);
+          p += total;
+          var table = cfHuffmanEncodeTable(lengths, values);
+          if ((spec >> 4) === 0) dc[spec & 15] = table;
+          else ac[spec & 15] = table;
+        }
+      }
+      at += 2 + length;
+    }
+    return {dc: dc, ac: ac};
+  }
+
+  function cfFindScanEnd(data, start) {
+    for (var i = start; i + 1 < data.length; i++) {
+      if (data[i] !== 0xff) continue;
+      var next = data[i + 1];
+      if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { i++; continue; }
+      if (next === 0xff) continue;
+      return i;
+    }
+    return data.length;
+  }
+
+  function cfFindSos(data) {
+    var at = 2;
+    while (at + 4 <= data.length) {
+      if (data[at] !== 0xff) { at++; continue; }
+      var marker = data[at + 1];
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        at += 2;
+        continue;
+      }
+      if (marker === 0xda) return at;
+      at += 2 + ((data[at + 2] << 8) | data[at + 3]);
+    }
+    return -1;
+  }
+
+  function cfMagnitude(value) {
+    var a = Math.abs(value), count = 0;
+    while (a) { count++; a >>= 1; }
+    return count;
+  }
+
+  // state: the reader's _cfState; coefficients: the component blocks to write, either the
+  // reader's own components array or a list of {id, blocks}.
+  constructor.encodeCoefficients = function (state, coefficients) {
+    if (!state || !state.frame) throw new Error('JPEG: the file was not read as a baseline JPEG.');
+    if (state.progressive) {
+      throw new Error('JPEG: progressive JPEGs cannot be written back from coefficients.');
+    }
+    if (state.precision !== 8) {
+      throw new Error('JPEG: only 8-bit precision JPEGs can be written back from coefficients.');
+    }
+    if (!state.scanComponents || !state.scanComponents.length) {
+      throw new Error('JPEG: the file has no baseline scan to write back.');
+    }
+    var data = state.data;
+    var frame = state.frame;
+    var sosAt = cfFindSos(data);
+    if (sosAt < 0) throw new Error('JPEG: no scan header was found.');
+    var sosLength = (data[sosAt + 2] << 8) | data[sosAt + 3];
+    var headerEnd = sosAt + 2 + sosLength;
+    var scanEnd = cfFindScanEnd(data, headerEnd);
+
+    var count = data[sosAt + 4];
+    var p = sosAt + 5;
+    var scan = [];
+    for (var i = 0; i < count; i++) {
+      scan.push({id: data[p], dc: data[p + 1] >> 4, ac: data[p + 1] & 15});
+      p += 2;
+    }
+    var spectralStart = data[p], spectralEnd = data[p + 1], successive = data[p + 2];
+    if (spectralStart !== 0 || spectralEnd !== 63 || successive !== 0) {
+      throw new Error('JPEG: only a full baseline scan (0-63, successive approximation 0) can be written back.');
+    }
+
+    var tables = cfReadHuffmanTables(data);
+    var blocksById = {};
+    var source = coefficients || [];
+    for (var s = 0; s < source.length; s++) {
+      if (source[s] && source[s].blocks) blocksById[source[s].id] = source[s].blocks;
+    }
+    var parts = [];
+    for (var c = 0; c < scan.length; c++) {
+      var component = frame.components[scan[c].id];
+      var blocks = blocksById[scan[c].id] || (component && component.blocks);
+      if (!blocks) throw new Error('JPEG: no coefficients were supplied for component ' + scan[c].id + '.');
+      parts.push({
+        h: component.h,
+        v: component.v,
+        blocks: blocks,
+        blocksPerLine: component.blocksPerLine,
+        blocksPerColumn: component.blocksPerColumn,
+        dc: tables.dc[scan[c].dc],
+        ac: tables.ac[scan[c].ac]
+      });
+    }
+
+    var out = [];
+    var bitBuffer = 0, bitCount = 0;
+    function writeBit(bit) {
+      bitBuffer = (bitBuffer << 1) | (bit & 1);
+      bitCount++;
+      if (bitCount === 8) {
+        var byte = bitBuffer & 0xff;
+        out.push(byte);
+        if (byte === 0xff) out.push(0x00);
+        bitBuffer = 0;
+        bitCount = 0;
+      }
+    }
+    function writeBits(value, bits) {
+      for (var b = bits - 1; b >= 0; b--) writeBit((value >>> b) & 1);
+    }
+    function alignToByte() {
+      while (bitCount !== 0) writeBit(1);
+    }
+    function emitCode(table, symbol, label) {
+      var entry = table && table[symbol];
+      if (!entry) throw new Error('JPEG: no ' + label + ' Huffman code for symbol ' + symbol + '.');
+      writeBits(entry.code, entry.length);
+    }
+    function emitValue(value, bits) {
+      if (!bits) return;
+      writeBits(value < 0 ? value + (1 << bits) - 1 : value, bits);
+    }
+    var preds = [];
+    for (var z = 0; z < parts.length; z++) preds.push(0);
+    function encodeBlock(block, index) {
+      var part = parts[index];
+      var dc = block[0] - preds[index];
+      preds[index] = block[0];
+      var category = cfMagnitude(dc);
+      emitCode(part.dc, category, 'DC');
+      emitValue(dc, category);
+      var run = 0;
+      for (var k = 1; k < 64; k++) {
+        var value = block[cfZigZag[k]];
+        if (value === 0) { run++; continue; }
+        while (run > 15) { emitCode(part.ac, 0xf0, 'AC'); run -= 16; }
+        var acCategory = cfMagnitude(value);
+        emitCode(part.ac, (run << 4) | acCategory, 'AC');
+        emitValue(value, acCategory);
+        run = 0;
+      }
+      if (run > 0) emitCode(part.ac, 0x00, 'AC');
+    }
+
+    var single = parts.length === 1;
+    var mcusPerLine = frame.mcusPerLine;
+    var mcuCount = single
+      ? parts[0].blocksPerLine * parts[0].blocksPerColumn
+      : mcusPerLine * frame.mcusPerColumn;
+    var interval = state.resetInterval || mcuCount;
+    var restart = 0;
+    for (var mcu = 0; mcu < mcuCount; mcu++) {
+      if (mcu > 0 && interval && mcu % interval === 0) {
+        alignToByte();
+        out.push(0xff);
+        out.push(0xd0 + (restart & 7));
+        restart++;
+        for (var r = 0; r < preds.length; r++) preds[r] = 0;
+      }
+      if (single) {
+        var only = parts[0];
+        var blockRow = (mcu / only.blocksPerLine) | 0;
+        var blockCol = mcu % only.blocksPerLine;
+        if (only.blocks[blockRow] && only.blocks[blockRow][blockCol]) {
+          encodeBlock(only.blocks[blockRow][blockCol], 0);
+        }
+      } else {
+        var mcuRow = (mcu / mcusPerLine) | 0;
+        var mcuCol = mcu % mcusPerLine;
+        for (var j = 0; j < parts.length; j++) {
+          var part = parts[j];
+          for (var row = 0; row < part.v; row++) {
+            for (var col = 0; col < part.h; col++) {
+              var rowBlocks = part.blocks[mcuRow * part.v + row];
+              var block = rowBlocks ? rowBlocks[mcuCol * part.h + col] : null;
+              if (block) encodeBlock(block, j);
+            }
+          }
+        }
+      }
+    }
+    alignToByte();
+
+    var result = new Uint8Array(headerEnd + out.length + (data.length - scanEnd));
+    result.set(data.subarray(0, headerEnd), 0);
+    result.set(out, headerEnd);
+    result.set(data.subarray(scanEnd), headerEnd + out.length);
+    return result;
+  };
+
   return constructor;
 })();
 
@@ -1183,6 +1432,23 @@ function cfDecodeJpegCoefficients(jpegData) {
   decoder.opts = {maxResolutionInMP: 100, maxMemoryUsageInMB: 512, tolerantDecoding: true};
   decoder.dctOnly = true;
   JpegImage.resetMaxMemoryUsage(decoder.opts.maxMemoryUsageInMB * 1024 * 1024);
-  decoder.parse(new Uint8Array(jpegData));
-  return {width: decoder.width, height: decoder.height, components: decoder.dctComponents};
+  var source = new Uint8Array(jpegData);
+  decoder.parse(source);
+  // cfWriteJpegCoefficients() re-encodes the scan from these, so keep the scan state
+  // and the original bytes alongside the blocks.
+  var state = decoder._cfState || null;
+  if (state) state.data = source;
+  return {width: decoder.width, height: decoder.height, components: decoder.dctComponents,
+    state: state, jpeg: source};
+}
+
+/* CipherFlow coefficient writer: the reverse of the reader above. It takes the object
+ * cfDecodeJpegCoefficients() returned and an optional list of {id, blocks} to write
+ * instead of the reader's own blocks, and hands back the finished JPEG. Progressive,
+ * arithmetic and non-8-bit files are refused, as the reader refuses the last two. */
+function cfWriteJpegCoefficients(decoded, coefficients) {
+  if (!decoded || !decoded.state) {
+    throw new Error('JPEG: read the file with cfDecodeJpegCoefficients before writing it back.');
+  }
+  return JpegImage.encodeCoefficients(decoded.state, coefficients || decoded.components);
 }

@@ -208,7 +208,7 @@ export const ops = [
         group: GROUP,
         description: "Qwerty shifter: moves each character one or more places along the QWERTY key row order, wrapping at the end. Letters and digits are handled; punctuation is optional.",
         args: [
-            {name: "Direction", type: "option", value: ["Right", "Left"]},
+            {name: "Shift direction", type: "option", value: ["Right", "Left"]},
             {name: "Amount", type: "number", value: 1},
             {name: "Keyboard", type: "option", value: ["A-Z and 0-9", "Include punctuation"]}
         ],
@@ -219,7 +219,7 @@ export const ops = [
         group: GROUP,
         description: "Qwerty shifter decoder: shifts the characters the opposite way. Use the same direction and amount as the encoder.",
         args: [
-            {name: "Direction", type: "option", value: ["Right", "Left"]},
+            {name: "Shift direction", type: "option", value: ["Right", "Left"]},
             {name: "Amount", type: "number", value: 1},
             {name: "Keyboard", type: "option", value: ["A-Z and 0-9", "Include punctuation"]}
         ],
@@ -738,8 +738,8 @@ export const checks = [
     {name: "To Qwerty", input: "d.nnr", args: {}, expected: "hello"},
     {name: "Qwerty Coordinates Encode", input: "A", args: {"Start row": BASE_OPTIONS[0]}, expected: "22"},
     {name: "Qwerty Coordinates Decode", input: "22", args: {"Start row": BASE_OPTIONS[0]}, expected: "A"},
-    {name: "Qwerty Shifter Encode", input: "ABC", args: {Direction: "Right", Amount: 1, Keyboard: "A-Z and 0-9"}, expected: "SNV"},
-    {name: "Qwerty Shifter Decode", input: "SNV", args: {Direction: "Right", Amount: 1, Keyboard: "A-Z and 0-9"}, expected: "ABC"},
+    {name: "Qwerty Shifter Encode", input: "ABC", args: {"Shift direction": "Right", Amount: 1, Keyboard: "A-Z and 0-9"}, expected: "SNV"},
+    {name: "Qwerty Shifter Decode", input: "SNV", args: {"Shift direction": "Right", Amount: 1, Keyboard: "A-Z and 0-9"}, expected: "ABC"},
     {name: "Vanity Encode", input: "ABC", args: {Mode: VANITY_MODES[0]}, expected: "2 22 222"},
     {name: "Vanity Decode", input: "2 22 222", args: {Mode: VANITY_MODES[0]}, expected: "ABC"},
     {name: "Beghilos Encode", input: "BEGHILOS", args: {}, expected: "50714938"},
